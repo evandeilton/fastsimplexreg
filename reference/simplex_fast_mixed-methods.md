@@ -394,7 +394,7 @@ deviance(fit)
 #> [1] 314.2067
 formula(fit)
 #> y ~ x1
-#> <environment: 0x601d2e1d7228>
+#> <environment: 0x63fcbdbc0300>
 head(model.matrix(fit, "random"))
 #>   (Intercept)
 #> 1           1
