@@ -54,3 +54,21 @@ Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
 
 [`fastsimplexzois()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexzois.md),
 [`plot.simplex_zois()`](https://evandeilton.github.io/fastsimplexreg/reference/plot.simplex_zois.md)
+
+## Examples
+
+``` r
+set.seed(42)
+n <- 120
+dat <- data.frame(x1 = rnorm(n))
+y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+u <- runif(n)
+dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+head(residuals(fit, type = "response"))
+#>           1           2           3           4           5           6 
+#> -0.04134212  0.54861674  0.44788003 -0.04161855  0.06326532 -0.12278224 
+head(residuals(fit, type = "quantile"))
+#>          1          2          3          4          5          6 
+#> -0.8537001  1.5528256  1.1481045 -0.6058488  0.2183749 -0.8107776 
+```

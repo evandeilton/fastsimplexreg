@@ -251,7 +251,9 @@ For clustered data with random effects, see the [mixed-models
 vignette](https://evandeilton.github.io/fastsimplexreg/articles/fastsimplexregmixed.md)
 ([`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)).
 Two additional model families cover marginal longitudinal data and
-boundary values:
+boundary values — see the [longitudinal GEE and zero/one-inflated models
+vignette](https://evandeilton.github.io/fastsimplexreg/articles/gee-and-zois.md)
+for the full theory and worked examples:
 
 - **[`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md)**
   fits score-based simplex GEE (Song and Tan, 2000; Song, Qiu, and

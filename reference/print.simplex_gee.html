@@ -24,6 +24,7 @@ counts, QIC/QICu, convergence status, and estimated coefficients."><meta propert
 <li class="nav-item dropdown">
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/fastsimplexregmixed.html">Simplex mixed models for nested proportion data</a></li>
+    <li><a class="dropdown-item" href="../articles/gee-and-zois.html">Longitudinal GEE and zero/one-inflated simplex models</a></li>
     <li><a class="dropdown-item" href="../articles/benchmark.html">Benchmarks: fastsimplexreg vs simplexreg and betareg</a></li>
   </ul></li>
 <li class="nav-item"><a class="nav-link" href="../news/index.html">Changelog</a></li>
@@ -85,6 +86,37 @@ counts, QIC/QICu, convergence status, and estimated coefficients.</p>
     <div class="dont-index"><p><code><a href="fastsimplexgee.html">fastsimplexgee()</a></code>, <code><a href="summary.simplex_gee.html">summary.simplex_gee()</a></code></p></div>
     </div>
 
+    <div class="section level2">
+    <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">1</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">dat</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span></span>
+<span class="r-in"><span>  subject <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/factor.html" class="external-link">factor</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_len</a></span><span class="op">(</span><span class="fl">20</span><span class="op">)</span>, each <span class="op">=</span> <span class="fl">4</span><span class="op">)</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>  visit <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/rep.html" class="external-link">rep</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_len</a></span><span class="op">(</span><span class="fl">4</span><span class="op">)</span>, times <span class="op">=</span> <span class="fl">20</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>  x1 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="fl">80</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">dat</span><span class="op">$</span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fu"><a href="simplex-distribution.html">rsimplex</a></span><span class="op">(</span><span class="fl">80</span>, <span class="fu"><a href="simplex_linkinv.html">simplex_linkinv</a></span><span class="op">(</span><span class="fl">0.1</span> <span class="op">+</span> <span class="fl">0.5</span> <span class="op">*</span> <span class="va">dat</span><span class="op">$</span><span class="va">x1</span>, <span class="st">"logit"</span><span class="op">)</span>, <span class="fl">1.5</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="fastsimplexgee.html">fastsimplexgee</a></span><span class="op">(</span><span class="va">y</span> <span class="op">~</span> <span class="va">x1</span>, id <span class="op">=</span> <span class="va">subject</span>, time <span class="op">=</span> <span class="va">visit</span>, data <span class="op">=</span> <span class="va">dat</span>,</span></span>
+<span class="r-in"><span>                      corr <span class="op">=</span> <span class="st">"AR1"</span>, n_threads <span class="op">=</span> <span class="fl">1L</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/print.html" class="external-link">print</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Fast simplex GEE regression with variable dispersion</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Formula: y ~ x1</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Mean link: logit | Dispersion link: log </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Working correlation: AR1 | alpha: 0.0008282 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Observations: 80 | Groups: 20 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> QIC: -99.95 | QICu: -100.8 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Convergence: 0 - Converged: parameter and correlation tolerances satisfied. </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Mean coefficients [logit link]:</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)          x1 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>      0.0009      0.5738 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Dispersion coefficients [log link]:</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept) </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>       0.441 </span>
+<span class="r-in"><span></span></span>
+</code></pre></div>
+    </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside></div>
 

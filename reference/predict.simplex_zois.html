@@ -26,6 +26,7 @@ type."><meta property="og:image" content="https://evandeilton.github.io/fastsimp
 <li class="nav-item dropdown">
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/fastsimplexregmixed.html">Simplex mixed models for nested proportion data</a></li>
+    <li><a class="dropdown-item" href="../articles/gee-and-zois.html">Longitudinal GEE and zero/one-inflated simplex models</a></li>
     <li><a class="dropdown-item" href="../articles/benchmark.html">Benchmarks: fastsimplexreg vs simplexreg and betareg</a></li>
   </ul></li>
 <li class="nav-item"><a class="nav-link" href="../news/index.html">Changelog</a></li>
@@ -103,6 +104,29 @@ dispersion \(\hat\phi\)), <code>"zero"</code> (\(\hat\pi_0 = P(Y = 0)\)), <code>
     <div class="dont-index"><p><code><a href="fastsimplexzois.html">fastsimplexzois()</a></code>, <code><a href="simplex_zois-methods.html">fitted.simplex_zois()</a></code></p></div>
     </div>
 
+    <div class="section level2">
+    <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
+    <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">n</span> <span class="op">&lt;-</span> <span class="fl">120</span></span></span>
+<span class="r-in"><span><span class="va">dat</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>x1 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="va">n</span><span class="op">)</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">y0</span> <span class="op">&lt;-</span> <span class="fu"><a href="simplex-distribution.html">rsimplex</a></span><span class="op">(</span><span class="va">n</span>, <span class="fu"><a href="simplex_linkinv.html">simplex_linkinv</a></span><span class="op">(</span><span class="fl">0.2</span> <span class="op">+</span> <span class="fl">0.6</span> <span class="op">*</span> <span class="va">dat</span><span class="op">$</span><span class="va">x1</span>, <span class="st">"logit"</span><span class="op">)</span>, <span class="fl">0.8</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">u</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/Uniform.html" class="external-link">runif</a></span><span class="op">(</span><span class="va">n</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">dat</span><span class="op">$</span><span class="va">y</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/ifelse.html" class="external-link">ifelse</a></span><span class="op">(</span><span class="va">u</span> <span class="op">&lt;</span> <span class="fl">0.12</span>, <span class="fl">0</span>, <span class="fu"><a href="https://rdrr.io/r/base/ifelse.html" class="external-link">ifelse</a></span><span class="op">(</span><span class="va">u</span> <span class="op">&gt;</span> <span class="fl">0.90</span>, <span class="fl">1</span>, <span class="va">y0</span><span class="op">)</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="fastsimplexzois.html">fastsimplexzois</a></span><span class="op">(</span><span class="va">y</span> <span class="op">~</span> <span class="va">x1</span> <span class="op">|</span> <span class="fl">1</span> <span class="op">|</span> <span class="fl">1</span> <span class="op">|</span> <span class="fl">1</span>, data <span class="op">=</span> <span class="va">dat</span>, n_threads <span class="op">=</span> <span class="fl">1L</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">head</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">fit</span>, type <span class="op">=</span> <span class="st">"all"</span><span class="op">)</span><span class="op">)</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>    response        mu       phi  pi0       pi1</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 1 0.6509930 0.7223158 0.6449288 0.15 0.1333333</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 2 0.4513833 0.4437906 0.6449288 0.15 0.1333333</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 3 0.5521200 0.5843534 0.6449288 0.15 0.1333333</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 4 0.5803297 0.6237159 0.6449288 0.15 0.1333333</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 5 0.5564825 0.5904408 0.6449288 0.15 0.1333333</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 6 0.5013714 0.5135415 0.6449288 0.15 0.1333333</span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">fit</span>, newdata <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>x1 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">1</span>, <span class="fl">0</span>, <span class="fl">1</span><span class="op">)</span><span class="op">)</span>, type <span class="op">=</span> <span class="st">"response"</span><span class="op">)</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>         1         2         3 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 0.4053278 0.5129572 0.6168648 </span>
+<span class="r-in"><span></span></span>
+</code></pre></div>
+    </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside></div>
 

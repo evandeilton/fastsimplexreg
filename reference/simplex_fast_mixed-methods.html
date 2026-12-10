@@ -222,6 +222,7 @@ or unconditionally by simulating fresh cluster random effects from
 <li class="nav-item dropdown">
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-articles"><li><a class="dropdown-item" href="../articles/fastsimplexregmixed.html">Simplex mixed models for nested proportion data</a></li>
+    <li><a class="dropdown-item" href="../articles/gee-and-zois.html">Longitudinal GEE and zero/one-inflated simplex models</a></li>
     <li><a class="dropdown-item" href="../articles/benchmark.html">Benchmarks: fastsimplexreg vs simplexreg and betareg</a></li>
   </ul></li>
 <li class="nav-item"><a class="nav-link" href="../news/index.html">Changelog</a></li>
@@ -614,7 +615,7 @@ longitudinal mixed effects model. <em>Biometrics</em>, <strong>50</strong>(4), 1
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 314.2067</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/formula.html" class="external-link">formula</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> y ~ x1</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;environment: 0x58a46ce02038&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;environment: 0x601d2e1d7228&gt;</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/utils/head.html" class="external-link">head</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/model.matrix.html" class="external-link">model.matrix</a></span><span class="op">(</span><span class="va">fit</span>, <span class="st">"random"</span><span class="op">)</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   (Intercept)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 1           1</span>

@@ -33,3 +33,39 @@ The object `x`, invisibly.
 
 [`fastsimplexzois()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexzois.md),
 [`summary.simplex_zois()`](https://evandeilton.github.io/fastsimplexreg/reference/summary.simplex_zois.md)
+
+## Examples
+
+``` r
+set.seed(42)
+n <- 120
+dat <- data.frame(x1 = rnorm(n))
+y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+u <- runif(n)
+dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+print(fit)
+#> 
+#> Zero-one-inflated simplex regression (ML)
+#> Formula: y ~ x1 | 1 | 1 | 1
+#> Mean link: logit | Dispersion link: log 
+#> Observations:120 (zero:18, interior:86, one:16)
+#> Log-likelihood: -0.9658 | AIC: 11.93 | BIC: 25.87 
+#> Convergence: 0 - Converged. 
+#> 
+#> Mean coefficients [logit link]:
+#> (Intercept)          x1 
+#>      0.1190      0.6105 
+#> 
+#> Dispersion coefficients [log link]:
+#> (Intercept) 
+#>     -0.4386 
+#> 
+#> Zero-inflation coefficients [logit link]:
+#> (Intercept) 
+#>      -1.564 
+#> 
+#> One-inflation coefficients [logit link]:
+#> (Intercept) 
+#>     -1.6818 
+```

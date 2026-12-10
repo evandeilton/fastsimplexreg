@@ -50,3 +50,42 @@ convergence diagnostics. The `print` method returns `x` invisibly.
 
 [`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md),
 [`print.simplex_gee()`](https://evandeilton.github.io/fastsimplexreg/reference/print.simplex_gee.md)
+
+## Examples
+
+``` r
+set.seed(1)
+dat <- data.frame(
+  subject = factor(rep(seq_len(20), each = 4)),
+  visit = rep(seq_len(4), times = 20),
+  x1 = rnorm(80)
+)
+dat$y <- rsimplex(80, simplex_linkinv(0.1 + 0.5 * dat$x1, "logit"), 1.5)
+fit <- fastsimplexgee(y ~ x1, id = subject, time = visit, data = dat,
+                      corr = "AR1", n_threads = 1L)
+summary(fit)
+#> 
+#> Call:
+#> fastsimplexgee(formula = y ~ x1, id = subject, time = visit, 
+#>     data = dat, corr = "AR1", n_threads = 1L)
+#> 
+#> Quantile residuals:
+#>      Min       1Q   Median       3Q      Max 
+#> -2.74052 -0.65587 -0.07536  0.68444  2.65812 
+#> 
+#> Coefficients (mean model with logit link; robust sandwich SEs):
+#>             Estimate Std. Error z value Pr(>|z|)    
+#> (Intercept) 0.000893   0.061694   0.014    0.988    
+#> x1          0.573780   0.085295   6.727 1.73e-11 ***
+#> 
+#> Coefficients (dispersion model with log link; robust sandwich SEs):
+#>             Estimate Std. Error z value Pr(>|z|)   
+#> (Intercept)   0.4410     0.1363   3.236  0.00121 **
+#> ---
+#> Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+#> 
+#> Working correlation: AR1 | alpha: 0.0008282 
+#> QIC: -99.95 | QICu: -100.8 | Pseudo R-squared: 0.4869 
+#> Groups: 20 | Observations: 80 | Iterations: 9 
+#> Convergence: 0 - Converged: parameter and correlation tolerances satisfied. 
+```

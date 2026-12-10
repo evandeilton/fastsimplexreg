@@ -44,6 +44,7 @@
   <button class="nav-link dropdown-toggle" type="button" id="dropdown-articles" data-bs-toggle="dropdown" aria-expanded="false" aria-haspopup="true">Articles</button>
   <ul class="dropdown-menu" aria-labelledby="dropdown-articles">
 <li><a class="dropdown-item" href="articles/fastsimplexregmixed.html">Simplex mixed models for nested proportion data</a></li>
+    <li><a class="dropdown-item" href="articles/gee-and-zois.html">Longitudinal GEE and zero/one-inflated simplex models</a></li>
     <li><a class="dropdown-item" href="articles/benchmark.html">Benchmarks: fastsimplexreg vs simplexreg and betareg</a></li>
   </ul>
 </li>
@@ -307,7 +308,7 @@ h(\phi_i) = \mathbf{z}_i^\top \boldsymbol\gamma,</annotation></semantics></math>
 <div class="section level2">
 <h2 id="zeroone-inflated-proportions">Zero/one-inflated proportions<a class="anchor" aria-label="anchor" href="#zeroone-inflated-proportions"></a>
 </h2>
-<p>When responses include exact <code>0</code>s or <code>1</code>s, <code><a href="reference/fastsimplexzois.html">fastsimplexzois()</a></code> jointly models the interior simplex distribution and the boundary probabilities (Ospina and Ferrari, 2012):</p>
+<p>When responses include exact <code>0</code>s or <code>1</code>s, <code><a href="reference/fastsimplexzois.html">fastsimplexzois()</a></code> jointly models the interior simplex distribution and the boundary probabilities (Ospina and Ferrari, 2012), with standard extractors, randomized quantile residuals, and <code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> diagnostics:</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">2</span><span class="op">)</span></span>
 <span><span class="va">n</span> <span class="op">&lt;-</span> <span class="fl">300</span></span>
@@ -342,7 +343,7 @@ h(\phi_i) = \mathbf{z}_i^\top \boldsymbol\gamma,</annotation></semantics></math>
 <li>
 <strong>C++ OpenMP throughout</strong>: fitting, inference, residuals, deviance, predictions, and <code>d</code>/<code>p</code>/<code>q</code>/<code>r</code> distribution functions all run in compiled code (<code>n_threads = 1L</code> by default; <code>n_threads = 0L</code> requests all available threads).</li>
 <li>
-<strong>Lightweight imports</strong>: <code>ggplot2</code> and <code>rlang</code> are optional (<code>Suggests</code>), and <code>broom</code>/<code>generics</code> and <code>sandwich</code> methods register automatically when those packages are loaded.</li>
+<strong>Lightweight imports</strong>: <code>ggplot2</code> and <code>patchwork</code> are optional (<code>Suggests</code>), and <code>broom</code>/<code>generics</code> and <code>sandwich</code> methods register automatically when those packages are loaded.</li>
 </ul>
 <p>See the <a href="https://evandeilton.github.io/fastsimplexreg/articles/benchmark.html">benchmark article</a> for timing comparisons against <code>simplexreg</code> and <code>betareg</code> (the reproducible study ships in <code>inst/benchmark/</code>).</p>
 </div>

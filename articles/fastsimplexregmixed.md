@@ -223,6 +223,8 @@ supports a single grouping factor (two-level nesting), Gaussian random
 effects in the mean submodel, and fixed-effect variable dispersion. If
 you prefer a marginal longitudinal model without random effects, see
 [`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md)
+in the [longitudinal GEE and zero/one-inflated models
+vignette](https://evandeilton.github.io/fastsimplexreg/articles/gee-and-zois.md)
 (Song and Tan, 2000; Song, Qiu, and Tan, 2004).
 
 ## References

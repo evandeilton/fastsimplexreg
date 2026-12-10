@@ -34,3 +34,34 @@ The object `x`, invisibly.
 
 [`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md),
 [`summary.simplex_gee()`](https://evandeilton.github.io/fastsimplexreg/reference/summary.simplex_gee.md)
+
+## Examples
+
+``` r
+set.seed(1)
+dat <- data.frame(
+  subject = factor(rep(seq_len(20), each = 4)),
+  visit = rep(seq_len(4), times = 20),
+  x1 = rnorm(80)
+)
+dat$y <- rsimplex(80, simplex_linkinv(0.1 + 0.5 * dat$x1, "logit"), 1.5)
+fit <- fastsimplexgee(y ~ x1, id = subject, time = visit, data = dat,
+                      corr = "AR1", n_threads = 1L)
+print(fit)
+#> 
+#> Fast simplex GEE regression with variable dispersion
+#> Formula: y ~ x1
+#> Mean link: logit | Dispersion link: log 
+#> Working correlation: AR1 | alpha: 0.0008282 
+#> Observations: 80 | Groups: 20 
+#> QIC: -99.95 | QICu: -100.8 
+#> Convergence: 0 - Converged: parameter and correlation tolerances satisfied. 
+#> 
+#> Mean coefficients [logit link]:
+#> (Intercept)          x1 
+#>      0.0009      0.5738 
+#> 
+#> Dispersion coefficients [log link]:
+#> (Intercept) 
+#>       0.441 
+```

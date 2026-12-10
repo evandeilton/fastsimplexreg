@@ -43,3 +43,45 @@ An object of class `"summary.simplex_zois"`. The `print` method returns
 
 [`fastsimplexzois()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexzois.md),
 [`print.simplex_zois()`](https://evandeilton.github.io/fastsimplexreg/reference/print.simplex_zois.md)
+
+## Examples
+
+``` r
+set.seed(42)
+n <- 120
+dat <- data.frame(x1 = rnorm(n))
+y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+u <- runif(n)
+dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+summary(fit)
+#> 
+#> Call:
+#> fastsimplexzois(formula = y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+#> 
+#> Zero-one-inflated simplex regression (ML)
+#> Boundary counts: zero = 18, interior = 86, one = 16 (total = 120)
+#> 
+#> Coefficients (mean model with logit link):
+#>             Estimate Std. Error z value Pr(>|z|)    
+#> (Intercept)  0.11897    0.03964   3.001  0.00269 ** 
+#> x1           0.61053    0.03545  17.220  < 2e-16 ***
+#> 
+#> Coefficients (dispersion model with log link):
+#>             Estimate Std. Error z value Pr(>|z|)   
+#> (Intercept)  -0.4386     0.1525  -2.876  0.00403 **
+#> 
+#> Coefficients (zero-inflation model with logit link):
+#>             Estimate Std. Error z value Pr(>|z|)    
+#> (Intercept)  -1.5640     0.2592  -6.034  1.6e-09 ***
+#> 
+#> Coefficients (one-inflation model with logit link):
+#>             Estimate Std. Error z value Pr(>|z|)    
+#> (Intercept)  -1.6818     0.2723  -6.177 6.54e-10 ***
+#> ---
+#> Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+#> 
+#> Log-likelihood:-0.9658 (interior:94.07, boundary:-95.04)
+#> AIC: 11.93 | BIC: 25.87 | df: 5 
+#> Convergence: 0 - Converged. 
+```

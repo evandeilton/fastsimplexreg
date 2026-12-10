@@ -94,3 +94,29 @@ model summary (`glance`), or observation-level augmented data
 
 [`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md),
 [`summary.simplex_gee()`](https://evandeilton.github.io/fastsimplexreg/reference/summary.simplex_gee.md)
+
+## Examples
+
+``` r
+if (requireNamespace("generics", quietly = TRUE)) {
+  set.seed(1)
+  dat <- data.frame(
+    subject = factor(rep(seq_len(20), each = 4)),
+    visit = rep(seq_len(4), times = 20),
+    x1 = rnorm(80)
+  )
+  dat$y <- rsimplex(80, simplex_linkinv(0.1 + 0.5 * dat$x1, "logit"), 1.5)
+  fit <- fastsimplexgee(y ~ x1, id = subject, time = visit, data = dat,
+                        corr = "AR1", n_threads = 1L)
+  generics::tidy(fit, conf.int = TRUE)
+  generics::glance(fit)
+  head(generics::augment(fit))
+}
+#>           y         x1 (id) (time)   .fitted .fitted.dispersion     .resid
+#> 1 0.3640596 -0.6264538    1      1 0.4113098           1.554284 -0.2755940
+#> 2 0.4312597  0.1836433    1      2 0.5265410           1.554284 -0.6340933
+#> 3 0.4776370 -0.8356286    1      3 0.3825890           1.554284  0.7124172
+#> 4 0.7507878  1.5952808    1      4 0.7142739           1.554284  0.2212325
+#> 5 0.7105917  0.3295078    2      1 0.5473472           1.554284  1.1400748
+#> 6 0.5275579 -0.8204684    2      2 0.3846458           1.554284  1.0345867
+```
