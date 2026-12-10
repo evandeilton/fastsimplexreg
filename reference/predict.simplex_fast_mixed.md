@@ -3,9 +3,13 @@
 Computes predictions from a fitted `"simplex_fast_mixed"` model, either
 on the data used for fitting or on new data. Predictions are conditional
 on the estimated random effects by default; `re.form` requests
-population-level predictions instead. When `newdata` is supplied, the
-stored `terms`, `xlevels` and `contrasts` are reused so that the design
-matrices are built consistently with the fit.
+population-level predictions (random effects set to zero), and
+`type = "marginal"` computes the population marginal expectation
+\\E_b\\g^{-1}(x_i^\top \beta + z_i^\top b)\\\\ by Gauss-Hermite
+quadrature over \\b \sim N_q(0, \hat\Sigma)\\. When `newdata` is
+supplied, the stored `terms` (including `predvars`), `xlevels` and
+`contrasts` are reused so that design matrices are built consistently
+with the fit.
 
 ## Usage
 
@@ -14,8 +18,9 @@ matrices are built consistently with the fit.
 predict(
   object,
   newdata = NULL,
-  type = c("response", "mean", "dispersion", "link", "both"),
+  type = c("response", "mean", "marginal", "dispersion", "link", "both"),
   re.form = NULL,
+  nGH = 21L,
   ...
 )
 ```
@@ -32,14 +37,21 @@ predict(
 
 - type:
 
-  Type of prediction: `"response"`/`"mean"`, `"dispersion"`, `"link"` or
-  `"both"`.
+  Type of prediction: `"response"`/`"mean"`, `"marginal"` (population
+  marginal expectation integrating out the random effects),
+  `"dispersion"`, `"link"` or `"both"`.
 
 - re.form:
 
   Controls the random effects. `NULL` (default) includes the estimated
-  random effects for groups seen in the fit; `NA` (or `~0`) gives
-  population-level predictions (random effects set to zero).
+  random effects for groups seen in the fit; `NA`, `~0` or `~-1` gives
+  population-level predictions (random effects set to zero). Any other
+  value raises an error. Ignored when `type = "marginal"`.
+
+- nGH:
+
+  Integer number of Gauss-Hermite quadrature nodes used when
+  `type = "marginal"` (default `21L`).
 
 - ...:
 
@@ -65,7 +77,11 @@ fit <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat,
                            nAGQ = 7, n_threads = 1)
 head(predict(fit))
 #>         1         2         3         4         5         6 
-#> 0.8358421 0.7530194 0.8532132 0.5550628 0.7354481 0.8520072 
+#> 0.8292126 0.7532871 0.8455117 0.5763876 0.7374397 0.8443745 
 head(predict(fit, re.form = NA))
-#> [1] 0.6768264 0.5563583 0.7050874 0.3391156 0.5334640 0.7030878
+#>         1         2         3         4         5         6 
+#> 0.6681407 0.5587157 0.6941418 0.3607045 0.5380349 0.6922958 
+head(predict(fit, type = "marginal"))
+#>         1         2         3         4         5         6 
+#> 0.6509767 0.5522286 0.6749631 0.3753483 0.5338076 0.6732511 
 ```

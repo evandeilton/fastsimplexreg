@@ -2,8 +2,7 @@
 
 Diagnostic plots built with ggplot2, sharing the panels of
 [`plot.simplex_fast()`](https://evandeilton.github.io/fastsimplexreg/reference/plot.simplex_fast.md)
-but based on the mixed-model fit (residuals are conditional on the
-empirical-Bayes random effects).
+based on conditional residuals.
 
 ## Usage
 
@@ -12,7 +11,7 @@ empirical-Bayes random effects).
 plot(
   x,
   which = 1:4,
-  type = c("quantile", "deviance", "pearson", "response"),
+  type = c("quantile", "deviance", "pearson", "response", "stdPerr", "stdscor", "adjvar"),
   smooth = TRUE,
   ...
 )
@@ -30,9 +29,9 @@ plot(
 
 - type:
 
-  Type of residual used in panels 1-3: `"quantile"` (the default;
-  randomised quantile residuals), `"deviance"`, `"pearson"` or
-  `"response"`. See
+  Type of residual used in panels 1-3: `"quantile"` (default),
+  `"deviance"`, `"pearson"`, `"response"`, `"stdPerr"`, `"stdscor"` or
+  `"adjvar"`. See
   [`residuals.simplex_fast_mixed()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md).
 
 - smooth:

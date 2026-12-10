@@ -1,31 +1,54 @@
-# Inverse of the Simplex Mean Link
+# Simplex Mean Link Functions and Their Inverses
 
-Computes the mean \\\mu = g^{-1}(\eta)\\ from a linear predictor `eta`,
-using the same C++ backend employed when fitting a model with
-[`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md).
-Four links are supported:
+Computes the inverse mean link \\\mu = g^{-1}(\eta)\\ via
+`simplex_linkinv()` and the forward mean link \\\eta = g(\mu)\\ via
+`simplex_linkfun()`, using the same C++ backend employed when fitting a
+model with
+[`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md)
+or
+[`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md).
+Five distinct links are supported (with `"loglog"` accepted as an alias
+for `"neglog"`):
 
 - `logit`:
 
-  \\g^{-1}(\eta) = 1 / (1 + e^{-\eta})\\.
+  \\g^{-1}(\eta) = 1 / (1 + e^{-\eta})\\, \\g(\mu) = \log\\\mu / (1 -
+  \mu)\\\\.
 
 - `probit`:
 
-  \\g^{-1}(\eta) = \Phi(\eta)\\.
+  \\g^{-1}(\eta) = \Phi(\eta)\\, \\g(\mu) = \Phi^{-1}(\mu)\\.
 
 - `cloglog`:
 
-  \\g^{-1}(\eta) = 1 - \exp(-\exp(\eta))\\.
+  \\g^{-1}(\eta) = 1 - \exp(-\exp(\eta))\\, \\g(\mu) = \log\\-\log(1 -
+  \mu)\\\\.
 
-- `neglog`:
+- `neglog`, `loglog`:
 
-  \\g^{-1}(\eta) = \exp(-\exp(-\eta))\\, following the definition in
-  Zhang et al. (2016).
+  \\g^{-1}(\eta) = \exp(-\exp(-\eta))\\, \\g(\mu) =
+  -\log\\-\log(\mu)\\\\, following the definition in Zhang et al.
+  (2016).
+
+- `cauchit`:
+
+  \\g^{-1}(\eta) = \frac{1}{2} + \frac{1}{\pi}\arctan(\eta)\\, \\g(\mu)
+  = \tan\\\pi(\mu - \frac{1}{2})\\\\.
 
 ## Usage
 
 ``` r
-simplex_linkinv(eta, link = c("logit", "probit", "cloglog", "neglog"))
+simplex_linkinv(
+  eta,
+  link = c("logit", "probit", "cloglog", "neglog", "loglog", "cauchit"),
+  n_threads = 1L
+)
+
+simplex_linkfun(
+  mu,
+  link = c("logit", "probit", "cloglog", "neglog", "loglog", "cauchit"),
+  n_threads = 1L
+)
 ```
 
 ## Arguments
@@ -37,11 +60,22 @@ simplex_linkinv(eta, link = c("logit", "probit", "cloglog", "neglog"))
 - link:
 
   Character string selecting the mean link. One of `"logit"`,
-  `"probit"`, `"cloglog"` or `"neglog"`.
+  `"probit"`, `"cloglog"`, `"neglog"`, `"loglog"` or `"cauchit"`.
+
+- n_threads:
+
+  Integer number of OpenMP threads. Use `0L` to request all threads
+  available to the backend. Defaults to `1L` (serial).
+
+- mu:
+
+  Numeric vector; means strictly inside \\(0, 1)\\.
 
 ## Value
 
-A numeric vector of means in \\(0, 1)\\, of the same length as `eta`.
+For `simplex_linkinv()`, a numeric vector of means in \\(0, 1)\\ of the
+same length as `eta`. For `simplex_linkfun()`, a numeric vector of
+linear predictors of the same length as `mu`.
 
 ## References
 
@@ -52,14 +86,19 @@ Regression Analysis of Proportional Data Using the Simplex Distribution.
 
 ## See also
 
-[`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md)
+[`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md),
+[`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)
 
 ## Examples
 
 ``` r
 eta <- seq(-3, 3, length.out = 7)
-simplex_linkinv(eta, link = "logit")
+mu <- simplex_linkinv(eta, link = "logit")
+mu
 #> [1] 0.04742587 0.11920292 0.26894142 0.50000000 0.73105858 0.88079708 0.95257413
+simplex_linkfun(mu, link = "logit")
+#> [1] -3 -2 -1  0  1  2  3
+
 simplex_linkinv(eta, link = "probit")
 #> [1] 0.001349898 0.022750132 0.158655254 0.500000000 0.841344746 0.977249868
 #> [7] 0.998650102
@@ -68,4 +107,6 @@ simplex_linkinv(eta, link = "cloglog")
 simplex_linkinv(eta, link = "neglog")
 #> [1] 1.892179e-09 6.179790e-04 6.598804e-02 3.678794e-01 6.922006e-01
 #> [6] 8.734230e-01 9.514320e-01
+simplex_linkinv(eta, link = "cauchit")
+#> [1] 0.1024164 0.1475836 0.2500000 0.5000000 0.7500000 0.8524164 0.8975836
 ```

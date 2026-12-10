@@ -1,0 +1,55 @@
+# Residuals for a Zero/One-Inflated Simplex Fit
+
+Computes response residuals (\\y_i - \hat E\[Y_i\]\\) or Dunn and Smyth
+(1996) randomized quantile residuals for the mixed discrete-continuous
+ZOIS distribution.
+
+## Usage
+
+``` r
+# S3 method for class 'simplex_zois'
+residuals(object, type = c("response", "quantile"), ...)
+```
+
+## Arguments
+
+- object:
+
+  An object of class `"simplex_zois"`.
+
+- type:
+
+  Residual type: `"response"` (default) or `"quantile"`.
+
+- ...:
+
+  Additional arguments, currently ignored.
+
+## Value
+
+A numeric vector of residuals (respecting
+[`na.exclude()`](https://rdrr.io/r/stats/na.fail.html)).
+
+## Details
+
+For `type = "quantile"`, the probability integral transform is
+randomized on the point masses at \\0\\ and \\1\\:
+
+- If \\y_i = 0\\, \\u_i \sim \mathrm{Uniform}(0, \hat\pi\_{0,i})\\.
+
+- If \\y_i \in (0, 1)\\, \\u_i = \hat\pi\_{0,i} + (1 - \hat\pi\_{0,i} -
+  \hat\pi\_{1,i}) F\_{\mathrm{simplex}}(y_i; \hat\mu_i, \hat\phi_i)\\.
+
+- If \\y_i = 1\\, \\u_i \sim \mathrm{Uniform}(1 - \hat\pi\_{1,i}, 1)\\.
+
+The quantile residual is then \\\Phi^{-1}(u_i)\\.
+
+## References
+
+Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
+*Journal of Computational and Graphical Statistics*, **5**(3), 236–244.
+[doi:10.1080/10618600.1996.10474708](https://doi.org/10.1080/10618600.1996.10474708)
+
+## See also
+
+[`fastsimplexzois()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexzois.md)

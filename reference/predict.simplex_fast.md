@@ -2,8 +2,13 @@
 
 Computes predictions from a fitted `"simplex_fast"` model, either on the
 data used for fitting or on new data. When `newdata` is supplied, the
-stored `terms`, `xlevels` and `contrasts` are reused so that the design
-matrices are built consistently with the fit.
+stored `terms` (including `predvars` for data-dependent bases such as
+[`poly()`](https://rdrr.io/r/stats/poly.html),
+[`scale()`](https://rdrr.io/r/base/scale.html) and
+[`splines::ns()`](https://rdrr.io/r/splines/ns.html)), `xlevels` and
+`contrasts` are reused so that design matrices are built consistently
+with the fit. Only the submodel required by `type` is evaluated on
+`newdata`.
 
 ## Usage
 
@@ -58,12 +63,12 @@ dat$y <- rsimplex(n, mu, exp(-0.5 + 0.3 * dat$z1))
 fit <- fastsimplexreg(y ~ x1 | z1, data = dat, n_threads = 1L)
 head(predict(fit, type = "response"))
 #>         1         2         3         4         5         6 
-#> 0.3841861 0.5525140 0.7495474 0.3499761 0.5108834 0.5443204 
+#> 0.3947987 0.5538314 0.7408816 0.3621535 0.5146213 0.5461143 
 head(predict(fit, newdata = dat[1:5, ], type = "both"))
 #>          mu       phi
-#> 1 0.3841861 0.4715160
-#> 2 0.5525140 0.4719501
-#> 3 0.7495474 0.7181893
-#> 4 0.3499761 0.2724608
-#> 5 0.5108834 0.6809525
+#> 1 0.3947987 0.5309856
+#> 2 0.5538314 0.5314250
+#> 3 0.7408816 0.7750815
+#> 4 0.3621535 0.3243209
+#> 5 0.5146213 0.7388618
 ```

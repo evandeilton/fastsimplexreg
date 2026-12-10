@@ -4,13 +4,14 @@
 
 `fastsimplexreg` aims to be a fast, modern implementation of **simplex
 regression** for proportions in $`(0, 1)`$. This article benchmarks it
-against the two established CRAN packages for bounded responses, and is
-explicit about what each comparison does and does not prove:
+against two packages for bounded responses, `betareg` (on CRAN) and
+`simplexreg` (archived on CRAN), and is explicit about what each
+comparison does and does not prove:
 
-- **vs [`simplexreg`](https://CRAN.R-project.org/package=simplexreg)** —
-  the *same* distribution (simplex). The two therefore fit the identical
-  likelihood and can be compared on **both accuracy and speed**: the
-  estimates must coincide, and we ask how much faster we get there.
+- **vs [`simplexreg`](https://CRAN.R-project.org/package=simplexreg)**
+  (archived on CRAN) — both packages fit a simplex model, so they can be
+  compared on **both accuracy and speed**. Sections 1 and 4 show where
+  the estimates agree and where they do not.
 - **vs [`betareg`](https://CRAN.R-project.org/package=betareg)** — the
   *beta* distribution, a different model. This is a fair **speed /
   capability** comparator (both fit mean-and-dispersion regressions for
@@ -25,22 +26,23 @@ A deliberate omission: we **never** compare log-likelihoods across
 packages. On the very same fit where the coefficients agree to seven
 digits, the reported `logLik` values differ in sign and magnitude,
 because the packages use different additive conventions (and `betareg`
-is a different family). Accuracy is demonstrated the honest way —
-through coefficient agreement and fitted-value correlation.
+is a different family). Accuracy is judged through coefficient
+agreement.
 
-*All results are precomputed (R R version 4.5.2 (2025-10-31),
-/usr/lib/x86_64-linux-gnu/openblas-pthread/libopenblasp-r0.3.26.so;
-simplexreg 1.3, betareg 3.2.4; 24 cores; seed 20260712). Each package
-receives the identical data per cell; `fastsimplexreg` is timed
-single-core and at 4 threads, and the single-core number is always
-shown.*
+*All results are precomputed with `fastsimplexreg` 0.2.1, `simplexreg`
+1.3 and `betareg` 3.2.4 (R version 4.5.2 (2025-10-31), OpenBLAS 0.3.26;
+24 cores; seed 20260712; run on 2026-07-12). They have not been re-run
+for later versions of `fastsimplexreg`. Each package receives the
+identical data per cell; `fastsimplexreg` is timed single-core and at 4
+threads, and the single-core number is always shown.*
 
-## 1. Accuracy: the same maximum-likelihood estimates
+## 1. Accuracy on simulated data
 
 Fitting the identical simplex model (logit mean with two covariates, log
 dispersion with one) on simulated data, `fastsimplexreg` and
-`simplexreg` return the same MLE. The largest coefficient disagreement
-is around `1e-6` and *tightens* as $`n`$ grows — pure optimiser noise.
+`simplexreg` return the same estimates. The largest coefficient
+difference is 7.8e-7 (at $`n = 500`$) and it *shrinks* as $`n`$ grows,
+to 1.1e-9 at $`n = 8000`$.
 
 | $`n`$ | max \|coef diff\| | fastsimplexreg | simplexreg | speed-up |
 |------:|:-----------------:|:--------------:|:----------:|:--------:|
@@ -67,23 +69,28 @@ mean-and-dispersion model, for $`n = 200`$ up to $`500{,}000`$.
 | 100000 |  0.8370   |  1.4480   |   4.4300   | 1.9540  |       5.3×        |      2.3×      |
 | 500000 |   17.28   |  3.2475   |   20.94    | 8.6075  |       1.2×        |      0.5×      |
 
-At single thread, `fastsimplexreg` is **5–13× faster than `simplexreg`**
-and **~2.3–4.4× faster than `betareg`** across $`n`$ up to $`10^5`$ —
-the range that covers most applied work. The scaling is near-linear
-(slope $`\approx 1.0`$ up to $`10^5`$); the competitors have slightly
-lower slopes but far larger constant factors, so the absolute time still
-favours `fastsimplexreg`.
+With `fastsimplexreg` 0.2.1 at a single thread and a logit link, the fit
+is **5.3–13.4× faster than `simplexreg`** and **2.3–4.4× faster than
+`betareg`** for $`n`$ up to $`10^5`$. At $`n = 5\times10^5`$ the
+single-thread advantage is much smaller: **1.2×** over `simplexreg`, and
+`fastsimplexreg` took about twice as long as `betareg`. The scaling is
+near-linear up to $`10^5`$ (log-log slope $`\approx 1.0`$); the
+competitors have slightly lower slopes (about 0.9) but larger constant
+factors.
 
 ![](benchmark_files/figure-html/fig-speedup-1.png)
 
-Two honest points the figures make explicit. First, **multithreading is
-a scale-up story, not a free win**: at mid-$`n`$ (5000, 20000) four
-threads are *slower* than one, because thread startup and BLAS
-oversubscription dominate small per-fit work; the payoff appears at
-large scale (at $`n = 5\times10^5`$ the 4-thread run, 3.25 s, is the
-fastest of all four). Second, the **single-thread $`n = 5\times10^5`$
-cell is BLAS-bound and noisy** and we draw no advantage from it — only
-the 4-thread result there supports a claim.
+Two points to note. First, **multithreading is a scale-up story, not a
+free win**: at $`n = 5000`$, $`20000`$ and $`10^5`$ four threads are
+*slower* than one (0.52 s against 0.04 s, 0.60 s against 0.15 s, and
+1.45 s against 0.84 s), and the payoff appears at large scale (at
+$`n = 5\times10^5`$ the 4-thread run, 3.25 s, is the fastest of all
+four). Version 0.2.1 computed the linear predictors through BLAS and the
+current version does not (see `NEWS.md`), so the threaded timings here
+may not carry over to it. Second, the **single-thread
+$`n = 5\times10^5`$ cell** took 17.3 s against 0.84 s at $`n = 10^5`$
+(21 times longer for 5 times the data, two repetitions), and we draw no
+advantage from it — only the 4-thread result there supports a claim.
 
 ## 3. All four mean links
 
@@ -97,16 +104,35 @@ links. At $`n = 3000`$ every fit converges in both packages, and
 
 On the three standard datasets from `betareg` — `GasolineYield`,
 `ReadingSkills` and `FoodExpenditure` — all three packages fit a
-constant-dispersion model successfully. The correlation between the
-`fastsimplexreg` and `simplexreg` fitted means is **exactly 1.00 on
-every dataset**, confirming identical estimation on real data;
-`fastsimplexreg` is at least as fast as both references.
+constant-dispersion model successfully, and `fastsimplexreg` is at least
+as fast as both references. The `fastsimplexreg` and `simplexreg` fitted
+means have correlation 1.00 on every dataset and the mean coefficients
+agree, but the two packages do **not** return the same dispersion
+intercept:
+
+| data set | $`n`$ | $`p`$ | max \|mean coef diff\| | dispersion intercept, fastsimplexreg | dispersion intercept, simplexreg | simplexreg − fastsimplexreg | $`\log\{n/(n-p)\}`$ |
+|:---|:--:|:--:|:--:|:--:|:--:|:--:|:--:|
+| GasolineYield | 32 | 2 | 7.9e-08 | 0.912 | 0.977 | 0.0645 | 0.0645 |
+| ReadingSkills | 44 | 3 | 3.5e-06 | 3.443 | 3.513 | 0.0706 | 0.0706 |
+| FoodExpenditure | 38 | 3 | 1.8e-08 | -0.289 | -0.207 | 0.0822 | 0.0822 |
+
+The dispersion intercepts are on the log scale. The gap equals
+$`\log\{n/(n-p)\}`$, with $`p`$ the number of mean coefficients, so
+`simplexreg` appears to rescale the maximum-likelihood dispersion by
+$`n/(n-p)`$ (deviance over residual degrees of freedom).
+[`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md)
+now also provides exact Cox-Reid REML via `type = "REML"` for
+bias-adjusted dispersion estimation in small samples. `simplexreg` is
+archived on CRAN and is not installed here, so its code was not read and
+it was not re-run for this article. Identical estimates are therefore
+shown only on the simulated data of Section 1, where the dispersion
+depends on a covariate and the estimates agree.
 
 ![](benchmark_files/figure-html/fig-realdata-1.png)
 
 These datasets are tiny ($`n \le 44`$) with millisecond fit times, so
 the real-data speed-ups are directionally consistent rather than precise
-multipliers; their firm message is correctness (correlation $`= 1`$).
+multipliers.
 
 ## 5. The mixed model — where nothing else exists
 
@@ -130,13 +156,15 @@ $`J`$.
 
 ## Bottom line
 
-- **vs `simplexreg`:** numerically identical maximum-likelihood
-  estimates (max coefficient difference $`\le 10^{-6}`$; fitted-mean
-  correlation $`= 1`$) while running **~5–13× faster** at practical
-  sizes ($`n`$ up to $`10^5`$) and across all four mean links.
-- **vs `betareg`:** comparable-to-faster (~2–4× single-thread up to
-  $`n = 10^5`$) while fitting a *richer* model surface — variable
-  dispersion, four links, and mixed effects.
+- **vs `simplexreg`** (`fastsimplexreg` 0.2.1, single thread): the same
+  estimates on simulated data (max coefficient difference
+  $`7.8\times10^{-7}`$), **5.3–13.4× faster** for $`n`$ up to $`10^5`$
+  (logit link) and 1.2× at $`n = 5\times10^5`$. On the real data sets
+  the fitted means agree but the dispersion intercepts differ by
+  0.065–0.082, which equals $`\log\{n/(n-p)\}`$ (Section 4).
+- **vs `betareg`** (a different, beta model; speed only): **2.3–4.4×
+  faster** single-thread for $`n`$ up to $`10^5`$ (logit link); at
+  $`n = 5\times10^5`$`fastsimplexreg` took about twice as long.
 - **Mixed model:** the only tractable simplex GLMM available, linear in
   clusters, with nearly-free higher-order quadrature.
 
@@ -154,7 +182,8 @@ package:
 file.edit(system.file("benchmark", "run_benchmark.R", package = "fastsimplexreg"))
 file.edit(system.file("benchmark", "viz_figures.R",  package = "fastsimplexreg"))
 
-# Re-run end to end (requires simplexreg and betareg to be installed):
+# Re-run end to end (requires betareg and simplexreg; simplexreg is archived on
+# CRAN and must be installed from the CRAN archive):
 source(system.file("benchmark", "run_benchmark.R", package = "fastsimplexreg"))
 ```
 

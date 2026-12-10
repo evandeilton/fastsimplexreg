@@ -17,9 +17,7 @@ print(x, digits = max(3L, getOption("digits") - 3L), ...)
 - x:
 
   An object of class `"VarCorr.simplex_fast_mixed"`, as returned by
-  [`VarCorr.simplex_fast_mixed()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
-  – not a fitted model, but the covariance matrix itself, with its
-  `stddev`/`correlation`/`group` attributes.
+  [`VarCorr.simplex_fast_mixed()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md).
 
 - digits:
 

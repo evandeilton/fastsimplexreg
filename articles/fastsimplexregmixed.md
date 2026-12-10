@@ -2,81 +2,63 @@
 
 ## 1. Nested proportion data
 
-Continuous proportions in $`(0, 1)`$ are frequently **nested**: repeated
-measurements within a subject, students within schools, plots within
-sites. The observations within a cluster are correlated, and treating
-them as independent understates uncertainty and can bias both the mean
-and the dispersion estimates.
+Continuous proportions in $`(0, 1)`$ often come in clusters: repeated
+measurements on the same subject, students in schools, or batches in an
+experiment. Ignoring that clustering understates uncertainty and can
+distort estimates.
 [`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)
-extends the simplex regression of
+extends
 [`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/articles/fastsimplexreg.md)
-with a cluster-specific random effect, while keeping the
-variable-dispersion structure.
+with cluster-specific random effects while keeping variable dispersion.
 
 ## 2. The two-level simplex mixed model
 
-For observation $`i`$ in cluster $`j`$, conditionally on a cluster
-random effect $`b_j \sim N_q(0, \Sigma)`$,
+For observation $`i`$ in cluster $`j`$, conditional on a random effect
+$`b_j \sim N_q(0, \Sigma)`$,
 ``` math
 y_{ij} \mid b_j \sim \mathrm{Simplex}(\mu_{ij}, \phi_{ij}), \qquad
 g(\mu_{ij}) = x_{ij}^\top\beta + z_{ij}^\top b_j, \qquad
-\log\phi_{ij} = w_{ij}^\top\gamma .
+\log\phi_{ij} = w_{ij}^\top\gamma.
 ```
-The fixed effects $`\beta`$ (mean) and $`\gamma`$ (dispersion) use the
-same multi-part `Formula` as the fixed-effects fit; the
-$`q`$-dimensional random effect $`b_j`$ enters the mean submodel and
-induces the within-cluster correlation. The mean link $`g`$ is one of
-`logit`, `probit`, `cloglog`, `neglog`; the dispersion uses a log link
-and carries fixed effects only.
+The mean link $`g`$ can be `logit`, `probit`, `cloglog`, `neglog` (alias
+`loglog`), or `cauchit`; dispersion uses a log link and carries fixed
+effects. Case `weights` and per-submodel
+[`offset()`](https://rdrr.io/r/stats/offset.html) terms are also
+supported.
 
-Because the random effects are unobserved, the likelihood is the
-**marginal** likelihood obtained by integrating them out,
+Because $`b_j`$ is unobserved, estimation maximizes the marginal
+likelihood
 ``` math
 \ell(\theta) = \sum_j \log \int_{\mathbb{R}^q}
   \exp\!\Big\{\textstyle\sum_i \log f(y_{ij}\mid b)\Big\}\,
-  N(b; 0, \Sigma)\, \mathrm{d}b ,
+  N(b; 0, \Sigma)\, \mathrm{d}b,
 ```
-which has no closed form.
-
-### Adaptive Gauss-Hermite quadrature
-
-The integral is approximated by **adaptive Gauss-Hermite quadrature**
-(AGHQ). For each cluster the integrand is centred at its posterior mode
-and rescaled by the curvature there, after which a Gauss-Hermite rule
-with `nAGQ` points per dimension is applied. `nAGQ = 1` recovers the
-**Laplace approximation**; larger `nAGQ` refines the integral, at the
-cost of `nAGQ^q` evaluations per cluster. The random-effect covariance
-$`\Sigma = D D^\top`$ is estimated on an unconstrained log-Cholesky
-scale, so the estimate is always positive definite. The per-cluster
-inner mode-finding, the quadrature and the analytic score run in C++ and
-are parallelised over clusters with OpenMP.
+approximated by **adaptive Gauss-Hermite quadrature** (AGHQ; Pinheiro
+and Bates, 1995). Each cluster integral is centered at its posterior
+mode and scaled by its curvature before applying an `nAGQ`-point
+Gauss-Hermite rule. The covariance $`\Sigma = D D^\top`$ is
+parameterized on an unconstrained log-Cholesky scale so it stays
+positive definite.
 
 ### The `random` interface
 
-Random effects and the grouping factor are supplied through `random`,
-using the lme4-style bar:
+Random effects use the familiar lme4-style bar:
 
-- `random = ~ 1 | subject` — a random intercept;
-- `random = ~ 1 + t | subject` — a random intercept and a random slope
-  in `t`;
-- `random = ~ 0 + t | subject` — a random slope only.
+- `random = ~ 1 | subject` — random intercept;
+- `random = ~ 1 + t | subject` — random intercept and slope in `t`;
+- `random = ~ 0 + t | subject` — random slope only.
 
 ## 3. A worked example: gasoline yield by crude-oil batch
 
-We use the `GasolineYield` data from the **betareg** package: the
-response `yield` is the proportion of crude oil converted to gasoline,
-measured across experimental settings of temperature `temp` for 10
-crude-oil `batch`es (2-4 measurements each). Yields from the same batch
-share the crude oil’s unmeasured properties — a natural nested
-structure. We model the mean yield through `temp` and add a **random
-intercept per batch**.
+We use `GasolineYield` from **betareg**: `yield` is the proportion of
+crude oil converted to gasoline across temperatures `temp` for 10
+crude-oil `batch`es.
 
 ``` r
 
 if (has_betareg) {
   data("GasolineYield", package = "betareg")
 } else {
-  # Synthetic stand-in so the vignette renders without 'betareg'.
   set.seed(1)
   J <- 10; nj <- 3; n <- J * nj
   batch <- factor(rep(seq_len(J), each = nj))
@@ -137,11 +119,12 @@ summary(fit)
 #> (Intercept)   0.3406   0.5836
 #> 
 #> Log-likelihood: 53.17 | AIC: -98.34 | BIC: -92.48 
-#> Observations: 32 | Groups: 10 | nAGQ: 15 | Iterations: 18 
+#> Pseudo R-squared: 0.9613 | Observations: 32 | Groups: 10 | nAGQ: 15 | Iterations: 62 
 #> Convergence: 0 - Converged: relative objective tolerance satisfied.
 ```
 
-The estimated between-batch variance and the group-level random effects:
+Variance components and cluster random effects (empirical-Bayes modes by
+default, or AGHQ posterior means via `method = "mean"`):
 
 ``` r
 
@@ -149,37 +132,48 @@ VarCorr(fit)
 #> Random effects covariance (group: batch)
 #>             Variance Std.Dev.
 #> (Intercept)   0.3406   0.5836
-head(ranef(fit))
-#>   (Intercept)
-#> 1   0.9356346
-#> 2   0.4541726
-#> 3   0.6156295
-#> 4   0.1598588
-#> 5   0.1528583
-#> 6   0.1309977
+head(cbind(mode = ranef(fit)[, 1], mean = ranef(fit, method = "mean")[, 1]))
+#>        mode      mean
+#> 1 0.9356345 0.9425120
+#> 2 0.4541725 0.4659208
+#> 3 0.6156294 0.6282207
+#> 4 0.1598587 0.1690256
+#> 5 0.1528583 0.1663123
+#> 6 0.1309976 0.1434677
 ```
 
-A non-negligible random-intercept variance confirms that batches differ
-systematically in baseline yield beyond what temperature explains —
-exactly the heterogeneity a fixed-effects fit on the pooled data would
-ignore. The number of groups and the marginal fit statistics:
+To test whether the random intercept improves on the pooled
+fixed-effects fit, [`anova()`](https://rdrr.io/r/stats/anova.html) uses
+the boundary-adjusted chi-bar-squared mixture (Self and Liang, 1987;
+Stram and Lee, 1994):
 
 ``` r
 
-c(groups = ngrps(fit), nobs = nobs(fit))
-#> groups   nobs 
-#>     10     32
-c(logLik = as.numeric(logLik(fit)), AIC = AIC(fit), BIC = BIC(fit))
-#>    logLik       AIC       BIC 
-#>  53.17239 -98.34478 -92.48184
+fit_fixed <- fastsimplexreg(yield ~ temp, data = GasolineYield, link = "logit")
+anova(fit_fixed, fit)
+#> Likelihood Ratio Test Table
+#> 
+#> Model 1: yield ~ temp
+#> Model 2: yield ~ temp | random = ~1 | batch
+#> Boundary-adjusted chi-bar-squared p-value used for variance-component test.
+#>         Df LogLik Deviance  Pr(>Chi)    
+#> Model 1  3 37.647                       
+#> Model 2  4 53.172   31.051 1.257e-08 ***
+#> ---
+#> Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 ```
 
-### Conditional vs population predictions
+### Conditional, population, and marginal predictions
 
-By default [`predict()`](https://rdrr.io/r/stats/predict.html) is
-**conditional** on the estimated random effects (a batch-specific
-curve); `re.form = NA` gives the **population-level** (marginal-mode)
-prediction with $`b = 0`$:
+[`predict()`](https://rdrr.io/r/stats/predict.html) supports three views
+of the mean:
+
+- **conditional** (default): includes the cluster’s estimated random
+  effect;
+- **population** (`re.form = NA`): sets $`b = 0`$ on the link scale;
+- **marginal** (`type = "marginal"`): integrates
+  $`E_b[g^{-1}(x^\top\beta + z^\top b)]`$ over
+  $`b \sim N(0, \hat\Sigma)`$ by Gauss-Hermite quadrature.
 
 ``` r
 
@@ -189,19 +183,21 @@ newd <- data.frame(temp = c(250, 350, 450),
 data.frame(
   temp        = newd$temp,
   conditional = predict(fit, newdata = newd, type = "response"),
-  population  = predict(fit, newdata = newd, type = "response", re.form = NA)
+  population  = predict(fit, newdata = newd, type = "response", re.form = NA),
+  marginal    = predict(fit, newdata = newd, type = "marginal")
 )
-#>   temp conditional population
-#> 1  250   0.1616028 0.07030687
-#> 2  350   0.3897324 0.20035583
-#> 3  450   0.6790645 0.45359424
+#>   temp conditional population   marginal
+#> 1  250   0.1616028 0.07030688 0.07998817
+#> 2  350   0.3897324 0.20035584 0.21548913
+#> 3  450   0.6790645 0.45359426 0.45697455
 ```
 
 ### Diagnostics
 
-The [`plot()`](https://rdrr.io/r/graphics/plot.default.html) method
-mirrors the fixed-effects diagnostics, with residuals computed
-**conditional on the empirical-Bayes random effects**:
+[`plot()`](https://rdrr.io/r/graphics/plot.default.html) draws the same
+four diagnostic panels as
+[`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md),
+using residuals conditional on the estimated random effects:
 
 ``` r
 
@@ -212,41 +208,48 @@ plot(fit, which = 1:4)
 
 ## 4. Choosing `nAGQ` and performance
 
-`nAGQ` trades accuracy for cost, but `nAGQ = 1` (the Laplace
-approximation) is not a supported choice for inference in this package:
-the analytic score is the score of the *exact* marginal likelihood, not
-of the coarse one-point quadrature, so at `nAGQ = 1` the two disagree by
-about 66% and the resulting Wald intervals cover only 57% of their
-nominal 95% (see
-[`?fastsimplexregmixed`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)
-for the measurements). Use `nAGQ >= 5` always, and `nAGQ >= 11` when
-reporting inference; `9`-`15` gives high accuracy for small clusters.
-Since the tensor grid has $`\mathtt{nAGQ}^q`$ nodes, keep the number of
-random effects small ($`q \le 3`$) and lower `nAGQ` as $`q`$ grows (good
-defaults, all comfortably above the supported minimum: `11` for
-$`q = 1`$, `9` for $`q = 2`$, `7` for $`q = 3`$). Because clusters are
-conditionally independent, the work is parallelised over clusters — set
-`n_threads = 0` to use all available cores.
+`nAGQ` trades accuracy for cost, and `nAGQ = 1` (Laplace) is not
+recommended for inference: use `nAGQ >= 5` always, and `nAGQ >= 11` when
+reporting standard errors or confidence intervals. Because the
+quadrature grid has $`\mathtt{nAGQ}^q`$ nodes per cluster, keep the
+random-effects dimension small ($`q \le 3`$). For $`q \le 3`$, the
+entire per-cluster solver runs in stack arithmetic with no BLAS calls
+inside OpenMP, so cluster parallelism (`n_threads`) scales cleanly.
 
-## 5. Scope and extensions
+## 5. Scope
 
-This version supports a single grouping factor (two-level nesting),
-Gaussian random effects in the mean submodel, and fixed-effect
-(variable) dispersion. Crossed or three-level random effects, and random
-effects in the dispersion submodel, are natural extensions for future
-releases.
+[`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)
+supports a single grouping factor (two-level nesting), Gaussian random
+effects in the mean submodel, and fixed-effect variable dispersion. If
+you prefer a marginal longitudinal model without random effects, see
+[`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md)
+(Song and Tan, 2000; Song, Qiu, and Tan, 2004).
 
 ## References
 
 Barndorff-Nielsen, O. E. and Jorgensen, B. (1991). Some parametric
 models on the simplex. *Journal of Multivariate Analysis*, **39**(1),
-106-116. <https://doi.org/10.1016/0047-259X(91)90008-P>
+106–116. <https://doi.org/10.1016/0047-259X(91)90008-P>
 
 Pinheiro, J. C. and Bates, D. M. (1995). Approximations to the
 log-likelihood function in the nonlinear mixed-effects model. *Journal
-of Computational and Graphical Statistics*, **4**(1), 12-35.
+of Computational and Graphical Statistics*, **4**(1), 12–35.
 <https://doi.org/10.1080/10618600.1995.10474663>
 
+Self, S. G. and Liang, K.-Y. (1987). Asymptotic properties of maximum
+likelihood estimators and likelihood ratio tests under nonstandard
+conditions. *Journal of the American Statistical Association*,
+**82**(398), 605–610. <https://doi.org/10.1080/01621459.1987.10478472>
+
 Song, P. X.-K. and Tan, M. (2000). Marginal models for longitudinal
-continuous proportional data. *Biometrics*, **56**(2), 496-502.
+continuous proportional data. *Biometrics*, **56**(2), 496–502.
 <https://doi.org/10.1111/j.0006-341X.2000.00496.x>
+
+Song, P. X.-K., Qiu, Z. and Tan, M. (2004). Modelling heterogeneous
+dispersion in marginal models for longitudinal proportional data.
+*Biometrical Journal*, **46**(5), 540–553.
+<https://doi.org/10.1002/bimj.200110052>
+
+Stram, D. O. and Lee, J. W. (1994). Variance components testing in the
+longitudinal mixed effects model. *Biometrics*, **50**(4), 1171–1177.
+<https://doi.org/10.2307/2533455>

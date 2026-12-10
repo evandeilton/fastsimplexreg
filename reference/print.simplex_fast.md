@@ -45,19 +45,18 @@ print(fit)
 #> 
 #> Fast simplex regression with variable dispersion
 #> Formula: y ~ x1
-#> <environment: 0x562e716ff830>
 #> Mean link: logit | Dispersion link: log 
 #> Observations: 200 
-#> Log-likelihood: 190.9 
-#> AIC: -375.9 
-#> BIC:  -366 
+#> Log-likelihood: 179.6 
+#> AIC: -353.2 
+#> BIC: -343.3 
 #> Convergence: 0 - Converged: relative objective tolerance satisfied. 
 #> 
 #> Mean coefficients [logit link]:
 #> (Intercept)          x1 
-#>      0.3648      0.5153 
+#>      0.2656      0.5142 
 #> 
 #> Dispersion coefficients [log link]:
 #> (Intercept) 
-#>      -0.156 
+#>     -0.0753 
 ```

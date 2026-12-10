@@ -20,7 +20,7 @@ using ggplot2. Up to four panels are available:
 plot(
   x,
   which = 1:4,
-  type = c("quantile", "deviance", "pearson", "response"),
+  type = c("quantile", "deviance", "pearson", "response", "stdPerr", "stdscor", "adjvar"),
   smooth = TRUE,
   ...
 )
@@ -34,20 +34,21 @@ plot(
 
 - which:
 
-  Integer vector selecting the panels to draw, a subset of `1:4`.
+  Non-empty integer vector selecting the panels to draw, a subset of
+  `1:4`.
 
 - type:
 
-  Type of residual used in panels 1-3: `"quantile"` (the default;
-  randomised quantile residuals, which are exactly standard normal under
-  a correctly specified model), `"deviance"`, `"pearson"` or
-  `"response"`. See
+  Type of residual used in panels 1-3: `"quantile"` (the default),
+  `"deviance"`, `"pearson"`, `"response"`, `"stdPerr"`, `"stdscor"` or
+  `"adjvar"`. See
   [`residuals.simplex_fast()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md).
 
 - smooth:
 
   Logical; if `TRUE` (the default) a LOESS smoother is added to the
-  residual and scale-location panels when there are enough observations.
+  residual and scale-location panels when there are enough observations
+  and distinct fitted values.
 
 - ...:
 
@@ -61,11 +62,12 @@ patchwork is available, or a named list of `ggplot` objects otherwise.
 
 ## Details
 
-Each panel is a self-contained `ggplot` object. When more than one panel
-is requested the panels are combined into a single figure with patchwork
-if that package is installed; otherwise they are drawn one after
-another. The (list of) `ggplot` object(s) is returned invisibly, so the
-plots can be further customised or re-arranged by the caller.
+Each panel is a self-contained `ggplot` object. Only the panels
+requested in `which` are constructed. When more than one panel is
+requested the panels are combined into a single figure with patchwork if
+that package is installed; otherwise they are drawn one after another.
+The (list of) `ggplot` object(s) is returned invisibly, so the plots can
+be further customized or re-arranged by the caller.
 
 ## See also
 
@@ -81,7 +83,8 @@ dat <- data.frame(x1 = rnorm(n), z1 = rnorm(n))
 mu <- simplex_linkinv(0.2 + 0.7 * dat$x1, link = "logit")
 dat$y <- rsimplex(n, mu, exp(-0.5 + 0.4 * dat$z1))
 fit <- fastsimplexreg(y ~ x1 | z1, data = dat, n_threads = 1L)
-p <- plot(fit, which = 1:4)
+if (requireNamespace("ggplot2", quietly = TRUE)) {
+  p <- plot(fit, which = 1:4)
+}
 
-# 'p' is a ggplot/patchwork object that can be further customised.
 ```

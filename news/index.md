@@ -1,10 +1,155 @@
 # Changelog
 
+## fastsimplexreg 0.3.0
+
+### New models
+
+- **Longitudinal simplex GEE
+  ([`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md)).**
+  Score-based generalized estimating equations in C++ with OpenMP for
+  repeated-measures proportions, supporting `"Ind"`, `"Exc"`, `"AR1"`
+  and continuous-time `"CAR1"` working correlations, Liang-Zeger robust
+  and model-based covariance matrices, QIC / QICu, residual
+  autocorrelation plots, and standard extractor and `broom`/`generics`
+  methods.
+- **Zero/one-inflated simplex regression
+  ([`fastsimplexzois()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexzois.md)).**
+  Handles continuous proportions on the closed interval `[0, 1]` with
+  point mass at 0, at 1, or at both through a multi-part `Formula`
+  (`y ~ mu | phi | zero | one`), exact factorized maximum likelihood,
+  randomized quantile residuals, simulation, and standard extractor
+  methods.
+
+### Extensions to fixed and mixed models
+
+- **Cox-Reid REML (`type = "REML"`).**
+  [`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md)
+  and
+  [`fastsimplexreg.fit()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md)
+  support exact Cox-Reid restricted maximum likelihood for bias-adjusted
+  dispersion estimates in small samples.
+- **Additional links and observation weights.** Added the `"cauchit"`
+  mean link and `"loglog"` alias (matching `"neglog"`), `"sqrt"` and
+  `"identity"` dispersion links (`link.phi`), and case `weights` (plus
+  [`weights()`](https://rdrr.io/r/stats/weights.html) extractors) across
+  fixed, mixed, GEE, and zero/one-inflated models.
+- **Mixed-model inference and prediction.** Added population-marginal
+  predictions `predict(fit, type = "marginal")` via 1D Gauss-Hermite
+  projection, AGHQ posterior means and covariances in
+  `ranef(fit, method = "mean")`, unconditional cluster simulation in
+  `simulate(fit, re.form = NA)`, and profile-likelihood confidence
+  intervals `confint(fit, method = "profile")` for both fixed and mixed
+  fits.
+- **New functions and S3 methods.** Exported
+  [`fastsimplexreg.fit()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md),
+  [`fastsimplexreg.control()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.control.md),
+  [`simplex_linkfun()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_linkinv.md),
+  and [`fixef()`](https://rdrr.io/pkg/nlme/man/fixed.effects.html).
+  Added [`anova()`](https://rdrr.io/r/stats/anova.html) (with Self-Liang
+  boundary-adjusted likelihood-ratio tests for variance components),
+  [`extractAIC()`](https://rdrr.io/r/stats/extractAIC.html),
+  [`hatvalues()`](https://rdrr.io/r/stats/influence.measures.html),
+  [`cooks.distance()`](https://rdrr.io/r/stats/influence.measures.html),
+  `pseudo.r.squared`,
+  [`formula()`](https://rdrr.io/r/stats/formula.html),
+  [`model.frame()`](https://rdrr.io/r/stats/model.frame.html), and
+  [`update()`](https://rdrr.io/r/stats/update.html) for mixed fits,
+  `vcov(..., model = ...)` submodel slicing, delayed S3 methods for
+  [`sandwich::estfun()`](https://zeileis.codeberg.page/sandwich/reference/estfun.html),
+  [`sandwich::bread()`](https://zeileis.codeberg.page/sandwich/reference/bread.html),
+  and `generics`/`broom` (`tidy()`, `glance()`, `augment()`), and
+  `stdPerr` (exact-variance Pearson), `stdscor` (standardized score),
+  and `adjvar` residual types.
+- Mixed fits also gain
+  [`deviance()`](https://rdrr.io/r/stats/deviance.html),
+  [`model.matrix()`](https://rdrr.io/r/stats/model.matrix.html),
+  [`terms()`](https://rdrr.io/r/stats/terms.html), and
+  [`simulate()`](https://rdrr.io/r/stats/simulate.html).
+  `coef(fit, "all")` prefixes dispersion terms with `(phi)_`, and
+  [`vcov()`](https://rdrr.io/r/stats/vcov.html) defaults to
+  `model = "fixed"` so it conforms to
+  [`coef()`](https://rdrr.io/r/stats/coef.html) (pass `model = "all"`
+  for the full covariance matrix including variance components).
+
+### Performance
+
+- **Analytic observed Hessian and hybrid Fisher-scoring/Newton solver.**
+  Fixed-effects fits compute the observed information analytically in a
+  single C++ OpenMP pass rather than by finite differences, and use a
+  hybrid Fisher-scoring to damped Newton-Raphson solver for moderate
+  dimensions (`d <= 32`) with scaled-`H0`, `O(d^2)` BFGS for wider
+  designs.
+- **Zero-allocation mixed engine.** For `q <= 3` random effects, the
+  AGHQ cluster loop runs in stack arithmetic with per-thread scratch
+  buffers and no BLAS/LAPACK calls inside OpenMP, removing thread
+  contention and speeding up large mixed fits substantially.
+- **C++ OpenMP across post-fit methods.** Residuals, deviance, expected
+  Fisher information, starting values, and fixed/mixed predictions all
+  run in C++ with OpenMP;
+  [`dsimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md)/[`psimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md)/[`qsimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md)/[`rsimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md)
+  avoid unnecessary copies on named doubles and use scalar fast paths;
+  `.simplex_aliased()` uses a fast Cholesky rank check before falling
+  back to QR.
+- **Compensated summation.** The objective and score use
+  block-compensated accumulation (TwoSum) so large single-thread fits do
+  not stall near the optimum and match multi-thread runs to rounding.
+
+### Fixes
+
+- **OpenMP thread safety.** Replaced R C API calls (`R::pnorm`, `ISNAN`,
+  `R_FINITE`) inside OpenMP regions with pure C++ math primitives, added
+  `-DARMA_NO_DEBUG`, and added periodic interrupt checks in
+  [`rsimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md).
+- **Exact
+  [`rsimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md)
+  at extreme dispersion.** Removed catastrophic cancellation in the
+  inverse-Gaussian draw so extreme `phi` values no longer collapse to
+  tiny values or touch the boundary of `(0, 1)`.
+- **Exact tails in
+  [`psimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md),
+  [`qsimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md),
+  and quantile residuals.** Both tails of
+  [`psimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md)
+  and
+  [`qsimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md)
+  are evaluated accurately down to tiny `mu` and `p` (including
+  `log.p = TRUE` near 0 and 1), and upper-tail quantile residuals switch
+  to the upper tail rather than overflowing to `Inf`.
+- **Formula prediction and scoping.** Preserved `predvars` and
+  `dataClasses` across submodels and routed `predict(newdata)` through
+  [`model.frame()`](https://rdrr.io/r/stats/model.frame.html), so
+  [`poly()`](https://rdrr.io/r/stats/poly.html),
+  [`scale()`](https://rdrr.io/r/base/scale.html), splines, constants
+  (such as `sin(pi * x)`), and external offsets predict accurately.
+  [`predict()`](https://rdrr.io/r/stats/predict.html) also evaluates
+  only the covariates needed by the requested `type` and `re.form`, and
+  [`predict.simplex_fast_mixed()`](https://evandeilton.github.io/fastsimplexreg/reference/predict.simplex_fast_mixed.md)
+  honors `na.action = na.exclude` and preserves row names.
+- **Aliased designs, `subset`, and diagnostics.** Fixed
+  [`vcov()`](https://rdrr.io/r/stats/vcov.html)/`hessian` row names on
+  aliased fixed-effects fits; extended rank-deficiency detection to
+  mixed fits; excluded aliased parameters from
+  [`logLik()`](https://rdrr.io/r/stats/logLik.html),
+  [`AIC()`](https://rdrr.io/r/stats/AIC.html), and
+  [`BIC()`](https://rdrr.io/r/stats/AIC.html); forwarded `subset` and
+  `weights` through
+  [`model.frame()`](https://rdrr.io/r/stats/model.frame.html); made
+  starting values offset-aware; rejected non-finite gradients;
+  distinguished non-convergence from `inference = FALSE` in summaries;
+  and fixed
+  [`ngrps()`](https://evandeilton.github.io/fastsimplexreg/reference/ngrps.md)
+  coexistence with `lme4`.
+
+### Documentation and packaging
+
+- Moved `ggplot2` and `rlang` from `Imports` to `Suggests` to keep the
+  base installation lightweight.
+- Standardized spelling to en-US (`Language: en-US`) and verified all
+  cited references against their DOIs.
+
 ## fastsimplexreg 0.2.4
 
-Correctness release following a four-way consensus audit of 0.2.3
-(mathematical/statistical rigour, R API contracts, CRAN compliance).
-Every item below carries a measured proof in `tests/testthat`.
+Correctness fixes to 0.2.3.
 
 ### Silently wrong results (fixed)
 
@@ -23,8 +168,8 @@ Every item below carries a measured proof in `tests/testthat`.
 - **[`offset()`](https://rdrr.io/r/stats/offset.html) in the formula was
   silently dropped.** The `terms` object recorded it, the design matrix
   omitted it, and nothing warned, so the fitted model was not the model
-  the user wrote. Offsets are now honoured in both fitters, kept
-  separate per submodel, and rebuilt from `newdata` in
+  the user wrote. Offsets are now honored in both fitters, kept separate
+  per submodel, and rebuilt from `newdata` in
   [`predict()`](https://rdrr.io/r/stats/predict.html).
 - **`subset` was an index vector, not an expression.** The documentation
   reproduced `glm`’s wording. `subset = x1 > 0` errored loudly when no
@@ -68,9 +213,9 @@ Every item below carries a measured proof in `tests/testthat`.
   1.8e-13. `log.p` is now computed on the log scale throughout:
   `psimplex(0.15, 0.5, 0.01, log.p = TRUE)` returned `-Inf` where the
   true value is `-773.216`.
-- **Randomized quantile residuals, and they are now the default.** Under
-  a correct model, Pearson residuals rejected up to 100% of fits in a
-  Shapiro-Wilk check – and Pearson was what
+- **Quantile residuals (Dunn and Smyth, 1996) are now the default.**
+  Under a correct model, Pearson residuals rejected up to 100% of fits
+  in a Shapiro-Wilk check – and Pearson was what
   [`summary()`](https://rdrr.io/r/base/summary.html) printed as its
   residual summary. Quantile residuals hold their nominal rate.
 - **The AGHQ scaling matrix is ridged, not switched.** Replacing the
@@ -90,10 +235,9 @@ Every item below carries a measured proof in `tests/testthat`.
   [`confint()`](https://rdrr.io/r/stats/confint.html) can be indexed by
   name unambiguously. The per-submodel tables in
   [`summary()`](https://rdrr.io/r/base/summary.html) keep bare names.
-- The packed `omega` diagonal is labelled `logchol.*` for `q >= 2`: it
-  is the *conditional* standard deviation there, not the marginal one,
-  and reading it as an SD understated a random slope by a factor of
-  1.95.
+- The packed `omega` diagonal is labeled `logchol.*` for `q >= 2`: it is
+  the *conditional* standard deviation there, not the marginal one, and
+  reading it as an SD understated a random slope by a factor of 1.95.
 - [`fitted()`](https://rdrr.io/r/stats/fitted.values.html),
   [`residuals()`](https://rdrr.io/r/stats/residuals.html) and
   [`predict()`](https://rdrr.io/r/stats/predict.html) carry the
@@ -107,7 +251,7 @@ Every item below carries a measured proof in `tests/testthat`.
   use, ill-conditioning, saturated observations, aliased coefficients,
   and whether inference was computed at all.
 
-### Parallelism and the C++ backend (audit of the OpenMP layer)
+### Parallelism and the C++ backend
 
 - **The linear predictors are no longer computed through BLAS.**
   `X %*% beta` and `Z %*% gamma` were two `gemv` calls, serial with
@@ -160,7 +304,7 @@ Every item below carries a measured proof in `tests/testthat`.
   of a mixed fit and restore it afterwards, worth a further 34% at four
   threads.
 
-- Parallel behaviour is now tested (`tests/testthat/test-parallel.R`):
+- Parallel behavior is now tested (`tests/testthat/test-parallel.R`):
   the distribution functions are bit-identical across thread counts,
   fits agree to floating-point noise, and interruptibility has a
   regression test.
@@ -184,11 +328,10 @@ Every item below carries a measured proof in `tests/testthat`.
 
 ## fastsimplexreg 0.2.3
 
-Correctness release following a full surgical audit of `R/`, `src/`,
-`tests/` and `vignettes/`. All estimates, log-likelihoods, deviances,
-fitted values, residuals, densities and random draws are numerically
-unchanged from 0.2.2; what changed is what the package does when
-something is *wrong*.
+Correctness release. All estimates, log-likelihoods, deviances, fitted
+values, residuals, densities and random draws are numerically unchanged
+from 0.2.2; what changed is what the package does when something is
+*wrong*.
 
 ### Breaking changes
 
@@ -277,7 +420,7 @@ something is *wrong*.
   (`simplex_linkinv(-40, "logit")` is `4.2e-18`, not `1e-12`) while
   remaining strictly inside the open support `(0, 1)` that the density
   and the residual formulas require.
-- `simplex_mixed_ranef_cpp()` no longer reads uninitialised memory: the
+- `simplex_mixed_ranef_cpp()` no longer reads uninitialized memory: the
   Fisher fallback for the posterior covariance consumed a buffer that
   the observed loop could leave partially filled, and the return value
   of the link map was discarded.
@@ -292,12 +435,12 @@ something is *wrong*.
 
 ### Mixed-model convergence
 
-- **Roughly a quarter of mixed fits were reported as optimiser failures
+- **Roughly a quarter of mixed fits were reported as optimizer failures
   when they had in fact converged**, and because standard errors are
   only computed at a converged fit, those perfectly good fits silently
   lost their inference. Measured over a grid of 240
   `(J, nj, nAGQ, seed)` combinations, 26.2% ended with code 2;
-  restarting the optimiser from the reported stopping point gained a
+  restarting the optimizer from the reported stopping point gained a
   median of 1.6e-11 in log-likelihood – it was an optimum, not a
   failure. The failure rate is now 0% over the same grid.
 
@@ -327,11 +470,11 @@ something is *wrong*.
   to completion.
 
 - Known limitation: supplying `start` equal to the optimum itself gives
-  the optimiser no iteration history from which to judge stationarity,
-  so it conservatively reports code 2 rather than risk labelling a stall
+  the optimizer no iteration history from which to judge stationarity,
+  so it conservatively reports code 2 rather than risk labeling a stall
   as success.
 
-- The optimiser trace (`trace = TRUE`) now prints the objective at full
+- The optimizer trace (`trace = TRUE`) now prints the objective at full
   double precision and reports the relative change per iteration. At the
   previous six significant digits, successive iterations near the
   optimum printed identically – exactly the regime the trace exists to
@@ -340,7 +483,7 @@ something is *wrong*.
 ### Testing and documentation
 
 - New `test-inference.R` and `test-distribution-conventions.R`, plus
-  regression tests pinning the convergence-reporting behaviour in both
+  regression tests pinning the convergence-reporting behavior in both
   directions.
 - The rank cut-off used by the fail-safe covariance is derived from the
   accuracy of the finite-difference Hessian (`sqrt(eps)` on the
@@ -363,21 +506,21 @@ something is *wrong*.
 - New `benchmark` vignette comparing `fastsimplexreg` with the CRAN
   packages `simplexreg` and `betareg` on accuracy, speed (scaling to n =
   5e5), the four mean links, real data, and the mixed model, with
-  professional ggplot2 figures. Estimates are numerically identical to
-  `simplexreg` while fitting ~5-13x faster. The full reproducible study
-  ships in `inst/benchmark/`.
+  professional ggplot2 figures. Estimates agree with `simplexreg` on
+  simulated data; fits 5-13x faster at n \<= 1e5 (logit link). The full
+  reproducible study ships in `inst/benchmark/`.
 
 ## fastsimplexreg 0.2.1
 
-Stability and performance release, following a three-way audit.
+Stability and performance release.
 
 Stability / correctness:
 
-- Non-convergence is now signalled:
+- Non-convergence is now signaled:
   [`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md)
   and
   [`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)
-  emit a warning and withhold (NA) standard errors when the optimiser
+  emit a warning and withhold (NA) standard errors when the optimizer
   does not converge, and
   [`summary()`](https://rdrr.io/r/base/summary.html) prints a prominent
   banner. Previously a non-converged fit could return a
@@ -398,7 +541,7 @@ Performance (mixed model):
 - Single-pass adaptive quadrature with cached scores and hoisted
   constant terms, and tensor-weight pruning for `q >= 2`. A random-slope
   (`q = 2`) fit that took ~2 minutes now runs in a few seconds.
-- Exact symmetrisation of the curvature matrix removes spurious Cholesky
+- Exact symmetrization of the curvature matrix removes spurious Cholesky
   failures and redundant recomputation.
 
 ## fastsimplexreg 0.2.0
@@ -411,12 +554,12 @@ Performance (mixed model):
   submodel are specified with an lme4-style `random = ~ terms | group`
   bar; the covariance is estimated on an unconstrained log-Cholesky
   scale. The per-cluster inner mode-finding, quadrature and analytic
-  score run in C++ and are parallelised over clusters with OpenMP.
+  score run in C++ and are parallelized over clusters with OpenMP.
 - S3 methods for class `"simplex_fast_mixed"`: `print`, `summary`,
   `coef`, `ranef`, `VarCorr` (re-exported from `nlme`), `vcov`,
   `logLik`, `nobs`, `ngrps`, `fitted`, `residuals`, `predict` (with
   `re.form`) and `plot`.
-- The vignettes now analyse real data: the `sdac` (CD34+ cell recovery)
+- The vignettes now analyze real data: the `sdac` (CD34+ cell recovery)
   and `retinal` (longitudinal intraocular gas) data sets from
   `simplexreg`.
 - A `pkgdown` documentation website, GitHub Actions workflows
@@ -432,7 +575,7 @@ Initial release.
   (`y ~ x1 + x2 | z1 + z2`), with `logit`, `probit`, `cloglog` and
   `neglog` mean links and a log dispersion link.
 - Maximum-likelihood estimation uses an analytic score and a native BFGS
-  optimiser implemented in C++ with `RcppArmadillo`, `BLAS`/`LAPACK` and
+  optimizer implemented in C++ with `RcppArmadillo`, `BLAS`/`LAPACK` and
   optional `OpenMP` parallelism.
 - [`dsimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md)
   and

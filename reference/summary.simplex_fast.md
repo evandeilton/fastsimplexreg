@@ -1,4 +1,4 @@
-# Summarise a Simplex Regression Fit
+# Summarize a Simplex Regression Fit
 
 Produces a summary of a fitted `"simplex_fast"` object, including
 coefficient tables with standard errors, Wald z-statistics and p-values
@@ -38,8 +38,11 @@ An object of class `"summary.simplex_fast"`, a list whose main component
 `coefficients` is itself a list with the `mean` and `dispersion`
 coefficient tables (each with columns `Estimate`, `Std. Error`,
 `z value` and `Pr(>|z|)`), together with the quantile residuals, the
-links, fit statistics (log-likelihood, AIC, BIC, deviance) and optimiser
-diagnostics. The `print` method returns its argument invisibly.
+links, fit statistics (log-likelihood, AIC, BIC, deviance and
+`pseudo.r.squared`, the squared correlation between \\g(y)\\ and
+\\\hat\eta\_\mu\\ following Ferrari and Cribari-Neto, 2004) and
+optimizer diagnostics. The `print` method returns its argument
+invisibly.
 
 ## See also
 
@@ -61,21 +64,21 @@ summary(fit)
 #> 
 #> Quantile residuals:
 #>      Min       1Q   Median       3Q      Max 
-#> -2.94924 -0.60432 -0.02211  0.61708  3.16909 
+#> -2.69920 -0.69102 -0.00353  0.72410  3.68788 
 #> 
 #> Coefficients (mean model with logit link):
 #>             Estimate Std. Error z value Pr(>|z|)    
-#> (Intercept)  0.18499    0.01987   9.309   <2e-16 ***
-#> x1           0.60285    0.01927  31.280   <2e-16 ***
+#> (Intercept)  0.18209    0.02056   8.855   <2e-16 ***
+#> x1           0.59522    0.02052  29.008   <2e-16 ***
 #> 
 #> Coefficients (dispersion model with log link):
 #>             Estimate Std. Error z value Pr(>|z|)    
-#> (Intercept) -0.54654    0.08174  -6.686 2.29e-11 ***
-#> z1           0.17699    0.08605   2.057   0.0397 *  
+#> (Intercept) -0.45703    0.08174  -5.591 2.26e-08 ***
+#> z1           0.22647    0.08609   2.631  0.00852 ** 
 #> ---
 #> Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
 #> 
-#> Log-likelihood: 335.4 | AIC: -662.9 | BIC:  -648 
-#> Deviance: 174.7 | Observations: 300 | Iterations: 14 
+#> Log-likelihood: 323.7 | AIC: -639.3 | BIC: -624.5 
+#> Deviance: 192.5 | Pseudo R-squared: 0.7072 | Observations: 300 | Iterations: 7 
 #> Convergence: 0 - Converged: relative objective tolerance satisfied. 
 ```

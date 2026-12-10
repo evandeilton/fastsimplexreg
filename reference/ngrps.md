@@ -1,11 +1,14 @@
 # Number of Groups in a Mixed-Model Fit
 
-Generic and method returning the number of groups (clusters) of the
+Generic and methods returning the number of groups (clusters) of the
 single grouping factor in a fitted `"simplex_fast_mixed"` model.
 
 ## Usage
 
 ``` r
+ngrps(object, ...)
+
+# Default S3 method
 ngrps(object, ...)
 
 # S3 method for class 'simplex_fast_mixed'
@@ -20,7 +23,7 @@ ngrps(object, ...)
 
 - ...:
 
-  Additional arguments, currently ignored.
+  Additional arguments passed to methods.
 
 ## Value
 

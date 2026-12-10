@@ -2,8 +2,8 @@
 
 Compactly prints a fitted `"simplex_fast_mixed"` object: the formula,
 the random-effects specification, links, number of observations and
-groups, fit statistics, the mean and dispersion coefficients, and the
-estimated random-effect covariance.
+groups, fit statistics, convergence status, fixed-effect coefficients
+and the estimated random-effect covariance.
 
 ## Usage
 
@@ -49,22 +49,21 @@ print(fit)
 #> 
 #> Fast simplex mixed model with variable dispersion
 #> Formula: y ~ x1
-#> <environment: 0x562e659638d0>
 #> Random:  ~1 | g
-#> <environment: 0x562e659638d0>
 #> Mean link: logit | Dispersion link: log 
 #> Observations: 320 | Groups: 40 | nAGQ: 7 
-#> Log-likelihood: 265.6 | AIC: -523.1 | BIC: -508.1 
+#> Log-likelihood: 269.9 | AIC: -531.7 | BIC: -516.7 
+#> Convergence: 0 - Converged: objective stationary (line search reached its floor). 
 #> 
 #> Mean coefficients [logit link]:
 #> (Intercept)          x1 
-#>      0.3427     -0.6330 
+#>      0.3411     -0.5726 
 #> 
 #> Dispersion coefficients [log link]:
 #> (Intercept) 
-#>      0.1201 
+#>      0.1107 
 #> 
 #> Random-effect covariance (group: g):
 #>             (Intercept)
-#> (Intercept)      0.5001
+#> (Intercept)      0.5618
 ```
