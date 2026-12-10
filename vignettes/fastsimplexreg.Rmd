@@ -177,7 +177,9 @@ c(sample_mean = mean(y), target_mu = 0.35)
 For clustered data with random effects, see the
 [mixed-models vignette](fastsimplexregmixed.html) (`fastsimplexregmixed()`).
 Two additional model families cover marginal longitudinal data and boundary
-values:
+values — see the
+[longitudinal GEE and zero/one-inflated models vignette](gee-and-zois.html)
+for the full theory and worked examples:
 
 * **`fastsimplexgee()`** fits score-based simplex GEE (Song and Tan, 2000;
   Song, Qiu, and Tan, 2004) with `"Ind"`, `"Exc"`, `"AR1"`, or `"CAR1"`

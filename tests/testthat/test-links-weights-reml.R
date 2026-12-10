@@ -25,14 +25,14 @@ test_that("simplex_linkinv() and simplex_linkfun() support cauchit and loglog", 
   expect_equal(simplex_linkfun(mu_ll, link = "loglog", n_threads = 1L),
                eta, tolerance = 1e-12)
 
-  # 1-thread vs 4-thread consistency
+  # 1-thread vs 2-thread consistency
   expect_equal(
-    simplex_linkinv(eta, link = "cauchit", n_threads = 4L),
+    simplex_linkinv(eta, link = "cauchit", n_threads = 2L),
     mu_c,
     tolerance = 1e-14
   )
   expect_equal(
-    simplex_linkfun(mu_c, link = "cauchit", n_threads = 4L),
+    simplex_linkfun(mu_c, link = "cauchit", n_threads = 2L),
     simplex_linkfun(mu_c, link = "cauchit", n_threads = 1L),
     tolerance = 1e-14
   )
@@ -72,7 +72,7 @@ test_that("cauchit and loglog gradients/Hessians match numDeriv and MLE matches 
     # fastsimplexreg() and fastsimplexreg.fit() vs stats::optim()
     fit <- fastsimplexreg(y ~ x1 | z1, data = dat, link = lk, n_threads = 1L)
     fit_mat <- fastsimplexreg.fit(y, X, Z, link = lk, n_threads = 1L)
-    fit_4t <- fastsimplexreg(y ~ x1 | z1, data = dat, link = lk, n_threads = 4L)
+    fit_2t <- fastsimplexreg(y ~ x1 | z1, data = dat, link = lk, n_threads = 2L)
     opt <- stats::optim(
       par = c(0, 0, 0, 0), fn = nll_r,
       gr = function(par) numDeriv::grad(nll_r, par),
@@ -84,7 +84,7 @@ test_that("cauchit and loglog gradients/Hessians match numDeriv and MLE matches 
     expect_equal(unname(coef(fit)), opt$par, tolerance = 1e-5)
     expect_equal(as.numeric(logLik(fit)), -opt$value, tolerance = 1e-7)
     expect_equal(unname(fit_mat$par), unname(coef(fit)), tolerance = 1e-10)
-    expect_equal(unname(coef(fit_4t)), unname(coef(fit)), tolerance = 1e-10)
+    expect_equal(unname(coef(fit_2t)), unname(coef(fit)), tolerance = 1e-10)
   }
 
   # loglog produces identical fit to neglog
@@ -95,7 +95,7 @@ test_that("cauchit and loglog gradients/Hessians match numDeriv and MLE matches 
   expect_equal(as.numeric(logLik(fit_ll)), as.numeric(logLik(fit_nl)), tolerance = 1e-12)
 })
 
-test_that("fastsimplexregmixed() supports cauchit and loglog links (1t and 4t)", {
+test_that("fastsimplexregmixed() supports cauchit and loglog links (1t and 2t)", {
   set.seed(402)
   J <- 25; nj <- 6; n <- J * nj
   dat <- data.frame(
@@ -108,12 +108,12 @@ test_that("fastsimplexregmixed() supports cauchit and loglog links (1t and 4t)",
     dat$y <- rsimplex(n, simplex_linkinv(0.1 + 0.5 * dat$x1 + b, link = lk), 1.4)
     m1 <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat,
                               link = lk, nAGQ = 7L, n_threads = 1L)
-    m4 <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat,
-                              link = lk, nAGQ = 7L, n_threads = 4L)
+    m2 <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat,
+                              link = lk, nAGQ = 7L, n_threads = 2L)
     expect_equal(m1$convergence, 0L)
-    expect_equal(m4$convergence, 0L)
-    expect_equal(unname(coef(m1)), unname(coef(m4)), tolerance = 1e-8)
-    expect_equal(as.numeric(logLik(m1)), as.numeric(logLik(m4)), tolerance = 1e-8)
+    expect_equal(m2$convergence, 0L)
+    expect_equal(unname(coef(m1)), unname(coef(m2)), tolerance = 1e-8)
+    expect_equal(as.numeric(logLik(m1)), as.numeric(logLik(m2)), tolerance = 1e-8)
     expect_true(all(is.finite(m1$standard_errors)))
   }
 

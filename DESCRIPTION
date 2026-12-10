@@ -37,7 +37,6 @@ Suggests:
     knitr,
     rmarkdown,
     ggplot2,
-    rlang,
     patchwork,
     sandwich,
     lmtest,

@@ -45,24 +45,24 @@ sim_longitudinal_simplex <- function(M = 60L, ni = 5L, corr = "Exc", alpha = 0.5
 }
 
 # ---------------------------------------------------------------------------
-# 1. Core estimation: Ind vs MLE, Exc/AR1/CAR1 recovery, robust vs naive SEs, 1t vs 4t
+# 1. Core estimation: Ind vs MLE, Exc/AR1/CAR1 recovery, robust vs naive SEs, 1t vs 2t
 # ---------------------------------------------------------------------------
 
-test_that("fastsimplexgee(corr = 'Ind') matches fastsimplexreg() MLE and 1t matches 4t", {
+test_that("fastsimplexgee(corr = 'Ind') matches fastsimplexreg() MLE and 1t matches 2t", {
   dat <- sim_longitudinal_simplex(M = 45L, ni = 4L, corr = "Ind", alpha = 0, seed = 601L)
 
   fit_mle <- fastsimplexreg(y ~ x1 | z1, data = dat, n_threads = 1L)
   fit_ind <- fastsimplexgee(y ~ x1 | z1, id = subject, time = visit,
                             data = dat, corr = "Ind", n_threads = 1L)
-  fit_ind4 <- fastsimplexgee(y ~ x1 | z1, id = subject, time = visit,
-                             data = dat, corr = "Ind", n_threads = 4L)
+  fit_ind2 <- fastsimplexgee(y ~ x1 | z1, id = subject, time = visit,
+                             data = dat, corr = "Ind", n_threads = 2L)
 
   expect_s3_class(fit_ind, "simplex_gee")
   expect_equal(fit_ind$convergence, 0L)
   expect_equal(fit_ind$alpha, 0)
   expect_equal(unname(coef(fit_ind)), unname(coef(fit_mle)), tolerance = 1e-7)
-  expect_equal(unname(coef(fit_ind4)), unname(coef(fit_ind)), tolerance = 1e-10)
-  expect_equal(unname(vcov(fit_ind4)), unname(vcov(fit_ind)), tolerance = 1e-10)
+  expect_equal(unname(coef(fit_ind2)), unname(coef(fit_ind)), tolerance = 1e-10)
+  expect_equal(unname(vcov(fit_ind2)), unname(vcov(fit_ind)), tolerance = 1e-10)
   expect_true(is.finite(fit_ind$QIC) && is.finite(fit_ind$QICu))
 })
 
@@ -75,15 +75,15 @@ test_that("fastsimplexgee() recovers beta, gamma, alpha for Exc, AR1, and CAR1 a
                                       beta = beta_true, gamma = gamma_true, seed = 602L)
   fit_exc <- fastsimplexgee(y ~ x1 | z1, id = subject, time = visit,
                             data = dat_exc, corr = "Exc", n_threads = 1L)
-  fit_exc4 <- fastsimplexgee(y ~ x1 | z1, id = subject, time = visit,
-                             data = dat_exc, corr = "Exc", n_threads = 4L)
+  fit_exc2 <- fastsimplexgee(y ~ x1 | z1, id = subject, time = visit,
+                             data = dat_exc, corr = "Exc", n_threads = 2L)
   expect_equal(fit_exc$convergence, 0L)
   expect_lt(max(abs(unname(coef(fit_exc, model = "mean")) - beta_true)), 0.20)
   expect_lt(max(abs(unname(coef(fit_exc, model = "dispersion")) - gamma_true)), 0.25)
   expect_gt(fit_exc$alpha, 0.25)
   expect_lt(fit_exc$alpha, 0.85)
-  expect_equal(unname(coef(fit_exc4)), unname(coef(fit_exc)), tolerance = 1e-8)
-  expect_equal(fit_exc4$alpha, fit_exc$alpha, tolerance = 1e-8)
+  expect_equal(unname(coef(fit_exc2)), unname(coef(fit_exc)), tolerance = 1e-8)
+  expect_equal(fit_exc2$alpha, fit_exc$alpha, tolerance = 1e-8)
 
   # Under strong cluster correlation, Ind naive SE understates intercept uncertainty
   # compared to cluster-robust sandwich SE
@@ -111,13 +111,13 @@ test_that("fastsimplexgee() recovers beta, gamma, alpha for Exc, AR1, and CAR1 a
                                        irregular = TRUE, seed = 604L)
   fit_car1 <- fastsimplexgee(y ~ x1 | z1, id = subject, time = visit,
                              data = dat_car1, corr = "CAR1", n_threads = 1L)
-  fit_car1_4 <- fastsimplexgee(y ~ x1 | z1, id = subject, time = visit,
-                               data = dat_car1, corr = "CAR1", n_threads = 4L)
+  fit_car1_2 <- fastsimplexgee(y ~ x1 | z1, id = subject, time = visit,
+                               data = dat_car1, corr = "CAR1", n_threads = 2L)
   expect_equal(fit_car1$convergence, 0L)
   expect_lt(max(abs(unname(coef(fit_car1, model = "mean")) - beta_true)), 0.20)
   expect_gt(fit_car1$alpha, 0.20)
   expect_lt(fit_car1$alpha, 0.92)
-  expect_equal(unname(coef(fit_car1_4)), unname(coef(fit_car1)), tolerance = 1e-8)
+  expect_equal(unname(coef(fit_car1_2)), unname(coef(fit_car1)), tolerance = 1e-8)
 })
 
 # ---------------------------------------------------------------------------

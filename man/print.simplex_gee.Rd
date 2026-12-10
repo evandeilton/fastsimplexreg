@@ -21,6 +21,19 @@ Compactly displays a fitted \code{"simplex_gee"} object, including the formula,
 links, working correlation structure and parameter, cluster and observation
 counts, QIC/QICu, convergence status, and estimated coefficients.
 }
+\examples{
+set.seed(1)
+dat <- data.frame(
+  subject = factor(rep(seq_len(20), each = 4)),
+  visit = rep(seq_len(4), times = 20),
+  x1 = rnorm(80)
+)
+dat$y <- rsimplex(80, simplex_linkinv(0.1 + 0.5 * dat$x1, "logit"), 1.5)
+fit <- fastsimplexgee(y ~ x1, id = subject, time = visit, data = dat,
+                      corr = "AR1", n_threads = 1L)
+print(fit)
+
+}
 \seealso{
 \code{\link[=fastsimplexgee]{fastsimplexgee()}}, \code{\link[=summary.simplex_gee]{summary.simplex_gee()}}
 }

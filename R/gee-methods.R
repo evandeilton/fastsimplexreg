@@ -452,6 +452,18 @@ predict.simplex_gee <- function(
 #'
 #' @seealso [fastsimplexgee()], [summary.simplex_gee()]
 #'
+#' @examples
+#' set.seed(1)
+#' dat <- data.frame(
+#'   subject = factor(rep(seq_len(20), each = 4)),
+#'   visit = rep(seq_len(4), times = 20),
+#'   x1 = rnorm(80)
+#' )
+#' dat$y <- rsimplex(80, simplex_linkinv(0.1 + 0.5 * dat$x1, "logit"), 1.5)
+#' fit <- fastsimplexgee(y ~ x1, id = subject, time = visit, data = dat,
+#'                       corr = "AR1", n_threads = 1L)
+#' print(fit)
+#'
 #' @export
 print.simplex_gee <- function(x, digits = max(3L, getOption("digits") - 3L), ...) {
   cat("\nFast simplex GEE regression with variable dispersion\n")
@@ -495,6 +507,18 @@ print.simplex_gee <- function(x, digits = max(3L, getOption("digits") - 3L), ...
 #'   convergence diagnostics. The `print` method returns `x` invisibly.
 #'
 #' @seealso [fastsimplexgee()], [print.simplex_gee()]
+#'
+#' @examples
+#' set.seed(1)
+#' dat <- data.frame(
+#'   subject = factor(rep(seq_len(20), each = 4)),
+#'   visit = rep(seq_len(4), times = 20),
+#'   x1 = rnorm(80)
+#' )
+#' dat$y <- rsimplex(80, simplex_linkinv(0.1 + 0.5 * dat$x1, "logit"), 1.5)
+#' fit <- fastsimplexgee(y ~ x1, id = subject, time = visit, data = dat,
+#'                       corr = "AR1", n_threads = 1L)
+#' summary(fit)
 #'
 #' @export
 summary.simplex_gee <- function(object, type = c("robust", "naive"), ...) {
@@ -879,6 +903,22 @@ plot.simplex_gee <- function(
 #'   model summary (`glance`), or observation-level augmented data (`augment`).
 #'
 #' @seealso [fastsimplexgee()], [summary.simplex_gee()]
+#'
+#' @examples
+#' if (requireNamespace("generics", quietly = TRUE)) {
+#'   set.seed(1)
+#'   dat <- data.frame(
+#'     subject = factor(rep(seq_len(20), each = 4)),
+#'     visit = rep(seq_len(4), times = 20),
+#'     x1 = rnorm(80)
+#'   )
+#'   dat$y <- rsimplex(80, simplex_linkinv(0.1 + 0.5 * dat$x1, "logit"), 1.5)
+#'   fit <- fastsimplexgee(y ~ x1, id = subject, time = visit, data = dat,
+#'                         corr = "AR1", n_threads = 1L)
+#'   generics::tidy(fit, conf.int = TRUE)
+#'   generics::glance(fit)
+#'   head(generics::augment(fit))
+#' }
 #'
 #' @name simplex_gee-tidiers
 #' @rdname simplex_gee-tidiers

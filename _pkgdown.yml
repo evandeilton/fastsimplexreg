@@ -55,6 +55,7 @@ articles:
     contents:
       - fastsimplexreg
       - fastsimplexregmixed
+      - gee-and-zois
       - benchmark
 
 reference:

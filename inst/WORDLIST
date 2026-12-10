@@ -5,6 +5,7 @@ Biometrical
 Biometrics
 Biometrika
 CMD
+Cov
 Cribari
 Efron
 Evandeilton
@@ -17,6 +18,7 @@ Liang
 Lifecycle
 Modelling
 Neto
+OIS
 OpenBLAS
 OpenMP
 Ospina
@@ -33,8 +35,10 @@ SIGABRT
 Shi
 Smyth
 Stram
+Tidiers
 TwoSum
 Wilk
+ZIS
 ZOIS
 Zeger
 Zhang
@@ -44,10 +48,14 @@ benchmarked
 betareg
 bigl
 bigr
+blockdiag
 boldsymbol
+cdots
 collinear
 comparator
+ddots
 destructors
+diag
 directionally
 dispersions
 doi
@@ -62,8 +70,10 @@ frac
 ggplot
 halvings
 ij
+ik
 interruptibility
 intraocular
+jk
 lbrace
 le
 lme
@@ -73,12 +83,14 @@ mathbf
 mathrm
 mathtt
 matvec
+misspecified
 modelling
 multithreading
 nAGQ
 nats
 oversubscription
 pkgdown
+pmatrix
 qquad
 rbrace
 recomputation
@@ -87,4 +99,7 @@ simplexreg
 symmetrization
 textstyle
 texttt
+tridiagonal
 vcov
+vdots
+widehat

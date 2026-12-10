@@ -380,6 +380,17 @@ weights.simplex_zois <- function(object, ...) {
 #'
 #' @seealso [fastsimplexzois()], [fitted.simplex_zois()]
 #'
+#' @examples
+#' set.seed(42)
+#' n <- 120
+#' dat <- data.frame(x1 = rnorm(n))
+#' y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+#' u <- runif(n)
+#' dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+#' fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+#' head(predict(fit, type = "all"))
+#' predict(fit, newdata = data.frame(x1 = c(-1, 0, 1)), type = "response")
+#'
 #' @export
 predict.simplex_zois <- function(
     object,
@@ -647,6 +658,17 @@ predict.simplex_zois <- function(
 #'
 #' @seealso [fastsimplexzois()], [plot.simplex_zois()]
 #'
+#' @examples
+#' set.seed(42)
+#' n <- 120
+#' dat <- data.frame(x1 = rnorm(n))
+#' y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+#' u <- runif(n)
+#' dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+#' fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+#' head(residuals(fit, type = "response"))
+#' head(residuals(fit, type = "quantile"))
+#'
 #' @export
 residuals.simplex_zois <- function(
     object,
@@ -674,6 +696,17 @@ residuals.simplex_zois <- function(
 #'   length `nobs(object)`, with the `"seed"` attribute attached.
 #'
 #' @seealso [fastsimplexzois()], [rsimplex()]
+#'
+#' @examples
+#' set.seed(42)
+#' n <- 120
+#' dat <- data.frame(x1 = rnorm(n))
+#' y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+#' u <- runif(n)
+#' dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+#' fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+#' sims <- simulate(fit, nsim = 2, seed = 1L)
+#' head(sims)
 #'
 #' @export
 simulate.simplex_zois <- function(object, nsim = 1, seed = NULL, ...) {
@@ -759,6 +792,16 @@ simulate.simplex_zois <- function(object, nsim = 1, seed = NULL, ...) {
 #'
 #' @seealso [fastsimplexzois()], [summary.simplex_zois()]
 #'
+#' @examples
+#' set.seed(42)
+#' n <- 120
+#' dat <- data.frame(x1 = rnorm(n))
+#' y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+#' u <- runif(n)
+#' dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+#' fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+#' print(fit)
+#'
 #' @export
 print.simplex_zois <- function(x, digits = max(3L, getOption("digits") - 3L), ...) {
   cat("\n", .zois_label(x$has_zero, x$has_one), " (", x$type, ")\n", sep = "")
@@ -808,6 +851,16 @@ print.simplex_zois <- function(x, digits = max(3L, getOption("digits") - 3L), ..
 #'   returns `x` invisibly.
 #'
 #' @seealso [fastsimplexzois()], [print.simplex_zois()]
+#'
+#' @examples
+#' set.seed(42)
+#' n <- 120
+#' dat <- data.frame(x1 = rnorm(n))
+#' y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+#' u <- runif(n)
+#' dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+#' fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+#' summary(fit)
 #'
 #' @export
 summary.simplex_zois <- function(object, ...) {
@@ -1282,6 +1335,20 @@ plot.simplex_zois <- function(
 #'   model summary (`glance`), or observation-level augmented data (`augment`).
 #'
 #' @seealso [fastsimplexzois()], [summary.simplex_zois()]
+#'
+#' @examples
+#' if (requireNamespace("generics", quietly = TRUE)) {
+#'   set.seed(42)
+#'   n <- 120
+#'   dat <- data.frame(x1 = rnorm(n))
+#'   y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+#'   u <- runif(n)
+#'   dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+#'   fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+#'   generics::tidy(fit, conf.int = TRUE)
+#'   generics::glance(fit)
+#'   head(generics::augment(fit))
+#' }
 #'
 #' @name simplex_zois-tidiers
 #' @rdname simplex_zois-tidiers

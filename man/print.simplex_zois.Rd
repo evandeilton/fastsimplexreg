@@ -21,6 +21,17 @@ Compactly prints a fitted \code{"simplex_zois"} object: model type, formula,
 links, boundary observation counts, joint log-likelihood, AIC, BIC,
 convergence status, and component coefficient vectors.
 }
+\examples{
+set.seed(42)
+n <- 120
+dat <- data.frame(x1 = rnorm(n))
+y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+u <- runif(n)
+dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+print(fit)
+
+}
 \seealso{
 \code{\link[=fastsimplexzois]{fastsimplexzois()}}, \code{\link[=summary.simplex_zois]{summary.simplex_zois()}}
 }

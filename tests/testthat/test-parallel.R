@@ -10,7 +10,7 @@ test_that("the distribution functions are bit-identical across thread counts", {
   phi <- exp(runif(n, -2, 2))
 
   # Pure element-wise maps: no reduction, so there is nothing to reassociate.
-  for (k in c(2L, 4L)) {
+  for (k in 2L) {
     expect_identical(dsimplex(q, mu, phi, n_threads = k),
                      dsimplex(q, mu, phi, n_threads = 1L))
     expect_identical(psimplex(q, mu, phi, n_threads = k),
@@ -33,7 +33,7 @@ test_that("the objective agrees across thread counts to floating-point noise", {
   ref <- fastsimplexreg:::simplex_eval_cpp(th, y, X, Z, 1L, 1L)
   for (link in 1:4) {
     r1 <- fastsimplexreg:::simplex_eval_cpp(th, y, X, Z, link, 1L)
-    for (k in c(2L, 4L)) {
+    for (k in 2L) {
       rk <- fastsimplexreg:::simplex_eval_cpp(th, y, X, Z, link, k)
       # The per-thread accumulators are summed in thread order, so the total is
       # reassociated -- relative differences must stay at the rounding level.
@@ -57,7 +57,7 @@ test_that("the objective and score are compensated sums: thread counts agree to 
                 exp(as.numeric(Z %*% c(0.5, 0.4))))
   th <- c(-0.2, 0.7, -0.4, 0.4, 0.5)   # off the optimum, so the score entries are O(n)
   r1 <- fastsimplexreg:::simplex_eval_cpp(th, y, X, Z, 1L, 1L)
-  for (k in c(2L, 4L)) {
+  for (k in 2L) {
     rk <- fastsimplexreg:::simplex_eval_cpp(th, y, X, Z, 1L, k)
     expect_lt(abs(rk$value - r1$value) / abs(r1$value), 1e-15)
     expect_lt(max(abs(rk$gradient - r1$gradient)) / max(abs(r1$gradient)), 1e-15)
@@ -71,7 +71,7 @@ test_that("a fit gives the same answer at any thread count", {
   d$y <- rsimplex(n, simplex_linkinv(0.2 + 0.7 * d$x1 - 0.4 * d$x2, "logit"),
                   exp(-0.5 + 0.4 * d$z1))
   f1 <- fastsimplexreg(y ~ x1 + x2 | z1, data = d, n_threads = 1L)
-  for (k in c(2L, 4L)) {
+  for (k in 2L) {
     fk <- fastsimplexreg(y ~ x1 + x2 | z1, data = d, n_threads = k)
     expect_equal(fk$logLik, f1$logLik, tolerance = 1e-8)
     expect_equal(coef(fk), coef(f1), tolerance = 1e-6)

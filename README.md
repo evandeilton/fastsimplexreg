@@ -247,7 +247,8 @@ summary(gfit)
 
 When responses include exact `0`s or `1`s, `fastsimplexzois()` jointly
 models the interior simplex distribution and the boundary probabilities
-(Ospina and Ferrari, 2012):
+(Ospina and Ferrari, 2012), with standard extractors, randomized
+quantile residuals, and `plot()` diagnostics:
 
 ``` r
 set.seed(2)
@@ -284,7 +285,7 @@ head(predict(zfit, type = "all"))
   predictions, and `d`/`p`/`q`/`r` distribution functions all run in
   compiled code (`n_threads = 1L` by default; `n_threads = 0L` requests
   all available threads).
-- **Lightweight imports**: `ggplot2` and `rlang` are optional
+- **Lightweight imports**: `ggplot2` and `patchwork` are optional
   (`Suggests`), and `broom`/`generics` and `sandwich` methods register
   automatically when those packages are loaded.
 

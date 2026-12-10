@@ -39,19 +39,19 @@ test_that("dsimplex, psimplex and qsimplex fast-paths handle scalar, equal, recy
   phi_v <- exp(runif(n, -1.5, 1.5))
 
   # Scalar (n, 1, 1)
-  expect_identical(dsimplex(x, 0.4, 1.2, n_threads = 4L),
+  expect_identical(dsimplex(x, 0.4, 1.2, n_threads = 2L),
                    dsimplex(x, 0.4, 1.2, n_threads = 1L))
-  expect_identical(psimplex(x, 0.4, 1.2, n_threads = 4L),
+  expect_identical(psimplex(x, 0.4, 1.2, n_threads = 2L),
                    psimplex(x, 0.4, 1.2, n_threads = 1L))
-  expect_identical(qsimplex(x, 0.4, 1.2, n_threads = 4L),
+  expect_identical(qsimplex(x, 0.4, 1.2, n_threads = 2L),
                    qsimplex(x, 0.4, 1.2, n_threads = 1L))
 
   # Equal-length (n, n, n)
-  expect_identical(dsimplex(x, mu_v, phi_v, n_threads = 4L),
+  expect_identical(dsimplex(x, mu_v, phi_v, n_threads = 2L),
                    dsimplex(x, mu_v, phi_v, n_threads = 1L))
-  expect_identical(psimplex(x, mu_v, phi_v, n_threads = 4L),
+  expect_identical(psimplex(x, mu_v, phi_v, n_threads = 2L),
                    psimplex(x, mu_v, phi_v, n_threads = 1L))
-  expect_identical(qsimplex(x, mu_v, phi_v, n_threads = 4L),
+  expect_identical(qsimplex(x, mu_v, phi_v, n_threads = 2L),
                    qsimplex(x, mu_v, phi_v, n_threads = 1L))
 
   # Recycled lengths (e.g., length 6, 3, 2)

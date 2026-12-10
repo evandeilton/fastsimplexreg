@@ -1,0 +1,469 @@
+---
+title: "Longitudinal GEE and zero/one-inflated simplex models"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Longitudinal GEE and zero/one-inflated simplex models}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center")
+library(fastsimplexreg)
+has_ggplot2 <- requireNamespace("ggplot2", quietly = TRUE)
+has_generics <- requireNamespace("generics", quietly = TRUE)
+```
+
+## 1. Beyond independent interior proportions
+
+Standard simplex regression (`fastsimplexreg()`) assumes independent
+observations strictly inside $(0, 1)$. In practice, proportion data frequently
+depart from those assumptions in two ways:
+
+1. **Repeated measures over time**, where you want population-averaged effects
+   without specifying a random-effects distribution. `fastsimplexgee()` handles
+   this through score-based generalized estimating equations (GEE).
+2. **Exact boundary values at $0$ or $1$** — such as zero expenditure, complete
+   task completion, or 100% test accuracy. `fastsimplexzois()` handles
+   continuous proportions on the closed interval $[0, 1]$ by combining point
+   masses at $0$ and/or $1$ with an interior simplex model.
+
+For clustered data where cluster-specific random effects are of interest, see
+the [mixed-models vignette](fastsimplexregmixed.html) (`fastsimplexregmixed()`).
+
+## 2. Longitudinal simplex GEE
+
+### Theory: score-based estimating equations
+
+Suppose subject $i \in \{1, \dots, M\}$ is observed at times
+$t_{i1} < \dots < t_{in_i}$, with marginal distribution
+$Y_{ij} \sim \mathrm{Simplex}(\mu_{ij}, \phi_{ij})$ linked to covariates by
+$$
+g(\mu_{ij}) = x_{ij}^\top \beta, \qquad h(\phi_{ij}) = z_{ij}^\top \gamma.
+$$
+
+Unlike ordinary Gaussian or binomial GLMs, the simplex variance has no simple
+closed form in $(\mu, \phi)$, so Song and Tan (2000) and Song, Qiu, and Tan
+(2004) construct estimating equations directly from the marginal simplex score
+function (see also Zhang, Qiu, and Shi, 2016):
+$$
+s_{\mu,ij} = \frac{1}{\phi_{ij}}\,
+  \frac{(y_{ij} - \mu_{ij})\,\{\mu_{ij}^2 - 2\mu_{ij} y_{ij} + y_{ij}\}}
+       {y_{ij}(1 - y_{ij})\,\mu_{ij}^3(1 - \mu_{ij})^3}.
+$$
+Its exact marginal variance is the Fisher information
+$$
+I_{\mu,ij} = \mathrm{Var}(s_{\mu,ij})
+  = \frac{1}{\phi_{ij}\,\mu_{ij}^3(1 - \mu_{ij})^3}
+    + \frac{3}{\mu_{ij}(1 - \mu_{ij})},
+$$
+so the standardized score residual $r_{ij} = s_{\mu,ij} / \sqrt{I_{\mu,ij}}$
+has mean $0$ and variance $1$.
+
+### Dependence matrices: $A_i$, $R_i(\alpha)$, $V_i(\alpha)$, bread, and meat
+
+Stacking the $n_i$ observations of subject $i$ in time order gives the score
+vector $s_{\mu,i} = (s_{\mu,i1}, \dots, s_{\mu,in_i})^\top$, the diagonal
+marginal information matrix
+$$
+A_i = \mathrm{diag}(I_{\mu,i1}, \dots, I_{\mu,in_i}),
+$$
+and the mean Jacobian $D_i = \mathrm{diag}(\partial \mu_{ij}/\partial \eta_{ij})\, X_i$.
+Within-cluster dependence enters through the **working covariance matrix**
+$$
+V_i(\alpha) = A_i^{1/2}\, R_i(\alpha)\, A_i^{1/2},
+$$
+where $R_i(\alpha)$ is an $n_i \times n_i$ **working correlation matrix**
+parameterized by a scalar $\alpha$. Writing $r_i = A_i^{-1/2} s_{\mu,i}$ and
+$\tilde{D}_i = A_i^{1/2} D_i$, the score-based GEE for $\beta$ simplifies to
+$$
+\sum_{i=1}^{M} D_i^\top V_i(\alpha)^{-1} s_{\mu,i}
+  = \sum_{i=1}^{M} \tilde{D}_i^\top R_i(\alpha)^{-1} r_i = \mathbf{0}.
+$$
+
+`fastsimplexgee()` supports four working correlation matrices $R_i(\alpha)$:
+
+1. **Independence (`corr = "Ind"`)** — assumes zero correlation across visits
+   ($\alpha = 0$):
+   $$
+   R_i = I_{n_i}, \qquad R_i^{-1} = I_{n_i}.
+   $$
+   Point estimates match the marginal MLE from `fastsimplexreg()`, while the
+   sandwich covariance below still adjusts standard errors for clustering.
+
+2. **Exchangeable / equicorrelated (`corr = "Exc"`)** — assumes every pair of
+   observations on the same subject shares the same correlation $\alpha$,
+   regardless of spacing ($-(n_i - 1)^{-1} < \alpha < 1$):
+   $$
+   R_i(\alpha) = (1 - \alpha) I_{n_i} + \alpha\,\mathbf{1}_{n_i}\mathbf{1}_{n_i}^\top
+   = \begin{pmatrix}
+     1      & \alpha & \cdots & \alpha \\
+     \alpha & 1      & \cdots & \alpha \\
+     \vdots & \vdots & \ddots & \vdots \\
+     \alpha & \alpha & \cdots & 1
+   \end{pmatrix}.
+   $$
+   Its inverse has a closed-form Sherman--Morrison formula that is applied in
+   $O(n_i)$ operations without allocating an $n_i \times n_i$ matrix:
+   $$
+   R_i(\alpha)^{-1} = \frac{1}{1 - \alpha}\left(
+     I_{n_i} - \frac{\alpha}{1 + (n_i - 1)\alpha}\,
+     \mathbf{1}_{n_i}\mathbf{1}_{n_i}^\top
+   \right).
+   $$
+
+3. **First-order autoregressive (`corr = "AR1"`)** — assumes correlation decays
+   geometrically with lag $|j - k|$ on equally spaced visits ($|\alpha| < 1$):
+   $$
+   R_i(\alpha) = \begin{pmatrix}
+     1             & \alpha        & \alpha^2      & \cdots & \alpha^{n_i-1} \\
+     \alpha        & 1             & \alpha        & \cdots & \alpha^{n_i-2} \\
+     \alpha^2      & \alpha        & 1             & \cdots & \alpha^{n_i-3} \\
+     \vdots        & \vdots        & \vdots        & \ddots & \vdots         \\
+     \alpha^{n_i-1}& \alpha^{n_i-2}& \alpha^{n_i-3}& \cdots & 1
+   \end{pmatrix}.
+   $$
+   Its inverse is symmetric **tridiagonal**, also applied directly in $O(n_i)$
+   operations:
+   $$
+   R_i(\alpha)^{-1} = \frac{1}{1 - \alpha^2}\begin{pmatrix}
+     1       & -\alpha       & 0      & \cdots & 0       \\
+     -\alpha & 1 + \alpha^2  & -\alpha& \ddots & \vdots  \\
+     0       & -\alpha       & \ddots & \ddots & 0       \\
+     \vdots  & \ddots        & \ddots & 1 + \alpha^2 & -\alpha \\
+     0       & \cdots        & 0      & -\alpha& 1
+   \end{pmatrix}.
+   $$
+
+4. **Continuous-time AR(1) (`corr = "CAR1"`)** — generalizes `"AR1"` to
+   irregularly spaced timestamps $t_{ij}$ ($0 < \alpha < 1$):
+   $$
+   \bigl[R_i(\alpha)\bigr]_{jk} = \alpha^{|t_{ij} - t_{ik}|}.
+   $$
+   When $t_{ij} = j$, `"CAR1"` reduces to `"AR1"` for $\alpha > 0$. Because
+   time gaps vary across pairs, $R_i(\alpha)^{-1}$ is solved by Cholesky
+   factorization (with a small ridge guard if two timestamps nearly coincide).
+
+Dispersion parameters $\gamma$ are updated jointly through the marginal
+dispersion score, and $\alpha$ is updated from empirical cross-products of
+$r_{ij}$ (method of moments for `"Exc"` and `"AR1"`, and least squares for
+`"CAR1"`).
+
+For inference on the joint parameter vector $\theta = (\beta^\top, \gamma^\top)^\top$,
+let $U_i(\theta)$ denote subject $i$'s stacked estimating function (mean block
+$\tilde{D}_i^\top R_i(\alpha)^{-1} r_i$ and dispersion block $Z_i^\top s_{\phi,i}$).
+`fastsimplexgee()` computes both the model-based ("naive") and Liang--Zeger
+cluster-robust ("sandwich") covariance matrices (Liang and Zeger, 1986):
+$$
+\widehat{\mathrm{Cov}}_{\mathrm{naive}}(\hat\theta) = B^{-1},
+\qquad
+\widehat{\mathrm{Cov}}_{\mathrm{robust}}(\hat\theta) = B^{-1} M B^{-1},
+$$
+where the **bread** $B$ and **meat** $M$ matrices are
+$$
+B = \mathrm{blockdiag}\!\left(
+  \sum_{i=1}^{M} \tilde{D}_i^\top R_i(\hat\alpha)^{-1} \tilde{D}_i,\;
+  \sum_{i=1}^{M} Z_i^\top W_{\phi,i} Z_i
+\right),
+\qquad
+M = \sum_{i=1}^{M} U_i(\hat\theta)\, U_i(\hat\theta)^\top.
+$$
+Because $M$ accumulates empirical cluster outer products,
+$B^{-1} M B^{-1}$ stays consistent even if $R_i(\alpha)$ is misspecified, while
+a closer working correlation matrix yields smaller variance for $\hat\beta$.
+Competing working structures and covariate sets can be compared with Pan's
+(2001) quasi-likelihood criteria:
+$$
+\mathrm{QIC} = -2\,\ell_{\mathrm{ind}}(\hat\theta)
+  + 2\,\mathrm{tr}\!\left(B_{\mathrm{ind}}\,
+    \widehat{\mathrm{Cov}}_{\mathrm{robust}}(\hat\theta)\right),
+\qquad
+\mathrm{QICu} = -2\,\ell_{\mathrm{ind}}(\hat\theta) + 2p,
+$$
+where $\ell_{\mathrm{ind}}$ and $B_{\mathrm{ind}}$ are evaluated under working
+independence and $p$ is the number of estimable parameters. Use `QIC` to choose
+among correlation structures and covariates, and `QICu` to compare nested
+covariate sets under a fixed correlation structure.
+
+### Worked example: repeated proportions over time
+
+To illustrate correlated longitudinal proportions, we simulate 60 subjects
+observed across 5 visits, inducing AR(1) dependence through a Gaussian copula
+mapped onto exact simplex marginals via `qsimplex()`:
+
+```{r gee-sim}
+set.seed(101)
+M <- 60
+ni <- 5
+rho_true <- 0.65
+Sigma_ar1 <- rho_true ^ abs(outer(seq_len(ni), seq_len(ni), "-"))
+L <- chol(Sigma_ar1)
+
+dat_gee <- data.frame(
+  subject = factor(rep(seq_len(M), each = ni)),
+  visit   = rep(seq_len(ni), times = M),
+  x       = rnorm(M * ni),
+  z       = rnorm(M * ni)
+)
+mu_true  <- simplex_linkinv(0.2 + 0.6 * dat_gee$x, link = "logit")
+phi_true <- exp(-0.4 + 0.3 * dat_gee$z)
+
+u_corr <- numeric(M * ni)
+for (i in seq_len(M)) {
+  idx <- ((i - 1) * ni + 1):(i * ni)
+  u_corr[idx] <- pnorm(as.numeric(rnorm(ni) %*% L))
+}
+dat_gee$y <- qsimplex(u_corr, mu = mu_true, phi = phi_true, n_threads = 1L)
+head(dat_gee)
+```
+
+We fit independence, exchangeable, and AR(1) working correlation structures
+with a variable-dispersion submodel and compare them by `QIC`:
+
+```{r gee-fit}
+fit_ind <- fastsimplexgee(y ~ x | z, id = subject, time = visit,
+                          data = dat_gee, corr = "Ind", n_threads = 1L)
+fit_exc <- fastsimplexgee(y ~ x | z, id = subject, time = visit,
+                          data = dat_gee, corr = "Exc", n_threads = 1L)
+fit_ar1 <- fastsimplexgee(y ~ x | z, id = subject, time = visit,
+                          data = dat_gee, corr = "AR1", n_threads = 1L)
+
+data.frame(
+  corr  = c("Ind", "Exc", "AR1"),
+  alpha = round(c(fit_ind$alpha, fit_exc$alpha, fit_ar1$alpha), 3),
+  QIC   = round(c(fit_ind$QIC,   fit_exc$QIC,   fit_ar1$QIC), 2),
+  QICu  = round(c(fit_ind$QICu,  fit_exc$QICu,  fit_ar1$QICu), 2)
+)
+```
+
+The AR(1) model achieves the lowest `QIC` and recovers the within-subject
+autocorrelation closely. `summary()` reports cluster-robust standard errors by
+default (pass `type = "naive"` for model-based standard errors):
+
+```{r gee-summary}
+summary(fit_ar1)
+```
+
+Comparing robust and naive standard errors under working independence shows why
+cluster-robust inference matters when correlation is ignored:
+
+```{r gee-se}
+cbind(
+  robust_Ind = sqrt(diag(vcov(fit_ind, type = "robust"))),
+  naive_Ind  = sqrt(diag(vcov(fit_ind, type = "naive"))),
+  robust_AR1 = sqrt(diag(vcov(fit_ar1, type = "robust")))
+)
+```
+
+When visits occur at irregular time gaps, pass the continuous timestamp column
+to `time` with `corr = "CAR1"`:
+
+```{r gee-car1}
+dat_gee$time_irreg <- dat_gee$visit + rep(c(0, 0.2, 0.8, 1.5, 2.7), times = M)
+fit_car1 <- fastsimplexgee(y ~ x | z, id = subject, time = time_irreg,
+                           data = dat_gee, corr = "CAR1", n_threads = 1L)
+c(alpha_CAR1 = round(fit_car1$alpha, 3), QIC = round(fit_car1$QIC, 2))
+```
+
+`plot()` produces up to five diagnostic panels, including panel 5 comparing
+empirical lag autocorrelations of standardized score residuals against the
+fitted working correlation curve:
+
+```{r gee-plot, eval = has_ggplot2, fig.width = 7, fig.height = 5.5, out.width = "100%"}
+plot(fit_ar1, which = c(1, 2, 3, 5))
+```
+
+## 3. Zero-, one-, and zero-one-inflated simplex models
+
+### Theory: orthogonal mixture factorization
+
+When proportions live on the closed interval $[0, 1]$ and include exact zeros
+and/or exact ones, an interior simplex density cannot assign positive
+probability to the endpoints. Following the mixture construction of Ospina and
+Ferrari (2012) paired with the simplex distribution (Barndorff-Nielsen and
+Jorgensen, 1991), `fastsimplexzois()` defines a three-component mixture with
+point masses $\pi_{0,i} = P(Y_i = 0)$ and $\pi_{1,i} = P(Y_i = 1)$:
+$$
+f_{\mathrm{ZOIS}}(y_i; \mu_i, \phi_i, \pi_{0,i}, \pi_{1,i}) =
+\begin{cases}
+  \pi_{0,i}, & y_i = 0, \\
+  (1 - \pi_{0,i} - \pi_{1,i})\, f_{\mathrm{simplex}}(y_i; \mu_i, \phi_i), & 0 < y_i < 1, \\
+  \pi_{1,i}, & y_i = 1.
+\end{cases}
+$$
+The overall expected value combines the boundary mass at $1$ and the weighted
+conditional interior mean:
+$$
+E[Y_i] = \pi_{1,i} + (1 - \pi_{0,i} - \pi_{1,i})\,\mu_i.
+$$
+
+Up to four submodels are specified with a multi-part `Formula`:
+
+```r
+fastsimplexzois(y ~ mu_terms | phi_terms | zero_terms | one_terms, data = dat)
+```
+
+The active boundary structure is detected automatically from the observed
+response:
+
+* **Zero-inflated only (ZIS, $\pi_1 \equiv 0$)**: binary logistic regression
+  $\mathrm{logit}(\pi_{0,i}) = w_{0,i}^\top \alpha_0$.
+* **One-inflated only (OIS, $\pi_0 \equiv 0$)**: binary logistic regression
+  $\mathrm{logit}(\pi_{1,i}) = w_{1,i}^\top \alpha_1$.
+* **Zero-and-one-inflated (ZOIS)**: three-category multinomial logistic
+  regression with the interior $(0, 1)$ as reference category, guaranteeing
+  $\pi_{0,i} + \pi_{1,i} < 1$ identically:
+  $$
+  \pi_{0,i} = \frac{e^{\eta_{0,i}}}{1 + e^{\eta_{0,i}} + e^{\eta_{1,i}}},
+  \qquad
+  \pi_{1,i} = \frac{e^{\eta_{1,i}}}{1 + e^{\eta_{0,i}} + e^{\eta_{1,i}}},
+  $$
+  where $\eta_{0,i} = w_{0,i}^\top \alpha_0$ and
+  $\eta_{1,i} = w_{1,i}^\top \alpha_1$.
+
+Because the interior parameters $(\beta, \gamma)$ and the boundary parameters
+$(\alpha_0, \alpha_1)$ are variation-independent, the joint log-likelihood
+factorizes exactly:
+$$
+\ell(\beta, \gamma, \alpha_0, \alpha_1)
+  = \ell_{\mathrm{interior}}(\beta, \gamma)
+  + \ell_{\mathrm{boundary}}(\alpha_0, \alpha_1).
+$$
+As a consequence, the joint maximum likelihood estimator equals the exact
+combination of the interior simplex fit (`fastsimplexreg.fit()`, supporting
+`"ML"` and Cox--Reid `"REML"`, all mean and dispersion links, weights, and
+offsets) and the damped Newton--Raphson boundary fit in C++, the joint
+log-likelihood is their exact sum, and the joint covariance matrix is block
+diagonal.
+
+For diagnostics across mixed discrete-continuous responses,
+`residuals(fit, type = "quantile")` computes randomized quantile residuals
+(Dunn and Smyth, 1996):
+$$
+u_i =
+\begin{cases}
+  U_i \sim \mathrm{Uniform}(0, \hat\pi_{0,i}), & y_i = 0, \\
+  \hat\pi_{0,i} + (1 - \hat\pi_{0,i} - \hat\pi_{1,i})\,
+    F_{\mathrm{simplex}}(y_i; \hat\mu_i, \hat\phi_i), & 0 < y_i < 1, \\
+  U_i \sim \mathrm{Uniform}(1 - \hat\pi_{1,i}, 1), & y_i = 1,
+\end{cases}
+\qquad
+r_i^{Q} = \Phi^{-1}(u_i),
+$$
+which are approximately standard normal when the full mixture is well
+specified.
+
+### Worked example: proportions with exact zeros and ones
+
+We simulate 400 observations on $[0, 1]$ where covariate `x` shifts both the
+interior mean and the zero/one boundary probabilities, and `z` drives interior
+dispersion:
+
+```{r zois-sim}
+set.seed(202)
+n <- 400
+dat_z <- data.frame(x = rnorm(n), z = rnorm(n))
+
+eta0 <- -1.7 - 0.8 * dat_z$x
+eta1 <- -1.9 + 0.9 * dat_z$x
+denom <- 1 + exp(eta0) + exp(eta1)
+pi0 <- exp(eta0) / denom
+pi1 <- exp(eta1) / denom
+
+mu_z  <- simplex_linkinv(0.1 + 0.6 * dat_z$x, link = "logit")
+phi_z <- exp(-0.3 + 0.4 * dat_z$z)
+y_int <- rsimplex(n, mu = mu_z, phi = phi_z)
+
+u <- runif(n)
+dat_z$y <- ifelse(u < pi0, 0, ifelse(u < pi0 + pi1, 1, y_int))
+c(zeros = sum(dat_z$y == 0), interior = sum(dat_z$y > 0 & dat_z$y < 1),
+  ones = sum(dat_z$y == 1))
+```
+
+Fitting the full four-part model recovers all four submodels cleanly:
+
+```{r zois-fit}
+zfit <- fastsimplexzois(y ~ x | z | x | x, data = dat_z, n_threads = 1L)
+summary(zfit)
+```
+
+`predict(..., type = "all")` returns the overall expected value together with
+every submodel component on new data, and `simulate()` draws replicate
+responses on $[0, 1]$:
+
+```{r zois-predict}
+new_z <- data.frame(x = c(-1.5, 0, 1.5), z = c(0, 0, 0))
+round(predict(zfit, newdata = new_z, type = "all"), 3)
+
+sims <- simulate(zfit, nsim = 2, seed = 1L)
+rbind(
+  observed = c(zero = mean(dat_z$y == 0), one = mean(dat_z$y == 1), mean = mean(dat_z$y)),
+  sim_1    = c(zero = mean(sims$sim_1 == 0), one = mean(sims$sim_1 == 1), mean = mean(sims$sim_1))
+)
+```
+
+`plot()` draws up to five diagnostic panels, distinguishing boundary and
+interior observations and adding a boundary calibration panel (panel 5) that
+compares observed and predicted proportions of `y = 0`, `0 < y < 1`, and
+`y = 1`. Pass `seed` for reproducible randomized quantile residuals:
+
+```{r zois-plot, eval = has_ggplot2, fig.width = 7, fig.height = 5.5, out.width = "100%"}
+plot(zfit, which = c(1, 2, 4, 5), seed = 1L)
+```
+
+When only one boundary is present (zeros only or ones only), a three-part
+formula automatically maps part 3 to the active boundary component:
+
+```{r zois-one-sided}
+dat_zis <- dat_z[dat_z$y < 1, ]
+zis_fit <- fastsimplexzois(y ~ x | z | x, data = dat_zis, n_threads = 1L)
+coef(zis_fit)
+```
+
+## 4. Tidiers and workflow integration
+
+Both `"simplex_gee"` and `"simplex_zois"` register delayed S3 methods for
+`generics::tidy()`, `generics::glance()`, and `generics::augment()` (also
+re-exported by **broom**), so model tables fit directly into tidy workflows:
+
+```{r tidiers, eval = has_generics}
+generics::tidy(fit_ar1, conf.int = TRUE)
+generics::glance(zfit)
+```
+
+## References
+
+Barndorff-Nielsen, O. E. and Jorgensen, B. (1991). Some parametric models on
+the simplex. *Journal of Multivariate Analysis*, **39**(1), 106--116.
+<https://doi.org/10.1016/0047-259X(91)90008-P>
+
+Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
+*Journal of Computational and Graphical Statistics*, **5**(3), 236--244.
+<https://doi.org/10.1080/10618600.1996.10474708>
+
+Liang, K.-Y. and Zeger, S. L. (1986). Longitudinal data analysis using
+generalized linear models. *Biometrika*, **73**(1), 13--22.
+<https://doi.org/10.1093/biomet/73.1.13>
+
+Ospina, R. and Ferrari, S. L. P. (2012). A general class of zero-or-one
+inflated beta regression models. *Computational Statistics & Data Analysis*,
+**56**(6), 1609--1623.
+<https://doi.org/10.1016/j.csda.2011.10.005>
+
+Pan, W. (2001). Akaike's information criterion in generalized estimating
+equations. *Biometrics*, **57**(1), 120--125.
+<https://doi.org/10.1111/j.0006-341X.2001.00120.x>
+
+Song, P. X.-K. and Tan, M. (2000). Marginal models for longitudinal continuous
+proportional data. *Biometrics*, **56**(2), 496--502.
+<https://doi.org/10.1111/j.0006-341X.2000.00496.x>
+
+Song, P. X.-K., Qiu, Z. and Tan, M. (2004). Modelling heterogeneous dispersion
+in marginal models for longitudinal proportional data. *Biometrical Journal*,
+**46**(5), 540--553.
+<https://doi.org/10.1002/bimj.200110052>
+
+Zhang, P., Qiu, Z. and Shi, C. (2016). simplexreg: An R package for regression
+analysis of proportional data using the simplex distribution. *Journal of
+Statistical Software*, **71**(11), 1--21.
+<https://doi.org/10.18637/jss.v071.i11>

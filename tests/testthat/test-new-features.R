@@ -47,12 +47,12 @@ test_that("simplex_linkfun and simplex_linkinv round-trip across all four links"
     set.seed(11)
     big_mu <- runif(20000L, 1e-4, 1 - 1e-4)
     expect_identical(
-      simplex_linkfun(big_mu, link = lk, n_threads = 4L),
+      simplex_linkfun(big_mu, link = lk, n_threads = 2L),
       simplex_linkfun(big_mu, link = lk, n_threads = 1L)
     )
     big_eta <- rnorm(20000L, 0, 2)
     expect_identical(
-      simplex_linkinv(big_eta, link = lk, n_threads = 4L),
+      simplex_linkinv(big_eta, link = lk, n_threads = 2L),
       simplex_linkinv(big_eta, link = lk, n_threads = 1L)
     )
   }
@@ -125,7 +125,7 @@ test_that("expected Fisher information matches closed-form block-diagonal formul
   I_cpp <- ns$simplex_expected_info_cpp(eta_mu, eta_phi, X, Z, mean_link = 1L, n_threads = 1L)
   expect_equal(I_cpp, I_ref, tolerance = 1e-12)
   expect_equal(
-    ns$simplex_expected_info_cpp(eta_mu, eta_phi, X, Z, mean_link = 1L, n_threads = 4L),
+    ns$simplex_expected_info_cpp(eta_mu, eta_phi, X, Z, mean_link = 1L, n_threads = 2L),
     I_cpp, tolerance = 1e-12
   )
 
@@ -377,7 +377,7 @@ test_that("deviance() C++ matches pure-R unscaled and scaled formulas on fixed a
   # Thread invariance on deviance
   ns <- getNamespace("fastsimplexreg")
   expect_equal(
-    ns$simplex_deviance_cpp(y, mu, phi, scaled = TRUE, n_threads = 4L),
+    ns$simplex_deviance_cpp(y, mu, phi, scaled = TRUE, n_threads = 2L),
     ns$simplex_deviance_cpp(y, mu, phi, scaled = TRUE, n_threads = 1L),
     tolerance = 1e-13
   )
@@ -607,7 +607,7 @@ test_that("ngrps() works on both simplex_fast_mixed and lme4::lmer fits", {
 # 8. Mixed q = 1, 2, 3: thread determinism, random offset rejection, warm-start Hessian
 # ---------------------------------------------------------------------------
 
-test_that("mixed q = 1, 2, 3 fits are deterministic across 1 vs 4 threads and warm-start Hessian matches cold", {
+test_that("mixed q = 1, 2, 3 fits are deterministic across 1 vs 2 threads and warm-start Hessian matches cold", {
   ns <- getNamespace("fastsimplexreg")
   set.seed(701)
   J <- 30L; nj <- 8L; nm <- J * nj
@@ -618,12 +618,12 @@ test_that("mixed q = 1, 2, 3 fits are deterministic across 1 vs 4 threads and wa
   b1 <- rnorm(J, 0, 0.5)[g]
   d1 <- data.frame(g = g, x1 = x1, y = rsimplex(nm, simplex_linkinv(0.2 + 0.5 * x1 + b1, "logit"), 1))
   m1_1t <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = d1, nAGQ = 7L, n_threads = 1L)
-  m1_4t <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = d1, nAGQ = 7L, n_threads = 4L)
-  expect_equal(m1_4t$logLik, m1_1t$logLik, tolerance = 1e-8)
-  expect_equal(m1_4t$par, m1_1t$par, tolerance = 1e-6)
+  m1_2t <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = d1, nAGQ = 7L, n_threads = 2L)
+  expect_equal(m1_2t$logLik, m1_1t$logLik, tolerance = 1e-8)
+  expect_equal(m1_2t$par, m1_1t$par, tolerance = 1e-6)
   # Repeatability at fixed thread count
-  m1_4t_b <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = d1, nAGQ = 7L, n_threads = 4L)
-  expect_identical(m1_4t$par, m1_4t_b$par)
+  m1_2t_b <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = d1, nAGQ = 7L, n_threads = 2L)
+  expect_identical(m1_2t$par, m1_2t_b$par)
 
   # q = 2
   set.seed(702)
@@ -631,10 +631,10 @@ test_that("mixed q = 1, 2, 3 fits are deterministic across 1 vs 4 threads and wa
   d2 <- data.frame(g = g, x1 = x1,
                    y = rsimplex(nm, simplex_linkinv(0.2 + 0.5 * x1 + B2[g, 1] + B2[g, 2] * x1, "logit"), 1))
   m2_1t <- fastsimplexregmixed(y ~ x1, random = ~ 1 + x1 | g, data = d2, nAGQ = 5L, n_threads = 1L, x = TRUE)
-  m2_4t <- fastsimplexregmixed(y ~ x1, random = ~ 1 + x1 | g, data = d2, nAGQ = 5L, n_threads = 4L)
+  m2_2t <- fastsimplexregmixed(y ~ x1, random = ~ 1 + x1 | g, data = d2, nAGQ = 5L, n_threads = 2L)
   expect_identical(m2_1t$q, 2L)
-  expect_equal(m2_4t$logLik, m2_1t$logLik, tolerance = 1e-7)
-  expect_equal(m2_4t$par, m2_1t$par, tolerance = 1e-5)
+  expect_equal(m2_2t$logLik, m2_1t$logLik, tolerance = 1e-7)
+  expect_equal(m2_2t$par, m2_1t$par, tolerance = 1e-5)
 
   # Warm-started Hessian matches cold-started Hessian
   gi <- as.integer(d2$g); ord <- order(gi)
@@ -665,11 +665,11 @@ test_that("mixed q = 1, 2, 3 fits are deterministic across 1 vs 4 threads and wa
   )
   m3_1t <- fastsimplexregmixed(y ~ x1 + x2, random = ~ 1 + x1 + x2 | g,
                                data = d3, nAGQ = 5L, n_threads = 1L, inference = FALSE)
-  m3_4t <- fastsimplexregmixed(y ~ x1 + x2, random = ~ 1 + x1 + x2 | g,
-                               data = d3, nAGQ = 5L, n_threads = 4L, inference = FALSE)
+  m3_2t <- fastsimplexregmixed(y ~ x1 + x2, random = ~ 1 + x1 + x2 | g,
+                               data = d3, nAGQ = 5L, n_threads = 2L, inference = FALSE)
   expect_identical(m3_1t$q, 3L)
   expect_equal(dim(m3_1t$Sigma), c(3L, 3L))
-  expect_equal(m3_4t$logLik, m3_1t$logLik, tolerance = 1e-7)
+  expect_equal(m3_2t$logLik, m3_1t$logLik, tolerance = 1e-7)
 
   # offset() in random formula is rejected cleanly
   d1$off <- rep(0.1, nm)

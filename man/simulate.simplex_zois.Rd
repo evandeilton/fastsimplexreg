@@ -25,6 +25,18 @@ Simulates response vectors in \eqn{[0, 1]} from a fitted \code{"simplex_zois"}
 model by drawing boundary indicators from \eqn{(\hat\pi_0, 1 - \hat\pi_0 -
 \hat\pi_1, \hat\pi_1)} and interior responses from \code{\link[=rsimplex]{rsimplex()}}.
 }
+\examples{
+set.seed(42)
+n <- 120
+dat <- data.frame(x1 = rnorm(n))
+y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+u <- runif(n)
+dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+sims <- simulate(fit, nsim = 2, seed = 1L)
+head(sims)
+
+}
 \seealso{
 \code{\link[=fastsimplexzois]{fastsimplexzois()}}, \code{\link[=rsimplex]{rsimplex()}}
 }

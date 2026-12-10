@@ -598,6 +598,15 @@ VarCorr.simplex_fast_mixed <- function(x, sigma = 1, ...) {
 #' @return The object `x`, invisibly.
 #'
 #' @seealso [VarCorr.simplex_fast_mixed()]
+#' @examples
+#' set.seed(1)
+#' J <- 20; nj <- 5; n <- J * nj
+#' dat <- data.frame(g = factor(rep(seq_len(J), each = nj)), x1 = rnorm(n))
+#' b <- rnorm(J, 0, 0.5)[dat$g]
+#' dat$y <- rsimplex(n, simplex_linkinv(0.2 - 0.5 * dat$x1 + b, "logit"), 1)
+#' fit <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat,
+#'                            nAGQ = 5, n_threads = 1)
+#' print(VarCorr(fit))
 #' @export
 print.VarCorr.simplex_fast_mixed <- function(x, digits = max(3L, getOption("digits") - 3L), ...) {
   sd <- attr(x, "stddev")

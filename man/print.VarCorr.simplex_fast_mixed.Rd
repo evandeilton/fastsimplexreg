@@ -22,6 +22,16 @@ Prints the random-effect covariance matrix returned by
 \code{\link[=VarCorr.simplex_fast_mixed]{VarCorr.simplex_fast_mixed()}}, together with the standard deviations and,
 for more than one random effect, the correlation matrix.
 }
+\examples{
+set.seed(1)
+J <- 20; nj <- 5; n <- J * nj
+dat <- data.frame(g = factor(rep(seq_len(J), each = nj)), x1 = rnorm(n))
+b <- rnorm(J, 0, 0.5)[dat$g]
+dat$y <- rsimplex(n, simplex_linkinv(0.2 - 0.5 * dat$x1 + b, "logit"), 1)
+fit <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat,
+                           nAGQ = 5, n_threads = 1)
+print(VarCorr(fit))
+}
 \seealso{
 \code{\link[=VarCorr.simplex_fast_mixed]{VarCorr.simplex_fast_mixed()}}
 }

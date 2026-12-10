@@ -32,6 +32,18 @@ the point masses at \eqn{0} and \eqn{1}:
 }
 The quantile residual is then \eqn{\Phi^{-1}(u_i)}.
 }
+\examples{
+set.seed(42)
+n <- 120
+dat <- data.frame(x1 = rnorm(n))
+y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+u <- runif(n)
+dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+head(residuals(fit, type = "response"))
+head(residuals(fit, type = "quantile"))
+
+}
 \references{
 Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
 \emph{Journal of Computational and Graphical Statistics}, \strong{5}(3), 236--244.
