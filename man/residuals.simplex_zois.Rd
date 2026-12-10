@@ -38,5 +38,5 @@ Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
 \doi{10.1080/10618600.1996.10474708}
 }
 \seealso{
-\code{\link[=fastsimplexzois]{fastsimplexzois()}}
+\code{\link[=fastsimplexzois]{fastsimplexzois()}}, \code{\link[=plot.simplex_zois]{plot.simplex_zois()}}
 }

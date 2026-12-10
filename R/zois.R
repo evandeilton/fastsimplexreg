@@ -378,7 +378,7 @@
 #'
 #' @seealso [fastsimplexreg()], [summary.simplex_zois()],
 #'   [predict.simplex_zois()], [residuals.simplex_zois()],
-#'   [simulate.simplex_zois()]
+#'   [simulate.simplex_zois()], [plot.simplex_zois()]
 #'
 #' @examples
 #' set.seed(42)

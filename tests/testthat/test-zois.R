@@ -365,3 +365,92 @@ test_that("fastsimplexzois() supports cauchit, sqrt dispersion, REML, weights, o
     expect_true(all(is.na(td_no$conf.low)))
   }
 })
+
+
+test_that("plot.simplex_zois produces diagnostic panels across all regimes", {
+  skip_if_not_installed("ggplot2")
+
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off(), add = TRUE)
+
+  # Full ZOIS (zeros + interior + ones)
+  dat <- sim_zois_data(n = 250L, has_zero = TRUE, has_one = TRUE, seed = 460L)
+  fit <- fastsimplexzois(y ~ x1 | z1 | w0 | w1, data = dat, n_threads = 1L)
+
+  p1 <- plot(fit, which = 1L, seed = 10L)
+  expect_s3_class(p1, "ggplot")
+
+  p5 <- plot(fit, which = 5L)
+  expect_s3_class(p5, "ggplot")
+  expect_identical(levels(p5$data$category), c("Zero", "Interior", "One"))
+  obs_prop <- p5$data$proportion[p5$data$source == "Observed"]
+  pred_prop <- p5$data$proportion[p5$data$source == "Predicted"]
+  expect_equal(sum(obs_prop), 1, tolerance = 1e-12)
+  expect_equal(sum(pred_prop), 1, tolerance = 1e-12)
+  expect_equal(obs_prop, pred_prop, tolerance = 1e-6)
+
+  # Reproducibility with seed and caller RNG state preservation
+  set.seed(99L)
+  rng_before <- .Random.seed
+  pa <- plot(fit, which = 2L, type = "quantile", seed = 77L)
+  expect_identical(.Random.seed, rng_before)
+  pb <- plot(fit, which = 2L, type = "quantile", seed = 77L)
+  expect_equal(pa$data$sample, pb$data$sample)
+
+  # Response residuals and full 5-panel combined plot
+  p_resp <- plot(fit, which = c(1L, 3L, 4L), type = "response", smooth = FALSE)
+  expect_true(inherits(p_resp, "ggplot") || is.list(p_resp))
+  p_all <- plot(fit, which = 1:5, seed = 12L)
+  expect_true(inherits(p_all, "ggplot") || is.list(p_all))
+
+  # Zero-only inflated (ZIS) and One-only inflated (OIS)
+  dat_z <- sim_zois_data(n = 220L, has_zero = TRUE, has_one = FALSE, seed = 461L)
+  fit_z <- fastsimplexzois(y ~ x1 | z1 | w0, data = dat_z, n_threads = 1L)
+  pz5 <- plot(fit_z, which = 5L)
+  expect_identical(levels(pz5$data$category), c("Zero", "Interior"))
+  expect_no_warning(plot(fit_z, which = 1:5, seed = 1L))
+
+  dat_o <- sim_zois_data(n = 220L, has_zero = FALSE, has_one = TRUE, seed = 462L)
+  fit_o <- fastsimplexzois(y ~ x1 | z1 | w1, data = dat_o, n_threads = 1L)
+  po5 <- plot(fit_o, which = 5L)
+  expect_identical(levels(po5$data$category), c("Interior", "One"))
+  expect_no_warning(plot(fit_o, which = 1:5, seed = 1L))
+
+  # No-boundary fallback (interior only)
+  dat_nb <- sim_zois_data(n = 150L, has_zero = FALSE, has_one = FALSE, seed = 463L)
+  fit_nb <- suppressWarnings(
+    fastsimplexzois(y ~ x1 | z1, data = dat_nb, n_threads = 1L)
+  )
+  pnb5 <- plot(fit_nb, which = 5L)
+  expect_identical(levels(pnb5$data$category), "Interior")
+  expect_no_warning(plot(fit_nb, which = 1:5, seed = 1L))
+
+  # Weighted fit boundary calibration uses prior weights
+  set.seed(464L)
+  dat$wt <- ifelse(dat$y == 0, 3, 1)
+  fit_w <- fastsimplexzois(y ~ x1 | z1 | w0 | w1, data = dat,
+                           weights = wt, n_threads = 1L)
+  pw5 <- plot(fit_w, which = 5L)
+  obs_w0 <- pw5$data$proportion[pw5$data$category == "Zero" &
+                                  pw5$data$source == "Observed"]
+  expect_equal(obs_w0, sum(dat$wt[dat$y == 0]) / sum(dat$wt), tolerance = 1e-12)
+
+  # na.action = na.exclude does not break panel lengths
+  dat_na <- dat
+  dat_na$x1[c(1L, 10L)] <- NA
+  fit_na <- fastsimplexzois(y ~ x1 | z1 | w0 | w1, data = dat_na,
+                            na.action = stats::na.exclude, n_threads = 1L)
+  expect_no_warning(plot(fit_na, which = 1:5, seed = 2L))
+
+  # Discrete binary predictor emits no LOESS singularity warnings
+  dat_bin <- dat
+  dat_bin$g2 <- factor(rep(c("a", "b"), length.out = nrow(dat_bin)))
+  fit_bin <- fastsimplexzois(y ~ g2 | 1 | 1 | 1, data = dat_bin, n_threads = 1L)
+  expect_no_warning(plot(fit_bin, which = 1:4, seed = 3L))
+
+  # Invalid 'which' errors cleanly
+  expect_error(plot(fit, which = integer(0)), "subset of 1:5")
+  expect_error(plot(fit, which = 0L), "subset of 1:5")
+  expect_error(plot(fit, which = 6L), "subset of 1:5")
+  expect_error(plot(fit, which = NA), "subset of 1:5")
+})

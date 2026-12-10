@@ -116,6 +116,7 @@ reference:
       - summary.simplex_zois
       - print.simplex_zois
       - predict.simplex_zois
+      - plot.simplex_zois
       - residuals.simplex_zois
       - simulate.simplex_zois
   - title: "Package"

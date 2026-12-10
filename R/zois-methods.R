@@ -567,45 +567,21 @@ predict.simplex_zois <- function(
 }
 
 
-#' @title Residuals for a Zero/One-Inflated Simplex Fit
-#'
-#' @description
-#' Computes response residuals (\eqn{y_i - \hat E[Y_i]}) or Dunn and Smyth
-#' (1996) randomized quantile residuals for the mixed discrete-continuous ZOIS
-#' distribution.
-#'
-#' @details
-#' For `type = "quantile"`, the probability integral transform is randomized on
-#' the point masses at \eqn{0} and \eqn{1}:
-#' \itemize{
-#'   \item If \eqn{y_i = 0}, \eqn{u_i \sim \mathrm{Uniform}(0, \hat\pi_{0,i})}.
-#'   \item If \eqn{y_i \in (0, 1)},
-#'     \eqn{u_i = \hat\pi_{0,i} + (1 - \hat\pi_{0,i} - \hat\pi_{1,i}) F_{\mathrm{simplex}}(y_i; \hat\mu_i, \hat\phi_i)}.
-#'   \item If \eqn{y_i = 1}, \eqn{u_i \sim \mathrm{Uniform}(1 - \hat\pi_{1,i}, 1)}.
-#' }
-#' The quantile residual is then \eqn{\Phi^{-1}(u_i)}.
-#'
-#' @param object An object of class `"simplex_zois"`.
-#' @param type Residual type: `"response"` (default) or `"quantile"`.
-#' @param ... Additional arguments, currently ignored.
-#'
-#' @return A numeric vector of residuals (respecting `na.exclude()`).
-#'
-#' @references
-#' Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
-#' *Journal of Computational and Graphical Statistics*, **5**(3), 236--244.
-#' \doi{10.1080/10618600.1996.10474708}
-#'
-#' @seealso [fastsimplexzois()]
-#'
-#' @export
-residuals.simplex_zois <- function(
-    object,
-    type = c("response", "quantile"),
-    ...) {
+# Internal: unpadded residuals for a "simplex_zois" fit.
+.simplex_zois_resid_raw <- function(object, type = c("response", "quantile"),
+                                    seed = NULL) {
   type <- match.arg(type)
   if (type == "response") {
-    return(.simplex_pad(object, object$residuals))
+    return(object$residuals)
+  }
+
+  if (!is.null(seed)) {
+    if (!exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
+      stats::runif(1)
+    }
+    R.seed <- get(".Random.seed", envir = .GlobalEnv)
+    set.seed(seed)
+    on.exit(assign(".Random.seed", R.seed, envir = .GlobalEnv), add = TRUE)
   }
 
   y <- .simplex_zois_response(object)
@@ -636,8 +612,48 @@ residuals.simplex_zois <- function(
   }
 
   u <- pmin(pmax(u, 1e-15), 1 - 1e-15)
-  res <- stats::setNames(stats::qnorm(u), names(object$fitted.values))
-  .simplex_pad(object, res)
+  stats::setNames(stats::qnorm(u), names(object$fitted.values))
+}
+
+
+#' @title Residuals for a Zero/One-Inflated Simplex Fit
+#'
+#' @description
+#' Computes response residuals (\eqn{y_i - \hat E[Y_i]}) or Dunn and Smyth
+#' (1996) randomized quantile residuals for the mixed discrete-continuous ZOIS
+#' distribution.
+#'
+#' @details
+#' For `type = "quantile"`, the probability integral transform is randomized on
+#' the point masses at \eqn{0} and \eqn{1}:
+#' \itemize{
+#'   \item If \eqn{y_i = 0}, \eqn{u_i \sim \mathrm{Uniform}(0, \hat\pi_{0,i})}.
+#'   \item If \eqn{y_i \in (0, 1)},
+#'     \eqn{u_i = \hat\pi_{0,i} + (1 - \hat\pi_{0,i} - \hat\pi_{1,i}) F_{\mathrm{simplex}}(y_i; \hat\mu_i, \hat\phi_i)}.
+#'   \item If \eqn{y_i = 1}, \eqn{u_i \sim \mathrm{Uniform}(1 - \hat\pi_{1,i}, 1)}.
+#' }
+#' The quantile residual is then \eqn{\Phi^{-1}(u_i)}.
+#'
+#' @param object An object of class `"simplex_zois"`.
+#' @param type Residual type: `"response"` (default) or `"quantile"`.
+#' @param ... Additional arguments, currently ignored.
+#'
+#' @return A numeric vector of residuals (respecting `na.exclude()`).
+#'
+#' @references
+#' Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
+#' *Journal of Computational and Graphical Statistics*, **5**(3), 236--244.
+#' \doi{10.1080/10618600.1996.10474708}
+#'
+#' @seealso [fastsimplexzois()], [plot.simplex_zois()]
+#'
+#' @export
+residuals.simplex_zois <- function(
+    object,
+    type = c("response", "quantile"),
+    ...) {
+  type <- match.arg(type)
+  .simplex_pad(object, .simplex_zois_resid_raw(object, type))
 }
 
 
@@ -929,6 +945,311 @@ print.summary.simplex_zois <- function(
   .simplex_print_diagnostics(x)
   cat("Convergence:", x$convergence, "-", x$message, "\n")
   invisible(x)
+}
+
+
+# Internal: build Panel 5 (boundary calibration) for plot.simplex_zois().
+.simplex_zois_boundary_panel <- function(x) {
+  .data <- ggplot2::.data
+  y <- .simplex_zois_response(x)
+  n <- length(y)
+  w <- if (!is.null(x$prior.weights)) as.numeric(x$prior.weights) else rep(1, n)
+  w_sum <- sum(w)
+
+  pi0 <- as.numeric(x$pi0)
+  pi1 <- as.numeric(x$pi1)
+
+  obs_zero <- sum(w[y == 0]) / w_sum
+  obs_int <- sum(w[y > 0 & y < 1]) / w_sum
+  obs_one <- sum(w[y == 1]) / w_sum
+
+  pred_zero <- sum(w * pi0) / w_sum
+  pred_one <- sum(w * pi1) / w_sum
+  pred_int <- max(0, 1 - pred_zero - pred_one)
+
+  cats <- character(0)
+  obs_vals <- numeric(0)
+  pred_vals <- numeric(0)
+  if (isTRUE(x$has_zero) || obs_zero > 0) {
+    cats <- c(cats, "Zero")
+    obs_vals <- c(obs_vals, obs_zero)
+    pred_vals <- c(pred_vals, pred_zero)
+  }
+  cats <- c(cats, "Interior")
+  obs_vals <- c(obs_vals, obs_int)
+  pred_vals <- c(pred_vals, pred_int)
+  if (isTRUE(x$has_one) || obs_one > 0) {
+    cats <- c(cats, "One")
+    obs_vals <- c(obs_vals, obs_one)
+    pred_vals <- c(pred_vals, pred_one)
+  }
+
+  cal_df <- data.frame(
+    category = factor(rep(cats, times = 2L), levels = cats),
+    source = factor(rep(c("Observed", "Predicted"), each = length(cats)),
+                    levels = c("Observed", "Predicted")),
+    proportion = c(obs_vals, pred_vals)
+  )
+
+  ggplot2::ggplot(
+    cal_df,
+    ggplot2::aes(x = .data$category, y = .data$proportion, fill = .data$source)
+  ) +
+    ggplot2::geom_col(
+      position = ggplot2::position_dodge(width = 0.7),
+      width = 0.6,
+      alpha = 0.85
+    ) +
+    ggplot2::scale_fill_manual(
+      values = c(Observed = "grey55", Predicted = "#2c7fb8")
+    ) +
+    ggplot2::labs(
+      x = NULL,
+      y = "Proportion",
+      fill = NULL,
+      title = "Boundary calibration"
+    ) +
+    ggplot2::theme_bw(base_size = 11) +
+    ggplot2::theme(legend.position = "bottom")
+}
+
+
+#' @title Diagnostic Plots for a Zero/One-Inflated Simplex Fit
+#'
+#' @description
+#' Produces model-diagnostic plots for a fitted `"simplex_zois"` object using
+#' \pkg{ggplot2}. Up to five panels are available:
+#'
+#' \enumerate{
+#'   \item Residuals against the overall fitted response
+#'     \eqn{\hat E[Y] = \hat\pi_1 + (1 - \hat\pi_0 - \hat\pi_1)\hat\mu}.
+#'   \item Normal quantile-quantile plot of the residuals, with a reference line
+#'     through the first and third quartiles.
+#'   \item Scale-location plot (\eqn{\sqrt{|\text{residual}|}} against
+#'     \eqn{\hat E[Y]}).
+#'   \item Observed response against the overall fitted response, with the
+#'     identity line.
+#'   \item Boundary calibration comparing observed proportions and average
+#'     predicted probabilities across the active support components
+#'     (`Zero`, `Interior`, `One`).
+#' }
+#'
+#' @details
+#' By default, `type = "quantile"` uses randomized quantile residuals
+#' (Dunn and Smyth, 1996), which follow an exact standard normal distribution
+#' under a correctly specified zero/one-inflated simplex model. Supply `seed` to
+#' obtain reproducible panels without altering the caller's RNG state. When
+#' boundary observations (`0` or `1`) are present, points in panels 1, 3, and 4
+#' are colored by support component while the optional LOESS smoother is fitted
+#' across all observations.
+#'
+#' Each panel is a self-contained `ggplot` object. Only the panels requested in
+#' `which` are constructed. When multiple panels are requested they are combined
+#' with \pkg{patchwork} if installed; otherwise they are drawn sequentially.
+#'
+#' @param x A fitted `"simplex_zois"` object.
+#' @param which Non-empty integer vector selecting panels, a subset of `1:5`.
+#' @param type Residual type used in panels 1--3: `"quantile"` (default) or
+#'   `"response"`. See [residuals.simplex_zois()].
+#' @param smooth Logical; if `TRUE` (default) adds a LOESS smoother to panels
+#'   1 and 3 when there are enough observations and distinct fitted values.
+#' @param seed Optional RNG seed used when `type = "quantile"`, restoring
+#'   `.Random.seed` on exit.
+#' @param ... Additional arguments, currently ignored.
+#'
+#' @return Invisibly, a single `ggplot` object (one panel), a combined
+#'   \pkg{patchwork} object (multiple panels when \pkg{patchwork} is
+#'   installed), or a named list of `ggplot` objects.
+#'
+#' @references
+#' Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
+#' *Journal of Computational and Graphical Statistics*, **5**(3), 236--244.
+#' \doi{10.1080/10618600.1996.10474708}
+#'
+#' @seealso [fastsimplexzois()], [residuals.simplex_zois()],
+#'   [plot.simplex_fast()]
+#'
+#' @examples
+#' set.seed(42)
+#' n <- 200
+#' dat <- data.frame(x1 = rnorm(n))
+#' y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
+#' u <- runif(n)
+#' dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
+#' fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+#' if (requireNamespace("ggplot2", quietly = TRUE)) {
+#'   p <- plot(fit, which = c(2, 5), seed = 1L)
+#' }
+#'
+#' @export
+plot.simplex_zois <- function(
+    x,
+    which = 1:5,
+    type = c("quantile", "response"),
+    smooth = TRUE,
+    seed = NULL,
+    ...) {
+  if (!requireNamespace("ggplot2", quietly = TRUE)) {
+    stop("Package 'ggplot2' is required for the diagnostic plots.", call. = FALSE)
+  }
+  type <- match.arg(type)
+  which <- as.integer(which)
+  if (length(which) < 1L || anyNA(which) || !all(which %in% 1:5)) {
+    stop("'which' must be a non-empty subset of 1:5.", call. = FALSE)
+  }
+  which <- sort(unique(which))
+
+  need_resid <- any(which %in% 1:4)
+  if (need_resid) {
+    fitted_y <- as.numeric(x$fitted.values)
+    res <- as.numeric(.simplex_zois_resid_raw(x, type = type, seed = seed))
+    y <- .simplex_zois_response(x)
+    n <- length(res)
+    fin <- is.finite(res)
+    can_smooth <- isTRUE(smooth) && n >= 10L && length(unique(fitted_y[fin])) >= 4L
+    res_label <- paste0(
+      toupper(substring(type, 1L, 1L)), substring(type, 2L), " residuals"
+    )
+    regime <- ifelse(y == 0, "Zero", ifelse(y == 1, "One", "Interior"))
+    present_levels <- intersect(c("Zero", "Interior", "One"), unique(regime))
+    has_boundary_pts <- length(present_levels) > 1L
+
+    df <- data.frame(
+      fitted = fitted_y,
+      response = y,
+      resid = res,
+      root_abs = sqrt(abs(res)),
+      regime = factor(regime, levels = present_levels)
+    )
+    regime_cols <- c(Zero = "#d95f02", Interior = "grey25", One = "#1b9e77")
+  }
+
+  base_theme <- ggplot2::theme_bw(base_size = 11)
+  .data <- ggplot2::.data
+
+  add_points <- function(p) {
+    if (has_boundary_pts) {
+      p +
+        ggplot2::geom_point(
+          ggplot2::aes(colour = .data$regime),
+          alpha = 0.6
+        ) +
+        ggplot2::scale_colour_manual(
+          values = regime_cols[present_levels],
+          name = NULL
+        )
+    } else {
+      p + ggplot2::geom_point(alpha = 0.5)
+    }
+  }
+
+  add_smooth <- function(p) {
+    if (can_smooth) {
+      p <- p + ggplot2::geom_smooth(
+        method = "loess", formula = y ~ x, se = FALSE,
+        colour = "#2c7fb8", linewidth = 0.6
+      )
+    }
+    p
+  }
+
+  apply_theme <- function(p, with_legend = FALSE) {
+    p <- p + base_theme
+    if (with_legend && has_boundary_pts) {
+      p <- p + ggplot2::theme(legend.position = "bottom")
+    }
+    p
+  }
+
+  build_panel <- function(id) {
+    if (id == 1L) {
+      p <- ggplot2::ggplot(
+        df,
+        ggplot2::aes(x = .data$fitted, y = .data$resid)
+      ) +
+        ggplot2::geom_hline(yintercept = 0, linetype = 2, colour = "grey40")
+      p <- add_smooth(add_points(p)) +
+        ggplot2::labs(
+          x = expression(hat(E) * "[Y]"),
+          y = res_label,
+          title = "Residuals vs fitted"
+        )
+      apply_theme(p, with_legend = TRUE)
+    } else if (id == 2L) {
+      res_fin <- res[fin]
+      n_fin <- length(res_fin)
+      qq <- data.frame(
+        theoretical = if (n_fin > 0L) stats::qnorm(stats::ppoints(n_fin)) else numeric(0),
+        sample = sort(res_fin)
+      )
+      p <- ggplot2::ggplot(
+        qq,
+        ggplot2::aes(x = .data$theoretical, y = .data$sample)
+      )
+      if (n_fin >= 2L) {
+        qy <- stats::quantile(res_fin, c(0.25, 0.75), names = FALSE, type = 7)
+        qx <- stats::qnorm(c(0.25, 0.75))
+        slope <- diff(qy) / diff(qx)
+        intercept <- qy[1L] - slope * qx[1L]
+        if (is.finite(slope) && is.finite(intercept)) {
+          p <- p + ggplot2::geom_abline(
+            slope = slope, intercept = intercept,
+            colour = "grey40", linetype = 2
+          )
+        }
+      }
+      p <- p +
+        ggplot2::geom_point(alpha = 0.5) +
+        ggplot2::labs(
+          x = "Theoretical quantiles", y = "Sample quantiles", title = "Normal Q-Q"
+        )
+      apply_theme(p)
+    } else if (id == 3L) {
+      p <- ggplot2::ggplot(
+        df,
+        ggplot2::aes(x = .data$fitted, y = .data$root_abs)
+      )
+      p <- add_smooth(add_points(p)) +
+        ggplot2::labs(
+          x = expression(hat(E) * "[Y]"),
+          y = expression(sqrt(abs(residuals))),
+          title = "Scale-Location"
+        )
+      apply_theme(p, with_legend = TRUE)
+    } else if (id == 4L) {
+      p <- ggplot2::ggplot(
+        df,
+        ggplot2::aes(x = .data$fitted, y = .data$response)
+      ) +
+        ggplot2::geom_abline(
+          slope = 1, intercept = 0, colour = "grey40", linetype = 2
+        )
+      p <- add_points(p) +
+        ggplot2::labs(
+          x = expression(hat(E) * "[Y]"),
+          y = "Observed response",
+          title = "Observed vs fitted"
+        )
+      apply_theme(p, with_legend = TRUE)
+    } else {
+      .simplex_zois_boundary_panel(x)
+    }
+  }
+
+  selected <- lapply(which, build_panel)
+  names(selected) <- as.character(which)
+
+  if (length(selected) == 1L) {
+    print(selected[[1L]])
+    return(invisible(selected[[1L]]))
+  }
+  if (requireNamespace("patchwork", quietly = TRUE)) {
+    combined <- patchwork::wrap_plots(selected, ncol = 2L)
+    print(combined)
+    return(invisible(combined))
+  }
+  for (p in selected) print(p)
+  invisible(selected)
 }
 
 

@@ -180,5 +180,5 @@ A general class of zero-or-one inflated beta regression models.
 \seealso{
 \code{\link[=fastsimplexreg]{fastsimplexreg()}}, \code{\link[=summary.simplex_zois]{summary.simplex_zois()}},
 \code{\link[=predict.simplex_zois]{predict.simplex_zois()}}, \code{\link[=residuals.simplex_zois]{residuals.simplex_zois()}},
-\code{\link[=simulate.simplex_zois]{simulate.simplex_zois()}}
+\code{\link[=simulate.simplex_zois]{simulate.simplex_zois()}}, \code{\link[=plot.simplex_zois]{plot.simplex_zois()}}
 }
