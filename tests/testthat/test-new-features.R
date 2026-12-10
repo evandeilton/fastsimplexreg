@@ -155,6 +155,7 @@ test_that("expected Fisher information matches closed-form block-diagonal formul
 # ---------------------------------------------------------------------------
 
 test_that("hybrid Newton (d <= 32) and scaled-H0 BFGS (d > 32) both reach the exact MLE", {
+  skip_if_not_installed("numDeriv")
   ns <- getNamespace("fastsimplexreg")
 
   # Regime A: d = 6 <= 32 (hybrid Fisher-scoring / Newton)
@@ -174,9 +175,15 @@ test_that("hybrid Newton (d <= 32) and scaled-H0 BFGS (d > 32) both reach the ex
     method = "BFGS",
     control = list(reltol = 1e-14)
   )
+  # optim() stops at a gradient of ~1e-7, so its parameters are only accurate to
+  # ~1e-9 and vary across platforms. Newton steps (numeric Jacobian of the
+  # analytic gradient) make the reference exact to ~1e-12.
+  ref1 <- opt1$par
+  gr1 <- function(th) as.numeric(ns$simplex_eval_cpp(th, y1, X1, Z1, 1L, 1L)$gradient)
+  for (i in 1:4) ref1 <- ref1 - solve(numDeriv::jacobian(gr1, ref1), gr1(ref1))
   expect_identical(f1$convergence, 0L)
   expect_equal(f1$logLik, -opt1$value, tolerance = 1e-10)
-  expect_equal(unname(f1$par), opt1$par, tolerance = 1e-9)
+  expect_equal(unname(f1$par), ref1, tolerance = 1e-9)
 
   # Regime B: p = 30, q = 10 -> d = 40 > 32 (scaled-H0 BFGS)
   set.seed(202)
