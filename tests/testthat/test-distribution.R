@@ -94,7 +94,7 @@ test_that("rsimplex sample mean approximates mu", {
 
 test_that("rsimplex draws follow psimplex (Kolmogorov-Smirnov)", {
   # The mean and quantile checks above do not test the whole law; this does.
-  # Seeded, so the p-values are fixed (0.20, 0.81, 0.39 at the time of writing).
+  # Seeded, so the p-values are fixed.
   set.seed(303)
   for (par in list(c(0.3, 1.5), c(0.75, 0.3), c(0.05, 2))) {
     x <- rsimplex(4000L, mu = par[1], phi = par[2])

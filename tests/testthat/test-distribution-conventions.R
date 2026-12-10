@@ -125,7 +125,7 @@ test_that("log.p keeps full precision in the far lower tail", {
   # Consistent with the linear scale wherever the linear scale still works. The
   # reference for a tail above 1/2 is log1p(-other tail): log() of a linear value
   # that rounds to 1 has itself lost the digits (q = 0.95 has S = 3e-26, so F is
-  # exactly 1 and log(F) = 0), so the plain log(F) comparison was too weak.
+  # exactly 1 and log(F) = 0), so log(F) is not a valid reference there.
   q <- c(0.05, 0.2, 0.5, 0.8, 0.95)
   Fq <- psimplex(q, 0.4, 1)
   Sq <- psimplex(q, 0.4, 1, lower.tail = FALSE)
