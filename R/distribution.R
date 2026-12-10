@@ -10,6 +10,12 @@
 #     with an "NAs produced" warning, exactly as rbeta() does;
 #   * `log`, `log.p` and `lower.tail` behave as in base R.
 
+# Internal: zero-copy coercion to double when the input is already a double
+# vector (avoids duplicating named double vectors at the R/C++ boundary).
+.as_double_fast <- function(x) {
+  if (is.double(x)) x else as.numeric(x)
+}
+
 # Internal: apply the base-R "NaNs/NAs produced" warning convention. The C++
 # kernels attach the number of out-of-domain parameter combinations as the
 # attribute "n_invalid_par"; this strips it and raises the canonical warning.
@@ -115,11 +121,11 @@
 #' @export
 dsimplex <- function(x, mu, phi, log = FALSE, n_threads = 1L) {
   .simplex_dist_finish(dsimplex_cpp(
-    y = as.numeric(x),
-    mu = as.numeric(mu),
-    phi = as.numeric(phi),
+    y = .as_double_fast(x),
+    mu = .as_double_fast(mu),
+    phi = .as_double_fast(phi),
     log = isTRUE(log),
-    n_threads = as.integer(n_threads)
+    n_threads = .simplex_check_threads(n_threads)
   ))
 }
 
@@ -129,12 +135,12 @@ dsimplex <- function(x, mu, phi, log = FALSE, n_threads = 1L) {
 psimplex <- function(q, mu, phi, lower.tail = TRUE, log.p = FALSE,
                      n_threads = 1L) {
   .simplex_dist_finish(psimplex_cpp(
-    q = as.numeric(q),
-    mu = as.numeric(mu),
-    phi = as.numeric(phi),
+    q = .as_double_fast(q),
+    mu = .as_double_fast(mu),
+    phi = .as_double_fast(phi),
     lower_tail = isTRUE(lower.tail),
     log_p = isTRUE(log.p),
-    n_threads = as.integer(n_threads)
+    n_threads = .simplex_check_threads(n_threads)
   ))
 }
 
@@ -144,12 +150,12 @@ psimplex <- function(q, mu, phi, lower.tail = TRUE, log.p = FALSE,
 qsimplex <- function(p, mu, phi, lower.tail = TRUE, log.p = FALSE,
                      n_threads = 1L) {
   .simplex_dist_finish(qsimplex_cpp(
-    p = as.numeric(p),
-    mu = as.numeric(mu),
-    phi = as.numeric(phi),
+    p = .as_double_fast(p),
+    mu = .as_double_fast(mu),
+    phi = .as_double_fast(phi),
     lower_tail = isTRUE(lower.tail),
     log_p = isTRUE(log.p),
-    n_threads = as.integer(n_threads)
+    n_threads = .simplex_check_threads(n_threads)
   ))
 }
 
@@ -160,11 +166,11 @@ rsimplex <- function(n, mu, phi) {
   # Base-R convention: rnorm(c(1, 2, 3)) generates 3 deviates.
   if (length(n) > 1L) n <- length(n)
   n <- as.numeric(n)
-  if (length(n) != 1L || is.na(n) || n < 0) {
-    stop("'n' must be a single non-negative number.", call. = FALSE)
+  if (length(n) != 1L || !is.finite(n) || n < 0) {
+    stop("'n' must be a single finite non-negative number.", call. = FALSE)
   }
   .simplex_dist_finish(
-    rsimplex_cpp(n = as.numeric(n), mu = as.numeric(mu), phi = as.numeric(phi)),
+    rsimplex_cpp(n = n, mu = .as_double_fast(mu), phi = .as_double_fast(phi)),
     msg = "NAs produced"
   )
 }

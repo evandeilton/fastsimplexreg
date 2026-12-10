@@ -2,23 +2,26 @@
 % Please edit documentation in R/mixed-methods.R
 \name{ngrps}
 \alias{ngrps}
+\alias{ngrps.default}
 \alias{ngrps.simplex_fast_mixed}
 \title{Number of Groups in a Mixed-Model Fit}
 \usage{
 ngrps(object, ...)
+
+\method{ngrps}{default}(object, ...)
 
 \method{ngrps}{simplex_fast_mixed}(object, ...)
 }
 \arguments{
 \item{object}{A fitted model object.}
 
-\item{...}{Additional arguments, currently ignored.}
+\item{...}{Additional arguments passed to methods.}
 }
 \value{
 An integer, the number of groups.
 }
 \description{
-Generic and method returning the number of groups (clusters) of the single
+Generic and methods returning the number of groups (clusters) of the single
 grouping factor in a fitted \code{"simplex_fast_mixed"} model.
 }
 \examples{

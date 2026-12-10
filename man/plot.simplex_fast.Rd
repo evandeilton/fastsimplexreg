@@ -7,7 +7,7 @@
 \method{plot}{simplex_fast}(
   x,
   which = 1:4,
-  type = c("quantile", "deviance", "pearson", "response"),
+  type = c("quantile", "deviance", "pearson", "response", "stdPerr", "stdscor", "adjvar"),
   smooth = TRUE,
   ...
 )
@@ -15,16 +15,16 @@
 \arguments{
 \item{x}{An object of class \code{"simplex_fast"}.}
 
-\item{which}{Integer vector selecting the panels to draw, a subset of
-\code{1:4}.}
+\item{which}{Non-empty integer vector selecting the panels to draw, a subset
+of \code{1:4}.}
 
-\item{type}{Type of residual used in panels 1-3: \code{"quantile"} (the default;
-quantile residuals, which are approximately standard normal under a
-correctly specified model), \code{"deviance"}, \code{"pearson"} or \code{"response"}.
-See \code{\link[=residuals.simplex_fast]{residuals.simplex_fast()}}.}
+\item{type}{Type of residual used in panels 1-3: \code{"quantile"} (the default),
+\code{"deviance"}, \code{"pearson"}, \code{"response"}, \code{"stdPerr"}, \code{"stdscor"} or
+\code{"adjvar"}. See \code{\link[=residuals.simplex_fast]{residuals.simplex_fast()}}.}
 
 \item{smooth}{Logical; if \code{TRUE} (the default) a LOESS smoother is added to
-the residual and scale-location panels when there are enough observations.}
+the residual and scale-location panels when there are enough observations
+and distinct fitted values.}
 
 \item{...}{Additional arguments, currently ignored.}
 }
@@ -47,11 +47,12 @@ through the first and third quartiles.
 }
 }
 \details{
-Each panel is a self-contained \code{ggplot} object. When more than one panel is
-requested the panels are combined into a single figure with \pkg{patchwork}
-if that package is installed; otherwise they are drawn one after another. The
-(list of) \code{ggplot} object(s) is returned invisibly, so the plots can be
-further customized or re-arranged by the caller.
+Each panel is a self-contained \code{ggplot} object. Only the panels requested in
+\code{which} are constructed. When more than one panel is requested the panels are
+combined into a single figure with \pkg{patchwork} if that package is
+installed; otherwise they are drawn one after another. The (list of) \code{ggplot}
+object(s) is returned invisibly, so the plots can be further customized or
+re-arranged by the caller.
 }
 \examples{
 set.seed(6)
@@ -60,8 +61,9 @@ dat <- data.frame(x1 = rnorm(n), z1 = rnorm(n))
 mu <- simplex_linkinv(0.2 + 0.7 * dat$x1, link = "logit")
 dat$y <- rsimplex(n, mu, exp(-0.5 + 0.4 * dat$z1))
 fit <- fastsimplexreg(y ~ x1 | z1, data = dat, n_threads = 1L)
-p <- plot(fit, which = 1:4)
-# 'p' is a ggplot/patchwork object that can be further customized.
+if (requireNamespace("ggplot2", quietly = TRUE)) {
+  p <- plot(fit, which = 1:4)
+}
 
 }
 \seealso{

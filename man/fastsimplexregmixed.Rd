@@ -8,7 +8,7 @@ fastsimplexregmixed(
   formula,
   data,
   random,
-  link = c("logit", "probit", "cloglog", "neglog"),
+  link = c("logit", "probit", "cloglog", "neglog", "loglog", "cauchit"),
   nAGQ = 11L,
   start = NULL,
   maxit = 300L,
@@ -24,78 +24,62 @@ fastsimplexregmixed(
   na.action = stats::na.omit,
   model = TRUE,
   x = FALSE,
-  y = TRUE
+  y = TRUE,
+  control = NULL,
+  weights = NULL
 )
 }
 \arguments{
 \item{formula}{A multi-part formula \code{y ~ mean_terms | dispersion_terms}. When
 the dispersion part is omitted the dispersion is constant. Each part may
 carry its own \code{offset()} term, added to the linear predictor of that
-submodel on its own link scale, kept separate per submodel and rebuilt from \code{newdata}
-in \code{\link[=predict.simplex_fast_mixed]{predict.simplex_fast_mixed()}}.}
+submodel on its own link scale, kept separate per submodel and rebuilt from
+\code{newdata} in \code{\link[=predict.simplex_fast_mixed]{predict.simplex_fast_mixed()}}.}
 
-\item{data}{A \code{data.frame} containing the response, covariates and grouping
-factor.}
+\item{data}{A \code{data.frame} (or object coercible to one) containing the
+response, covariates and grouping factor.}
 
 \item{random}{A one-sided formula giving the random-effects design and the
 grouping factor, \code{~ z1 + z2 | group} (lme4-style bar). \code{~ 1 | group} is a
-random intercept; \code{~ 1 + x1 | group} a random intercept and slope.}
+random intercept; \code{~ 1 + x1 | group} a random intercept and slope. Offset
+terms are not permitted in \code{random}.}
 
-\item{link}{Mean link: one of \code{"logit"}, \code{"probit"}, \code{"cloglog"} or
-\code{"neglog"}. The dispersion uses a log link.}
+\item{link}{Mean link: one of \code{"logit"}, \code{"probit"}, \code{"cloglog"}, \code{"neglog"},
+\code{"loglog"} (alias for \code{"neglog"}) or \code{"cauchit"}. The dispersion uses a log
+link.}
 
 \item{nAGQ}{Number of adaptive Gauss-Hermite quadrature points per random-
-effect dimension. Values below 5 are accepted but warn: the standard
-errors are then unreliable (see Details). \code{nAGQ = 1} is the Laplace
-approximation. The default is 11 whatever the number of random effects
-\code{q}; the tensor grid has \code{nAGQ^q} nodes per cluster, and the call stops
-when that exceeds \code{1e5}.}
+effect dimension. Values below 5 are accepted with a warning (\code{nAGQ = 1} is
+the Laplace approximation). The default is \code{11L}; the tensor grid has
+\code{nAGQ^q} nodes per cluster, and the call stops when that exceeds \code{1e5}.}
 
 \item{start}{Optional starting vector \code{c(beta, gamma, omega)}. When \code{NULL},
-fast link-specific values are used. As in \code{\link[=fastsimplexreg]{fastsimplexreg()}}, \code{beta} and
-\code{gamma} refer to the columns that remain after aliased ones are dropped, so
-the length is \code{ncol(X) + ncol(W) + q(q+1)/2} of the reduced designs.}
+offset-aware link-specific starting values are used. \code{beta} and \code{gamma}
+correspond to the non-aliased columns of \code{X} and \code{W}, so the length is
+\code{ncol(X) + ncol(W) + q * (q + 1) / 2} of the reduced designs.}
 
 \item{maxit}{Maximum number of BFGS iterations.}
 
 \item{rel_tol}{Tolerance on the relative change of the objective between two
-BFGS iterations, \eqn{|f_{k-1} - f_k| / (1 + |f_{k-1}|)}. The fit stops
-when this change is at most \code{rel_tol} and the gradient infinity norm is at
-most \code{sqrt(grad_tol)}. It also stops, reported as converged, when the line
-search can no longer find a sufficient decrease and the last relative
-change was at most \code{sqrt(rel_tol)}; this is the usual way a fit ends at a
-small \code{nAGQ}.}
+BFGS iterations, \eqn{|f_{k-1} - f_k| / (1 + |f_{k-1}|)}.}
 
 \item{grad_tol}{Absolute tolerance on the infinity norm of the gradient of
-the NEGATIVE marginal log-likelihood. That gradient is a sum over clusters
-and is not scaled by the number of observations, so at large sample sizes
-this tolerance can be unreachable. The fit stops as soon as the norm is at
-most \code{grad_tol}; \code{sqrt(grad_tol)} is the gradient bound in the \code{rel_tol}
-rule above.}
+the negative marginal log-likelihood.}
 
 \item{n_threads}{Number of OpenMP threads; the loop over clusters is
-parallelized. Zero uses all threads available to the backend. What
-parallelism buys here is governed by the work per CLUSTER, not by the number
-of clusters: measured on this design at 64000 observations, speed-up at 4
-threads was 1.2x with clusters of 4 observations, 3.0x with 32 and 3.6x with
-128. Eight threads is a loss for clusters smaller than about 32. If
-\pkg{RhpcBLASctl} is installed it is used to pin the BLAS to one thread for
-the duration of the fit and restore it afterwards, which was worth a further
-34\% at four threads; installing it is optional.
-
-Results are reproducible for a fixed \code{n_threads}, but the per-thread
-accumulators are summed in thread order, so different thread counts differ
-by floating-point reassociation -- around \code{1e-16} relative on the
-log-likelihood.}
+parallelized. Use \code{0L} to request all threads available to the backend.
+Defaults to \code{1L}. For higher-dimensional random effects (\code{q > 3}) with
+\code{n_threads != 1L}, \pkg{RhpcBLASctl} (if installed) temporarily pins BLAS
+to one thread during optimization to prevent oversubscription.}
 
 \item{inference}{Logical; compute the Hessian, covariance matrix and standard
 errors.}
 
-\item{hessian_rel_step}{Relative step for the finite-difference Hessian.}
+\item{hessian_rel_step}{Relative step for the finite-difference Hessian of
+the marginal score.}
 
 \item{inner_maxit}{Maximum iterations of the per-cluster inner solver.
-Must be at least 10: the AGHQ expansion is taken at the posterior mode,
-so a truncated inner solve expands around the wrong point.}
+Must be at least \code{10L} so the inner solver reaches the posterior mode.}
 
 \item{inner_tol}{Convergence tolerance of the inner solver.}
 
@@ -105,11 +89,23 @@ so a truncated inner solve expands around the wrong point.}
 evaluated inside \code{data} as in \code{\link[stats:lm]{stats::lm()}} -- for example
 \code{subset = x1 > 0}. A plain index, logical or row-name vector also works.}
 
-\item{na.action}{Missing-data handler.}
+\item{na.action}{Missing-data handler (such as \code{\link[stats:na.omit]{stats::na.omit()}} or
+\code{\link[stats:na.exclude]{stats::na.exclude()}}).}
 
 \item{model, x, y}{Logical; store the model frame, the design matrices, and the
 response in the fitted object. The stored mean and dispersion designs are
 the full ones, aliased columns included.}
+
+\item{control}{Optional control list created by \code{\link[=fastsimplexreg.control]{fastsimplexreg.control()}}.
+When supplied, its entries supply defaults for \code{maxit}, \code{rel_tol},
+\code{grad_tol}, \code{n_threads}, \code{inference}, \code{hessian_rel_step}, \code{inner_maxit},
+\code{inner_tol} and \code{trace} unless overridden by explicit arguments in the
+call.}
+
+\item{weights}{Optional non-negative finite prior observation weights with
+strictly positive sum, evaluated inside \code{data} first and then in the
+calling frame (matching \code{\link[stats:lm]{stats::lm()}} and \code{\link[stats:glm]{stats::glm()}}) and aligned with
+\code{subset} and \code{na.action}.}
 }
 \value{
 An object of S3 class \code{"simplex_fast_mixed"}: a list whose main
@@ -121,16 +117,18 @@ log-Cholesky parameters), \code{D} (the Cholesky factor) and \code{Sigma} (the
 estimated random-effect covariance), \code{ranef} (the empirical-Bayes modes, a
 groups-by-\code{q} matrix) with \code{ranef.postvar}, \code{standard_errors} (full length,
 \code{NA} for aliased coefficients), \code{vcov} and \code{hessian} (over the estimable
-parameters only), \code{fitted.values} (means conditional on the random-effect
-modes), \code{dispersion.values},
-\code{linear.predictors}, \code{residuals} (response residuals), \code{logLik} (the
-marginal log-likelihood), \code{AIC}, \code{BIC}, \code{nobs}, \code{ngrps}, \code{groups}, \code{nAGQ},
-\code{q}, \code{df} (the number of estimable parameters), \code{df.residual},
-\code{convergence}, \code{message}, \code{iterations}, the \code{offset} actually applied to
-each submodel and the stored \code{terms}/\code{design} metadata used for
-prediction. The same inference diagnostics as \code{\link[=fastsimplexreg]{fastsimplexreg()}} are
-stored -- \code{vcov_rank}, \code{vcov_pseudo}, \code{vcov_eigenvalues}, \code{vcov_condition}
-and \code{n_saturated}.
+parameters only), \code{inference}, \code{fitted.values} (means conditional on the
+random-effect modes), \code{dispersion.values}, \code{linear.predictors},
+\code{residuals} (response residuals), \code{pseudo.r.squared} (squared correlation
+between \eqn{g(y)} and the conditional mean linear predictor
+\eqn{\hat\eta_\mu}, following Ferrari and Cribari-Neto, 2004; \code{0} when
+\eqn{\hat\eta_\mu} is constant), \code{logLik} (the marginal log-likelihood),
+\code{AIC}, \code{BIC}, \code{nobs}, \code{ngrps}, \code{groups}, \code{nAGQ}, \code{q}, \code{df} (the number of
+estimable parameters), \code{df.residual}, \code{convergence}, \code{message},
+\code{iterations}, \code{gradient}, the \code{offset} applied to each submodel and the
+stored \code{terms}/\code{design} metadata used for prediction. The same inference
+diagnostics as \code{\link[=fastsimplexreg]{fastsimplexreg()}} are stored: \code{vcov_rank}, \code{vcov_pseudo},
+\code{vcov_eigenvalues}, \code{vcov_condition} and \code{n_saturated}.
 }
 \description{
 Fits a two-level (nested) simplex mixed model for continuous proportions in
@@ -147,29 +145,23 @@ grouping factor are given through \code{random}.
 \details{
 The marginal likelihood integrates the cluster random effects out with AGHQ
 (\code{nAGQ} points per dimension). \code{nAGQ = 1} is the Laplace approximation and
-is accepted only with a warning: the analytic score is the score of the
-exact marginal likelihood, not of the \code{nAGQ}-point quadrature, so at
-\code{nAGQ = 1} the two disagree by about 66\% and the resulting Wald intervals
-cover 57\% rather than 95\%. Use \code{nAGQ >= 5}, and \code{nAGQ >= 11} when
-reporting inference.
-The per-cluster inner mode-finding, the quadrature and the analytic score are
-implemented in C++ (RcppArmadillo, BLAS) and parallelized over clusters with
-OpenMP, so the fit scales to large nested data sets. The random-effect
+is accepted with a warning: because the analytic score is the score of the
+exact marginal likelihood rather than of the \code{nAGQ}-point quadrature,
+\code{nAGQ >= 5} is recommended and \code{nAGQ >= 11} should be used for inference.
+The per-cluster inner mode-finding, quadrature and analytic score are
+implemented in C++ (\code{RcppArmadillo}, \code{BLAS}) and parallelized over clusters
+with OpenMP, so the fit scales to large nested data sets. The random-effect
 covariance \eqn{\Sigma = D D^\top} is estimated on an unconstrained
 log-Cholesky scale, guaranteeing a positive-definite estimate.
 
-This version supports a single grouping factor (two-level nesting), Gaussian
+This function supports a single grouping factor (two-level nesting), Gaussian
 random effects in the mean submodel, and fixed-effect (variable) dispersion.
 
 Columns of the mean or dispersion design that are linear combinations of
-earlier columns (aliased) are detected with the same pivoted QR as
-\code{\link[stats:lm]{stats::lm()}}, reported in a warning and left out of the fit, as in
-\code{\link[=fastsimplexreg]{fastsimplexreg()}}. Their coefficients and standard errors are \code{NA}; the
-model is fitted on the reduced designs, so the estimates, the
-log-likelihood, \code{AIC} and \code{BIC} equal those of the equivalent reduced model.
-\code{vcov} and \code{hessian} cover the estimable parameters only. The random-effects
-design is not checked. If every column of the mean (or dispersion) design is
-aliased the function stops.
+earlier columns (aliased) are detected using pivoted QR as in \code{\link[stats:lm]{stats::lm()}},
+reported in a warning and omitted from the numerical optimization. Their
+coefficients and standard errors are reported as \code{NA}, while \code{vcov} and
+\code{hessian} cover the estimable parameters only.
 }
 \examples{
 set.seed(1)
@@ -201,11 +193,17 @@ Barndorff-Nielsen, O. E. and Jorgensen, B. (1991). Some parametric models on
 the simplex. \emph{Journal of Multivariate Analysis}, \strong{39}(1), 106--116.
 \doi{10.1016/0047-259X(91)90008-P}
 
+Ferrari, S. L. P. and Cribari-Neto, F. (2004).
+Beta regression for modelling rates and proportions.
+\emph{Journal of Applied Statistics}, \strong{31}(7), 799--815.
+\doi{10.1080/0266476042000214501}
+
 Pinheiro, J. C. and Bates, D. M. (1995). Approximations to the log-likelihood
 function in the nonlinear mixed-effects model. \emph{Journal of Computational and
 Graphical Statistics}, \strong{4}(1), 12--35.
 \doi{10.1080/10618600.1995.10474663}
 }
 \seealso{
-\code{\link[=fastsimplexreg]{fastsimplexreg()}}, \code{\link[=ranef]{ranef()}}, \code{\link[=VarCorr]{VarCorr()}}
+\code{\link[=fastsimplexreg]{fastsimplexreg()}}, \code{\link[=fastsimplexreg.control]{fastsimplexreg.control()}}, \code{\link[=fixef]{fixef()}},
+\code{\link[=ranef]{ranef()}}, \code{\link[=VarCorr]{VarCorr()}}
 }

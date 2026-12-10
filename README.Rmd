@@ -17,63 +17,50 @@ knitr::opts_chunk$set(
 
 <!-- badges: start -->
 
-<!-- [![CRAN -->
-<!-- status](https://www.r-pkg.org/badges/version/fastsimplexreg)](https://CRAN.R-project.org/package=fastsimplexreg) -->
 [![R-CMD-check](https://github.com/evandeilton/fastsimplexreg/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/evandeilton/fastsimplexreg/actions/workflows/R-CMD-check.yaml)
 [![R](https://img.shields.io/badge/R%3E%3D-4.0.0-6666ff.svg)](https://www.r-project.org/)
 [![License:MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Lifecycle:experimental](https://img.shields.io/badge/lifecycle-experimental-orange.svg)](https://lifecycle.r-lib.org/articles/stages.html#experimental)
-<!-- Re-enable once the package is on CRAN; until then the target 404s. -->
-<!-- [![Downloads](https://cranlogs.r-pkg.org/badges/grand-total/fastsimplexreg)](https://cran.r-project.org/package=fastsimplexreg) -->
 
 <!-- badges: end -->
 
-A high-performance implementation of simplex regression for continuous
-proportions in the open interval $(0, 1)$, with separate submodels for the mean
-and the dispersion, and both fixed- and mixed-effects fitting. The numerical
-core (log-likelihood, analytic score, native BFGS, adaptive Gauss-Hermite
-quadrature, density, random generation, prediction) is written in C++ with
-`RcppArmadillo`, `BLAS`/`LAPACK` and optional `OpenMP`.
+`fastsimplexreg` fits **simplex regression** models for continuous proportions
+in $(0, 1)$ — and on $[0, 1]$ when boundary zeros or ones are present — with
+separate submodels for the mean and the dispersion, following
+Barndorff-Nielsen and Jorgensen (1991). The package covers four model families:
 
-`fastsimplexreg` provides high-performance maximum-likelihood estimation of
-**simplex regression** models for continuous proportions in the open interval
-$(0, 1)$, following Barndorff-Nielsen and Jorgensen (1991). It fits separate
-submodels for the mean and the dispersion,
+* `fastsimplexreg()`: fixed-effects simplex regression by maximum
+  likelihood (ML) or Cox-Reid restricted maximum likelihood (REML).
+* `fastsimplexregmixed()`: two-level simplex mixed-effects models estimated by
+  adaptive Gauss-Hermite quadrature (AGHQ).
+* `fastsimplexgee()`: marginal longitudinal simplex GEE with `"Ind"`, `"Exc"`,
+  `"AR1"`, and continuous-time `"CAR1"` working correlations.
+* `fastsimplexzois()`: zero-, one-, and zero-one-inflated simplex models for
+  proportions on $[0, 1]$.
+
+The numerical core — log-likelihood, analytic score and observed Hessian,
+Fisher-scoring/Newton and BFGS optimizers, AGHQ, GEE, closed-form CDF,
+quantiles, random generation, residuals, and prediction — is written in C++17
+with `RcppArmadillo` and optional `OpenMP`.
+
+## The model
+
+For continuous proportions $Y_i \in (0, 1)$ with mean $\mu_i \in (0, 1)$ and
+dispersion $\phi_i > 0$,
 
 $$
 Y_i \sim \mathrm{Simplex}(\mu_i, \phi_i), \qquad
 g(\mu_i) = \mathbf{x}_i^\top \boldsymbol\beta, \qquad
-\log(\phi_i) = \mathbf{z}_i^\top \boldsymbol\gamma,
+h(\phi_i) = \mathbf{z}_i^\top \boldsymbol\gamma,
 $$
 
-with the density
+with density
 
 $$
-f(y; \mu, \phi) = \left[2\pi\phi\,(y(1-y))^3\right]^{-1/2}
+f(y; \mu, \phi) = \left[2\pi\phi\,\{y(1-y)\}^3\right]^{-1/2}
 \exp\!\left\lbrace -\frac{1}{2\phi}\,
 \frac{(y-\mu)^2}{y(1-y)\,\mu^2(1-\mu)^2}\right\rbrace, \qquad 0 < y < 1.
 $$
-
-For nested or clustered proportion data, the package also fits **simplex mixed-effects models** with cluster-specific random effects $\mathbf{b}_j \sim N_q(\mathbf{0}, \boldsymbol\Sigma)$ in the mean submodel:
-
-$$
-Y_{ij} \mid \mathbf{b}_j \sim \mathrm{Simplex}(\mu_{ij}, \phi_{ij}), \qquad
-g(\mu_{ij}) = \mathbf{x}_{ij}^\top \boldsymbol\beta + \mathbf{z}_{ij}^\top \mathbf{b}_j, \qquad
-\log(\phi_{ij}) = \mathbf{w}_{ij}^\top \boldsymbol\gamma.
-$$
-
-Since the random effects are unobserved, estimation is performed by maximizing the marginal likelihood:
-
-$$
-L(\boldsymbol\beta, \boldsymbol\gamma, \boldsymbol\Sigma) = \prod_j \int_{\mathbb{R}^q} \left[ \prod_i f(y_{ij} \mid \mathbf{b}_j; \mu_{ij}, \phi_{ij}) \right] f(\mathbf{b}_j; \boldsymbol\Sigma) \, \mathrm{d}\mathbf{b}_j,
-$$
-
-where $f(\mathbf{b}_j; \boldsymbol\Sigma)$ is the multivariate normal density. This high-dimensional integral is approximated using high-performance **adaptive Gauss-Hermite quadrature** (AGHQ).
-
-The entire numerical hot path -- log-likelihood, analytic score, a native
-BFGS optimizer, density, random generation, prediction and link inverses -- is
-implemented in C++ with `RcppArmadillo`, BLAS/LAPACK and optional OpenMP
-parallelism, so that models scale to large data sets.
 
 ## Installation
 
@@ -85,49 +72,34 @@ You can install the development version from
 remotes::install_github("evandeilton/fastsimplexreg")
 ```
 
-## The multi-part formula interface
+## Formula interface and links
 
-The API uses the `Formula` package and separates the two submodels with the
-`|` operator:
+Mean and dispersion submodels are separated by `|` using `Formula`:
 
 ```r
 fit <- fastsimplexreg(y ~ x1 + x2 | z1 + z2, data = dat, link = "logit")
 ```
 
-The first right-hand side component models the mean $\mu$; the second models the
-dispersion $\phi$. When the second component is omitted, as in `y ~ x1 + x2`,
-the dispersion is constant (equivalent to `| 1`).
+Omitting the second part (`y ~ x1 + x2`) fits a constant dispersion (`| 1`).
+Each part may carry its own `offset()`, and case `weights` are supported across
+all four model families.
 
-Each component may carry its own `offset()` term, added to the linear
-predictor of that submodel on its own link scale and not estimated:
+| Mean link | $g(\mu)$ | $g^{-1}(\eta)$ |
+|---|---|---|
+| `logit` | $\log\{\mu/(1-\mu)\}$ | $1/(1 + e^{-\eta})$ |
+| `probit` | $\Phi^{-1}(\mu)$ | $\Phi(\eta)$ |
+| `cloglog` | $\log\{-\log(1-\mu)\}$ | $1 - \exp(-\exp(\eta))$ |
+| `neglog` / `loglog` | $-\log\{-\log(\mu)\}$ | $\exp(-\exp(-\eta))$ |
+| `cauchit` | $\tan\{\pi(\mu - 1/2)\}$ | $1/2 + \arctan(\eta)/\pi$ |
 
-```r
-fit <- fastsimplexreg(y ~ x1 + offset(a) | z1 + offset(b), data = dat)
-```
+The `neglog` link follows Zhang, Qiu, and Shi (2016). The dispersion link
+(`link.phi`) defaults to `"log"`, and also supports `"sqrt"` and `"identity"`
+in `fastsimplexreg()`, `fastsimplexgee()`, and `fastsimplexzois()`.
 
-The two offsets are kept apart -- unlike `stats::model.offset()`, which sums the
-offsets of every part of a multi-part formula -- and are rebuilt from `newdata`
-in `predict()`.
+## Fixed-effects regression
 
-## Mean links
-
-The mean supports four links; the dispersion always uses a log link.
-
-| Link      | $g(\mu)$                  | $g^{-1}(\eta)$              |
-|-----------|---------------------------|----------------------------|
-| `logit`   | $\log\{\mu/(1-\mu)\}$     | $1/(1 + e^{-\eta})$        |
-| `probit`  | $\Phi^{-1}(\mu)$          | $\Phi(\eta)$               |
-| `cloglog` | $\log\{-\log(1-\mu)\}$    | $1 - \exp(-\exp(\eta))$    |
-| `neglog`  | $-\log\{-\log(\mu)\}$     | $\exp(-\exp(-\eta))$       |
-
-The `neglog` definition follows Zhang et al. (2016).
-
-## A worked example
-
-We use the `ReadingSkills` data from the **betareg** package: the response
-`accuracy` is a reading-accuracy score in $(0, 1)$ for children with and without
-`dyslexia`, together with a standardized `iq`. We let the mean depend on both and
-the dispersion depend on dyslexia status.
+Using `ReadingSkills` from **betareg**, we model reading `accuracy` by
+`dyslexia` and `iq`, letting dispersion vary with `dyslexia`:
 
 ```{r example, eval = requireNamespace("betareg", quietly = TRUE)}
 library(fastsimplexreg)
@@ -138,23 +110,21 @@ fit <- fastsimplexreg(accuracy ~ dyslexia + iq | dyslexia,
 summary(fit)
 ```
 
-Coefficients, the variance-covariance matrix, the log-likelihood and predictions
-are available through the usual extractor methods:
+Standard extractors, profile confidence intervals, and Cox-Reid REML
+(`type = "REML"`) work out of the box:
 
 ```{r extractors, eval = requireNamespace("betareg", quietly = TRUE)}
 coef(fit)
 confint(fit)
-logLik(fit)
 head(predict(fit, type = "both"))
 ```
 
 ## Mixed-effects models
 
-For nested or clustered proportion data, `fastsimplexregmixed()` adds a
-cluster-specific random effect, estimated by adaptive Gauss-Hermite quadrature.
-The `GasolineYield` data (also from **betareg**) records the proportion `yield`
-of crude oil converted to gasoline across several experimental conditions, in 10
-crude-oil `batch`es. We fit a random intercept per batch:
+For clustered proportions, `fastsimplexregmixed()` adds Gaussian random effects
+$\mathbf{b}_j \sim N_q(\mathbf{0}, \boldsymbol\Sigma)$ to the mean submodel and
+integrates them out by AGHQ (Pinheiro and Bates, 1995). On `GasolineYield` (10
+crude-oil batches):
 
 ```{r mixed, eval = requireNamespace("betareg", quietly = TRUE)}
 data("GasolineYield", package = "betareg")
@@ -165,60 +135,104 @@ summary(mfit)
 VarCorr(mfit)
 ```
 
-## Prediction
+Population-marginal predictions (`type = "marginal"`), AGHQ posterior means
+(`ranef(mfit, method = "mean")`), profile confidence intervals, and
+boundary-adjusted likelihood-ratio tests (`anova()`) are included.
 
-The available prediction types are `"response"`/`"mean"`, `"dispersion"`,
-`"link"` and `"both"`. Prediction on new data reuses the `terms`, `xlevels` and
-`contrasts` stored at fitting time:
+## Longitudinal GEE
 
-```r
-predict(fit, newdata = new_dat, type = "both")
+For marginal repeated-measures models, `fastsimplexgee()` implements
+score-based simplex GEE (Song and Tan, 2000; Song, Qiu, and Tan, 2004) with
+Liang-Zeger robust standard errors and QIC (Pan, 2001):
+
+```{r gee}
+set.seed(1)
+n_id <- 40
+t_per <- 5
+dat_gee <- data.frame(
+  id   = rep(seq_len(n_id), each = t_per),
+  time = rep(seq_len(t_per), times = n_id),
+  x    = rnorm(n_id * t_per)
+)
+dat_gee$y <- rsimplex(nrow(dat_gee),
+                      simplex_linkinv(0.2 + 0.6 * dat_gee$x, "logit"), 0.8)
+
+gfit <- fastsimplexgee(y ~ x, id = id, time = time, data = dat_gee,
+                       corr = "AR1")
+summary(gfit)
+```
+
+## Zero/one-inflated proportions
+
+When responses include exact `0`s or `1`s, `fastsimplexzois()` jointly models
+the interior simplex distribution and the boundary probabilities (Ospina and
+Ferrari, 2012):
+
+```{r zois}
+set.seed(2)
+n <- 300
+dat_z <- data.frame(x = rnorm(n))
+y_int <- rsimplex(n, simplex_linkinv(0.3 + 0.5 * dat_z$x, "logit"), 0.8)
+u <- runif(n)
+dat_z$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y_int))
+
+zfit <- fastsimplexzois(y ~ x | 1 | 1 | 1, data = dat_z)
+coef(zfit)
+head(predict(zfit, type = "all"))
 ```
 
 ## Performance notes
 
-* **Analytic score** for every link, avoiding numerical differentiation during
-  optimization.
-* **Native BFGS in C++**, so the optimizer does not cross the R/C++ boundary at
-  each objective evaluation.
-* **OpenMP** parallelism over observations; `n_threads = 0` requests all
-  available threads. In the objective and score the linear predictors are
-  accumulated inside that loop, not through BLAS, so threading does not depend
-  on how your BLAS is configured.
-* **A single `model.frame`** for both submodels, guaranteeing consistent
-  handling of `subset`, `NA`, factors and levels.
-* **Optional inference**: pass `inference = FALSE` to skip the Hessian for
-  exploratory fits on massive data.
-* **Closed-form expected information**: `information = "expected"` replaces the
-  finite-differenced observed information with the exact Fisher information,
-  which is block diagonal in $(\boldsymbol\beta, \boldsymbol\gamma)$ and
-  positive definite by construction. The information step is roughly 4 to 6
-  times cheaper for a model with five parameters (more for larger models), but
-  the total fit time changes by under about 10% because the BFGS iterations
-  dominate. The default stays `"observed"`, following Efron and Hinkley (1978).
+* **Analytic score and observed Hessian** for every mean and dispersion link,
+  paired with a hybrid Fisher-scoring/Newton solver for moderate dimensions and
+  scaled BFGS for wide designs.
+* **Zero-allocation AGHQ engine** for `q <= 3` random effects, avoiding BLAS
+  contention inside OpenMP loops.
+* **C++ OpenMP throughout**: fitting, inference, residuals, deviance,
+  predictions, and `d`/`p`/`q`/`r` distribution functions all run in compiled
+  code (`n_threads = 1L` by default; `n_threads = 0L` requests all available
+  threads).
+* **Lightweight imports**: `ggplot2` and `rlang` are optional (`Suggests`), and
+  `broom`/`generics` and `sandwich` methods register automatically when those
+  packages are loaded.
 
-The shipped benchmark was run with `fastsimplexreg` 0.2.1 (`simplexreg` 1.3,
-`betareg` 3.2.4, R 4.5.2, 24 cores) and has not been re-run for later versions.
-At a single thread and with the logit link, `fastsimplexreg` was 5.3-13.4x faster
-than `simplexreg` and 2.3-4.4x faster than `betareg` for sample sizes up to 1e5. At
-n = 5e5 the single-thread gain over `simplexreg` was 1.2x, and `fastsimplexreg`
-took about twice as long as `betareg`. On simulated data `fastsimplexreg` and
-`simplexreg` return the same estimates (largest coefficient difference 7.8e-7).
-On the three real data sets the mean coefficients agree (largest difference
-3.5e-6), but the dispersion intercepts differ by 0.065 to 0.082 on the log
-scale. The gap equals log(n/(n-p)), with p the number of mean coefficients, so
-`simplexreg` appears to rescale the maximum-likelihood dispersion by n/(n-p)
-(deviance over residual degrees of freedom). `simplexreg` is archived on CRAN
-and was not available for this check, so its code was not read. `betareg` fits a different
-(beta) model, so that comparison is about speed only. See the
-[benchmark article](https://evandeilton.github.io/fastsimplexreg/articles/benchmark.html)
-(the full reproducible study ships in `inst/benchmark/`).
+See the [benchmark article](https://evandeilton.github.io/fastsimplexreg/articles/benchmark.html)
+for timing comparisons against `simplexreg` and `betareg` (the reproducible
+study ships in `inst/benchmark/`).
 
 ## References
 
 Barndorff-Nielsen, O. E. and Jorgensen, B. (1991). Some parametric models on
 the simplex. *Journal of Multivariate Analysis*, **39**(1), 106--116.
 <https://doi.org/10.1016/0047-259X(91)90008-P>
+
+Cox, D. R. and Reid, N. (1987). Parameter orthogonality and approximate
+conditional inference. *Journal of the Royal Statistical Society: Series B
+(Methodological)*, **49**(1), 1--39.
+<https://doi.org/10.1111/j.2517-6161.1987.tb01422.x>
+
+Ospina, R. and Ferrari, S. L. P. (2012). A general class of zero-or-one
+inflated beta regression models. *Computational Statistics & Data Analysis*,
+**56**(6), 1609--1623.
+<https://doi.org/10.1016/j.csda.2011.10.005>
+
+Pan, W. (2001). Akaike's information criterion in generalized estimating
+equations. *Biometrics*, **57**(1), 120--125.
+<https://doi.org/10.1111/j.0006-341X.2001.00120.x>
+
+Pinheiro, J. C. and Bates, D. M. (1995). Approximations to the log-likelihood
+function in the nonlinear mixed-effects model. *Journal of Computational and
+Graphical Statistics*, **4**(1), 12--35.
+<https://doi.org/10.1080/10618600.1995.10474663>
+
+Song, P. X.-K. and Tan, M. (2000). Marginal models for longitudinal continuous
+proportional data. *Biometrics*, **56**(2), 496--502.
+<https://doi.org/10.1111/j.0006-341X.2000.00496.x>
+
+Song, P. X.-K., Qiu, Z. and Tan, M. (2004). Modelling heterogeneous dispersion
+in marginal models for longitudinal proportional data. *Biometrical Journal*,
+**46**(5), 540--553.
+<https://doi.org/10.1002/bimj.200110052>
 
 Zhang, P., Qiu, Z. and Shi, C. (2016). simplexreg: An R Package for Regression
 Analysis of Proportional Data Using the Simplex Distribution. *Journal of

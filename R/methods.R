@@ -1,91 +1,138 @@
 #' @title Extractor Methods for Simplex Regression Fits
 #'
 #' @description
-#' Standard extractor methods for objects of class `"simplex_fast"` produced by
-#' [fastsimplexreg()]. They mirror the conventions of the corresponding generics
-#' for linear and generalized linear models.
+#' Standard extractor, inference and diagnostic methods for objects of class
+#' `"simplex_fast"` produced by [fastsimplexreg()]. They mirror the conventions
+#' of the corresponding generics for linear and generalized linear models.
 #'
 #' \describe{
 #'   \item{`coef`}{Returns the estimated coefficients. `model = "all"` returns
 #'     the full vector, `"mean"` the mean submodel and `"dispersion"` the
 #'     dispersion submodel.}
-#'   \item{`vcov`}{Returns the variance-covariance matrix of the estimates.
-#'     Errors if the model was fitted with `inference = FALSE`.}
+#'   \item{`vcov`}{Returns the variance-covariance matrix of the estimable
+#'     parameters for `"all"` (default), `"mean"` or `"dispersion"`.}
 #'   \item{`logLik`}{Returns the maximized log-likelihood, with attributes `df`
-#'     (number of estimated parameters; aliased coefficients are not counted)
+#'     (number of estimable parameters; aliased coefficients are not counted)
 #'     and `nobs`, and class `"logLik"`.}
 #'   \item{`nobs`}{Returns the number of observations used in the fit.}
 #'   \item{`fitted`}{Returns the fitted means (`model = "mean"`) or fitted
 #'     dispersions (`model = "dispersion"`).}
-#'   \item{`residuals`}{Returns residuals. `type = "quantile"` (the default)
-#'     gives the quantile residuals of Dunn and Smyth (1996),
-#'     \eqn{\Phi^{-1}\{F(y_i;\hat\mu_i,\hat\phi_i)\}}. Dunn and Smyth
-#'     randomize only for discrete responses, so for the simplex these residuals
-#'     are deterministic. They are approximately standard normal under a
-#'     correctly specified model (exactly so at the true parameters), which the
-#'     other three types are not, so they are the ones to read for diagnostics.
-#'     `type = "response"` gives
-#'     \eqn{y - \hat\mu}; `type = "pearson"` gives
-#'     \eqn{(y - \hat\mu) / \sqrt{\hat\phi\, V(\hat\mu)}} with the simplex unit
-#'     variance function \eqn{V(\mu) = \{\mu(1-\mu)\}^3}, i.e. the first-order
-#'     dispersion-model approximation \eqn{\mathrm{Var}(Y) \approx \phi\,V(\mu)};
-#'     `type = "deviance"` gives the signed deviance residual
-#'     \eqn{\mathrm{sign}(y-\hat\mu)\sqrt{d(y;\hat\mu)/\hat\phi}} based on the
-#'     simplex unit deviance
-#'     \eqn{d(y;\mu) = (y-\mu)^2 / \{y(1-y)\mu^2(1-\mu)^2\}}.}
+#'   \item{`residuals`}{Returns residuals:
+#'     `"quantile"` (the default; Dunn and Smyth, 1996,
+#'     \eqn{\Phi^{-1}\{F(y_i;\hat\mu_i,\hat\phi_i)\}}, deterministic for the
+#'     continuous simplex distribution),
+#'     `"response"` (\eqn{y - \hat\mu}),
+#'     `"pearson"` (\eqn{(y - \hat\mu)/\sqrt{\hat\phi\,V(\hat\mu)}} with
+#'     \eqn{V(\mu) = \{\mu(1-\mu)\}^3}),
+#'     `"deviance"` (\eqn{\mathrm{sign}(y-\hat\mu)\sqrt{d(y;\hat\mu)/\hat\phi}}),
+#'     `"stdPerr"` (standardized Pearson residuals using the exact simplex
+#'     variance),
+#'     `"stdscor"` (standardized score residuals), and
+#'     `"adjvar"` (adjusted dependent variable on the mean link scale).}
 #'   \item{`confint`}{Returns Wald confidence intervals
-#'     \eqn{\hat\theta \pm z_{1-\alpha/2}\,\mathrm{SE}(\hat\theta)}, using the
-#'     covariance matrix from `vcov`.}
+#'     \eqn{\hat\theta \pm z_{1-\alpha/2}\,\mathrm{SE}(\hat\theta)}
+#'     (`method = "wald"`, default) or profile-likelihood confidence intervals
+#'     (`method = "profile"`).}
+#'   \item{`weights`}{Returns the prior observation weights (padded under
+#'     `na.exclude`), or `NULL` for unweighted fits.}
 #'   \item{`deviance`}{Returns the unscaled deviance
-#'     \eqn{\sum_i d(y_i;\hat\mu_i)}. `type = "scaled"` gives
-#'     \eqn{\sum_i d(y_i;\hat\mu_i)/\hat\phi_i}, the sum of squared deviance
-#'     residuals -- but note that this is identically `nobs(object)` whenever
-#'     the dispersion submodel contains an intercept, since that is what the
-#'     score equation for \eqn{\gamma} forces, so it cannot distinguish two
-#'     models.}
+#'     \eqn{\sum_i d(y_i;\hat\mu_i)}, or `type = "scaled"` for
+#'     \eqn{\sum_i d(y_i;\hat\mu_i)/\hat\phi_i}.}
+#'   \item{`anova`}{Compares two or more nested `"simplex_fast"` and/or
+#'     `"simplex_fast_mixed"` fits via likelihood-ratio tests. When
+#'     `boundary = TRUE` (default) and a consecutive pair differs solely by
+#'     adding one random effect (unchanged fixed-effect degrees of freedom),
+#'     computes the boundary-adjusted chi-bar-squared p-value of Self and Liang
+#'     (1987) and Stram and Lee (1994).}
+#'   \item{`extractAIC`}{Returns `c(edf, AIC)` with penalty `k` (default `2`),
+#'     enabling compatibility with stepwise selection utilities.}
+#'   \item{`hatvalues`}{Returns diagonal leverage values
+#'     \eqn{h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i} from the
+#'     expected Fisher information weights of the mean submodel.}
+#'   \item{`cooks.distance`}{Returns approximate Cook's distances
+#'     \eqn{D_i = r_{S,i}^2 \, h_{ii} / \{p_{\mathrm{est}} (1 - h_{ii})^2\}}
+#'     combining standardized score residuals and leverages.}
+#'   \item{`estfun`, `bread`}{\pkg{sandwich} methods returning the per-observation
+#'     score matrix \eqn{\partial \ell_i / \partial \theta} and the inverse
+#'     average information matrix \eqn{n\,\widehat{\mathrm{Var}}(\hat\theta)}
+#'     for robust sandwich covariance estimation.}
 #'   \item{`model.matrix`}{Returns the mean (`model = "mean"`) or dispersion
-#'     (`model = "dispersion"`) design matrix. Requires the fit to have stored
-#'     the design (`x = TRUE`) or the model frame (`model = TRUE`).}
+#'     (`model = "dispersion"`) design matrix. Requires `x = TRUE` or
+#'     `model = TRUE` at fitting time.}
 #'   \item{`terms`}{Returns the `"terms"` object for the mean or dispersion
 #'     submodel.}
 #'   \item{`formula`}{Returns the (multi-part) model formula.}
 #'   \item{`model.frame`}{Returns the stored model frame (requires
 #'     `model = TRUE` at fitting time).}
-#'   \item{`update`}{Refits the model with a modified formula and/or arguments.
-#'     The multi-part (`|`) structure is updated correctly through the
-#'     \pkg{Formula} package.}
+#'   \item{`update`}{Refits the model with a modified formula and/or arguments,
+#'     preserving the multi-part (`|`) \pkg{Formula} structure.}
 #' }
 #'
-#' @param object,x,formula An object of class `"simplex_fast"` (the argument is
-#'   named `object`, `x` or `formula` to match the corresponding generic).
+#' @param object,x,formula,fit An object of class `"simplex_fast"` (the
+#'   argument name matches the corresponding generic).
+#' @param model For `hatvalues` and `cooks.distance`, an object of class
+#'   `"simplex_fast"`. For `coef` and `vcov`, one of `"all"`, `"mean"` or
+#'   `"dispersion"`; for `fitted`, `model.matrix` and `terms`, one of `"mean"`
+#'   or `"dispersion"`.
 #' @param formula. For `update`, a change to the model formula, following the
-#'   conventions of [stats::update.formula()]; the two-part mean/dispersion
-#'   structure is handled via the \pkg{Formula} package.
+#'   conventions of [stats::update.formula()].
 #' @param evaluate For `update`, logical; if `TRUE` (default) the updated call
 #'   is evaluated and the refitted model returned, otherwise the updated call is
 #'   returned unevaluated.
-#' @param model For `coef`, one of `"all"`, `"mean"` or `"dispersion"`; for
-#'   `fitted`, `model.matrix` and `terms`, one of `"mean"` or `"dispersion"`.
-#' @param type For `residuals`, one of `"quantile"` (the default; the quantile
-#'   residuals of Dunn and Smyth, 1996, which are approximately standard normal
-#'   under a correct model), `"response"`, `"pearson"` or `"deviance"`. For
-#'   `deviance`, `"unscaled"` (default) or `"scaled"`.
+#' @param type For `residuals`, one of `"quantile"`, `"response"`, `"pearson"`,
+#'   `"deviance"`, `"stdPerr"`, `"stdscor"` or `"adjvar"`. For `deviance`,
+#'   `"unscaled"` (default) or `"scaled"`.
 #' @param parm For `confint`, a specification of which parameters to report,
-#'   either a vector of numeric indices or of names. Defaults to all.
+#'   either numeric indices (including negative indices) or parameter names.
+#'   Defaults to all.
 #' @param level For `confint`, the confidence level.
-#' @param ... Additional arguments, currently ignored.
+#' @param method For `confint`, `"wald"` (default) for Wald intervals or
+#'   `"profile"` for profile-likelihood intervals.
+#' @param test For `anova`, character string specifying the test statistic:
+#'   `"Chisq"` (default) or `"none"`.
+#' @param boundary For `anova`, logical; when `TRUE` (default), applies the
+#'   exact 50:50 chi-bar-squared mixture p-value (\eqn{\frac{1}{2}\chi^2_0 +
+#'   \frac{1}{2}\chi^2_1} when comparing fixed vs. one random effect, or
+#'   \eqn{\frac{1}{2}\chi^2_{q_0} + \frac{1}{2}\chi^2_{q_0+1}} when comparing
+#'   \eqn{q_0} vs. \eqn{q_0 + 1} random effects with identical fixed-effect
+#'   degrees of freedom) instead of the standard \eqn{\chi^2} reference
+#'   distribution.
+#' @param scale For `extractAIC`, unused scale parameter retained for generic
+#'   compatibility.
+#' @param k For `extractAIC`, numeric penalty per parameter (defaults to `2`).
+#' @param ... Additional arguments passed to methods (for `anova`, additional
+#'   fitted `"simplex_fast"` or `"simplex_fast_mixed"` models to compare).
 #'
-#' @return `coef`, `fitted`, `residuals` and `nobs` return numeric vectors;
-#'   `vcov`, `confint` and `model.matrix` return matrices; `logLik` returns a
-#'   `"logLik"` object; `deviance` returns a single number; `terms`, `formula`
-#'   and `model.frame` return the corresponding model-description objects;
-#'   `update` returns a refitted `"simplex_fast"` object, or the unevaluated
-#'   call when `evaluate = FALSE`.
+#' @return `coef`, `fitted`, `residuals`, `hatvalues`, `cooks.distance` and
+#'   `nobs` return numeric vectors; `vcov`, `confint`, `model.matrix`, `estfun`
+#'   and `bread` return matrices; `logLik` returns a `"logLik"` object;
+#'   `deviance` returns a single number; `extractAIC` returns a length-2 numeric
+#'   vector; `anova` returns an `"anova"` data frame; `terms`, `formula` and
+#'   `model.frame` return the corresponding model-description objects; `update`
+#'   returns a refitted `"simplex_fast"` object or an unevaluated call.
 #'
 #' @references
 #' Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
 #' *Journal of Computational and Graphical Statistics*, **5**(3), 236--244.
 #' \doi{10.1080/10618600.1996.10474708}
+#'
+#' Jorgensen, B. (1997). *The Theory of Dispersion Models*.
+#' Chapman & Hall, London.
+#'
+#' Self, S. G. and Liang, K.-Y. (1987). Asymptotic properties of maximum
+#' likelihood estimators and likelihood ratio tests under nonstandard
+#' conditions. *Journal of the American Statistical Association*, **82**(398),
+#' 605--610. \doi{10.1080/01621459.1987.10478472}
+#'
+#' Stram, D. O. and Lee, J. W. (1994). Variance components testing in the
+#' longitudinal mixed effects model. *Biometrics*, **50**(4), 1171--1177.
+#' \doi{10.2307/2533455}
+#'
+#' Zhang, P., Qiu, Z. and Shi, C. (2016).
+#' simplexreg: An R Package for Regression Analysis of Proportional Data Using
+#' the Simplex Distribution.
+#' *Journal of Statistical Software*, **71**(11), 1--21.
+#' \doi{10.18637/jss.v071.i11}
 #'
 #' @seealso [fastsimplexreg()], [summary.simplex_fast()], [predict.simplex_fast()],
 #'   [plot.simplex_fast()], [simulate.simplex_fast()]
@@ -96,16 +143,20 @@
 #' dat <- data.frame(x1 = rnorm(n), z1 = rnorm(n))
 #' mu <- simplex_linkinv(0.2 + 0.7 * dat$x1, link = "logit")
 #' dat$y <- rsimplex(n, mu, exp(-0.5 + 0.4 * dat$z1))
+#' fit0 <- fastsimplexreg(y ~ 1 | z1, data = dat, n_threads = 1L)
 #' fit <- fastsimplexreg(y ~ x1 | z1, data = dat, n_threads = 1L, x = TRUE)
 #' coef(fit)
 #' coef(fit, model = "mean")
-#' vcov(fit)
+#' vcov(fit, model = "mean")
 #' logLik(fit)
 #' AIC(fit)
+#' anova(fit0, fit)
 #' nobs(fit)
 #' deviance(fit)
 #' head(fitted(fit))
-#' head(residuals(fit, type = "deviance"))
+#' head(residuals(fit, type = "stdscor"))
+#' head(hatvalues(fit))
+#' head(cooks.distance(fit))
 #' confint(fit)
 #' head(model.matrix(fit, model = "mean"))
 #' formula(fit)
@@ -126,11 +177,30 @@ coef.simplex_fast <- function(object, model = c("all", "mean", "dispersion"), ..
 
 #' @rdname simplex_fast-methods
 #' @export
-vcov.simplex_fast <- function(object, ...) {
+vcov.simplex_fast <- function(object, model = c("all", "mean", "dispersion"), ...) {
   if (is.null(object$vcov)) {
-    stop("Covariance matrix was not computed. Refit with inference = TRUE.", call. = FALSE)
+    .simplex_vcov_error(object)
   }
-  object$vcov
+  model <- match.arg(model)
+  if (model == "all") return(object$vcov)
+
+  p_full <- length(object$coefficients$mean)
+  q_full <- length(object$coefficients$dispersion)
+  al <- object[["aliased"]]
+  if (is.null(al)) al <- rep(FALSE, p_full + q_full)
+  keep_x <- !al[seq_len(p_full)]
+  keep_z <- !al[p_full + seq_len(q_full)]
+  p_est <- sum(keep_x)
+  q_est <- sum(keep_z)
+
+  if (model == "mean") {
+    return(object$vcov[seq_len(p_est), seq_len(p_est), drop = FALSE])
+  }
+  idx <- p_est + seq_len(q_est)
+  vc <- object$vcov[idx, idx, drop = FALSE]
+  dn <- names(object$coefficients$dispersion)[keep_z]
+  dimnames(vc) <- list(dn, dn)
+  vc
 }
 
 
@@ -138,9 +208,6 @@ vcov.simplex_fast <- function(object, ...) {
 #' @export
 logLik.simplex_fast <- function(object, ...) {
   out <- object$logLik
-  # Count the ESTIMABLE parameters: `par` carries NA for aliased coefficients,
-  # which were dropped before fitting and cost no degree of freedom. Counting
-  # them made AIC()/BIC() disagree with the AIC/BIC stored on the fit.
   attr(out, "df") <- .simplex_n_est(object)
   attr(out, "nobs") <- object$nobs
   class(out) <- "logLik"
@@ -165,11 +232,14 @@ fitted.simplex_fast <- function(object, model = c("mean", "dispersion"), ...) {
 
 #' @rdname simplex_fast-methods
 #' @export
-residuals.simplex_fast <- function(object, type = c("quantile", "response", "pearson", "deviance"), ...) {
+residuals.simplex_fast <- function(
+    object,
+    type = c("quantile", "response", "pearson", "deviance",
+             "stdPerr", "stdscor", "adjvar"),
+    ...) {
   type <- match.arg(type)
   .simplex_pad(object, .simplex_resid_raw(object, type))
 }
-
 
 
 #' @rdname simplex_fast-methods
@@ -180,23 +250,128 @@ deviance.simplex_fast <- function(object,
 }
 
 
-# Internal: simplex deviance of a fit, from its (conditional) fitted values.
-# Shared by the fixed-effects and mixed-effects deviance() methods.
+# Internal: simplex deviance of a fit from its fitted values, computed in C++.
 .simplex_deviance <- function(object, type) {
   mu <- object$fitted.values
   y <- .simplex_response(object)
-  d <- (y - mu)^2 / (y * (1 - y) * mu^2 * (1 - mu)^2)
-  # For the FIXED-EFFECTS fit the SCALED deviance carries no information
-  # whenever the dispersion submodel has an intercept: the score equation for
-  # gamma is sum(-1/2 + dev/(2 phi)) = 0 over the columns of Z, so an intercept
-  # forces sum(dev_i / phi_i) = nobs EXACTLY. Measured across five different
-  # specifications on the same data it returned 250.0000 every time while the
-  # log-likelihood ranged from 70.8 to 309.1. A mixed fit solves the marginal
-  # score instead, so its scaled deviance (from the conditional fitted values)
-  # is some other number: 210.4 with nobs = 240 in a simulated example. The
-  # default is the UNSCALED deviance, which does respond to the mean submodel.
-  if (type == "scaled") return(sum(d / object$dispersion.values))
-  sum(d)
+  phi <- object$dispersion.values
+  nt <- if (is.null(object$n_threads)) 1L else as.integer(object$n_threads)
+  simplex_deviance_cpp(
+    y = .as_double_fast(y),
+    mu = .as_double_fast(mu),
+    phi = .as_double_fast(phi),
+    scaled = (type == "scaled"),
+    n_threads = nt,
+    weights_ = object$prior.weights
+  )
+}
+
+
+#' @rdname simplex_fast-methods
+#' @export
+anova.simplex_fast <- function(object, ..., test = c("Chisq", "none"),
+                               boundary = TRUE) {
+  .simplex_anova(list(object, ...), test = match.arg(test),
+                 boundary = boundary)
+}
+
+
+#' @rdname simplex_fast-methods
+#' @export
+extractAIC.simplex_fast <- function(fit, scale = 0, k = 2, ...) {
+  edf <- .simplex_n_est(fit)
+  c(edf, -2 * fit$logLik + k * edf)
+}
+
+
+# Internal: unpadded leverage diagonal for simplex_fast objects.
+.simplex_hatvalues_raw <- function(model) {
+  X <- stats::model.matrix(model, model = "mean")
+  p_full <- ncol(X)
+  al <- model[["aliased"]]
+  if (!is.null(al) && any(al[seq_len(p_full)])) {
+    X <- X[, !al[seq_len(p_full)], drop = FALSE]
+  }
+  storage.mode(X) <- "double"
+  nt <- if (is.null(model$n_threads)) 1L else as.integer(model$n_threads)
+  disp_name <- if (is.null(model$link$dispersion)) "log" else model$link$dispersion
+  disp_id <- .normalize_disp_link(disp_name)$id
+  h <- simplex_hatvalues_cpp(
+    eta_mu = .as_double_fast(model$linear.predictors$mean),
+    eta_phi = .as_double_fast(model$linear.predictors$dispersion),
+    X = X,
+    mean_link = unname(.simplex_links[[model$link$mean]]),
+    n_threads = nt,
+    disp_link = disp_id,
+    weights_ = model$prior.weights
+  )
+  stats::setNames(as.numeric(h), names(model$fitted.values))
+}
+
+
+#' @rdname simplex_fast-methods
+#' @export
+hatvalues.simplex_fast <- function(model, ...) {
+  .simplex_pad(model, .simplex_hatvalues_raw(model))
+}
+
+
+#' @rdname simplex_fast-methods
+#' @export
+cooks.distance.simplex_fast <- function(model, ...) {
+  h <- .simplex_hatvalues_raw(model)
+  r_s <- .simplex_resid_raw(model, "stdscor")
+  p_full <- length(model$coefficients$mean)
+  al <- model[["aliased"]]
+  p_est <- if (is.null(al)) p_full else sum(!al[seq_len(p_full)])
+  d <- (r_s^2 * h) / (p_est * (1 - h)^2)
+  .simplex_pad(model, stats::setNames(as.numeric(d), names(model$fitted.values)))
+}
+
+
+#' @rdname simplex_fast-methods
+#' @exportS3Method sandwich::estfun
+estfun.simplex_fast <- function(x, ...) {
+  X <- stats::model.matrix(x, model = "mean")
+  Z <- stats::model.matrix(x, model = "dispersion")
+  p_full <- ncol(X)
+  q_full <- ncol(Z)
+  al <- x[["aliased"]]
+  if (!is.null(al) && any(al)) {
+    X <- X[, !al[seq_len(p_full)], drop = FALSE]
+    Z <- Z[, !al[p_full + seq_len(q_full)], drop = FALSE]
+    theta_est <- x$par[!al]
+  } else {
+    theta_est <- x$par
+  }
+  storage.mode(X) <- "double"
+  storage.mode(Z) <- "double"
+
+  y <- .simplex_response(x)
+  nt <- if (is.null(x$n_threads)) 1L else as.integer(x$n_threads)
+  disp_name <- if (is.null(x$link$dispersion)) "log" else x$link$dispersion
+  disp_id <- .normalize_disp_link(disp_name)$id
+  S <- simplex_score_obs_cpp(
+    theta = .as_double_fast(theta_est),
+    y = .as_double_fast(y),
+    X = X,
+    Z = Z,
+    mean_link = unname(.simplex_links[[x$link$mean]]),
+    n_threads = nt,
+    off_mu_ = x$offset$mean,
+    off_phi_ = x$offset$dispersion,
+    disp_link = disp_id,
+    weights_ = x$prior.weights
+  )
+  dimnames(S) <- list(names(x$fitted.values), names(theta_est))
+  S
+}
+
+
+#' @rdname simplex_fast-methods
+#' @exportS3Method sandwich::bread
+bread.simplex_fast <- function(x, ...) {
+  stats::vcov(x) * stats::nobs(x)
 }
 
 
@@ -275,9 +450,6 @@ update.simplex_fast <- function(object, formula., ..., evaluate = TRUE) {
   extras <- match.call(expand.dots = FALSE)$`...`
 
   if (!missing(formula.)) {
-    # Update through the stored Formula object so that the two-part
-    # mean | dispersion structure is preserved; stats::update.formula would
-    # mishandle the '|' operator.
     call$formula <- stats::update(object$formula, formula.)
   }
 
@@ -296,12 +468,29 @@ update.simplex_fast <- function(object, formula., ..., evaluate = TRUE) {
 
 #' @rdname simplex_fast-methods
 #' @export
-confint.simplex_fast <- function(object, parm, level = 0.95, ...) {
-  if (is.null(object$vcov)) {
-    stop("Covariance matrix was not computed. Refit with inference = TRUE.", call. = FALSE)
+weights.simplex_fast <- function(object, ...) {
+  if (is.null(object$prior.weights)) return(NULL)
+  .simplex_pad(object, object$prior.weights)
+}
+
+
+#' @rdname simplex_fast-methods
+#' @export
+confint.simplex_fast <- function(object, parm, level = 0.95,
+                                 method = c("wald", "profile"), ...) {
+  method <- match.arg(method)
+  if (method == "wald") {
+    if (is.null(object$vcov)) {
+      .simplex_vcov_error(object)
+    }
+    return(.simplex_confint(object$par, object$standard_errors, parm, level,
+                            missing(parm)))
   }
-  .simplex_confint(object$par, object$standard_errors, parm, level,
-                   missing(parm))
+  spec <- .simplex_resolve_parm(object$par, parm, level, missing(parm))
+  ci <- .simplex_profile_ci_fixed(object, spec$idx, level)
+  colnames(ci) <- spec$col_names
+  rownames(ci) <- spec$row_names
+  ci
 }
 
 
@@ -310,8 +499,10 @@ confint.simplex_fast <- function(object, parm, level = 0.95, ...) {
 #' @description
 #' Computes predictions from a fitted `"simplex_fast"` model, either on the
 #' data used for fitting or on new data. When `newdata` is supplied, the stored
-#' `terms`, `xlevels` and `contrasts` are reused so that the design matrices are
-#' built consistently with the fit.
+#' `terms` (including `predvars` for data-dependent bases such as `poly()`,
+#' `scale()` and `splines::ns()`), `xlevels` and `contrasts` are reused so that
+#' design matrices are built consistently with the fit. Only the submodel
+#' required by `type` is evaluated on `newdata`.
 #'
 #' @param object An object of class `"simplex_fast"`.
 #' @param newdata Optional `data.frame` of new observations. When `NULL`, the
@@ -345,76 +536,106 @@ predict.simplex_fast <- function(
   type <- match.arg(type)
 
   if (is.null(newdata)) {
-    # In-sample predictions follow the na.action contract: under na.exclude the
-    # dropped rows come back as NA so the result aligns with the source data.
     mu <- .simplex_pad(object, object$fitted.values)
     phi <- .simplex_pad(object, object$dispersion.values)
     eta_mu <- .simplex_pad(object, object$linear.predictors$mean)
     eta_phi <- .simplex_pad(object, object$linear.predictors$dispersion)
   } else {
+    newdata <- .simplex_check_data(newdata)
+    nms <- rownames(newdata)
     has_disp <- isTRUE(object$design$has_dispersion_formula)
-    # Built in one call: `contrasts_list[[2]] <- NULL` would DELETE the element
-    # rather than store a NULL, leaving the lists out of step with terms_list.
-    if (has_disp) {
-      terms_list <- list(mean = object$design$terms_mean,
-                         dispersion = object$design$terms_dispersion)
-      contrasts_list <- list(object$design$contrasts_mean,
-                             object$design$contrasts_dispersion)
-      xlev_list <- list(object$design$xlevels_mean,
-                        object$design$xlevels_dispersion)
-    } else {
-      terms_list <- list(mean = object$design$terms_mean)
-      contrasts_list <- list(object$design$contrasts_mean)
-      xlev_list <- list(object$design$xlevels_mean)
+    need_mean <- type %in% c("response", "mean", "link", "both")
+    need_disp <- type %in% c("dispersion", "link", "both")
+
+    p_full <- length(object$coefficients$mean)
+    q_full <- length(object$coefficients$dispersion)
+    al <- object[["aliased"]]
+    keep_x <- if (is.null(al)) rep(TRUE, p_full) else !al[seq_len(p_full)]
+    keep_z <- if (is.null(al)) rep(TRUE, q_full) else !al[p_full + seq_len(q_full)]
+    beta_est <- unname(object$coefficients$mean[keep_x])
+    gamma_est <- unname(object$coefficients$dispersion[keep_z])
+    nt <- if (is.null(object$n_threads)) 1L else as.integer(object$n_threads)
+    link_id <- unname(.simplex_links[[object$link$mean]])
+    disp_name <- if (is.null(object$link$dispersion)) "log" else object$link$dispersion
+    disp_id <- .normalize_disp_link(disp_name)$id
+
+    if (!need_mean && !has_disp) {
+      return(stats::setNames(
+        rep(.simplex_disp_inv(gamma_est[1L], disp_name), nrow(newdata)),
+        nms
+      ))
     }
+
+    parts <- character(0)
+    if (need_mean) parts <- c(parts, "mean")
+    if (need_disp && has_disp) parts <- c(parts, "dispersion")
+    d <- object$design
+    terms_list <- stats::setNames(
+      lapply(parts, function(nm) d[[paste0("terms_", nm)]]),
+      parts
+    )
+    contrasts_list <- lapply(parts, function(nm) d[[paste0("contrasts_", nm)]])
+    xlev_list <- lapply(parts, function(nm) d[[paste0("xlevels_", nm)]])
 
     des <- .simplex_predict_design(newdata, terms_list, contrasts_list, xlev_list)
-    X <- des$matrices$mean
-    Z <- if (has_disp) {
-      des$matrices$dispersion
+
+    if (des$n == 0L || !any(des$keep)) {
+      na_vec <- stats::setNames(rep(NA_real_, des$n), nms)
+      mu <- phi <- eta_mu <- eta_phi <- na_vec
+    } else if (need_mean && need_disp) {
+      X <- des$matrices$mean[, keep_x, drop = FALSE]
+      Z <- if (has_disp) {
+        des$matrices$dispersion[, keep_z, drop = FALSE]
+      } else {
+        matrix(1.0, nrow = nrow(X), ncol = 1L)
+      }
+      off_mu <- .simplex_check_offset(
+        .simplex_offset(object$design$terms_mean, des$frames$mean),
+        nrow(X), "mean"
+      )
+      off_phi <- if (has_disp) {
+        .simplex_check_offset(
+          .simplex_offset(object$design$terms_dispersion, des$frames$dispersion),
+          nrow(Z), "dispersion"
+        )
+      } else NULL
+
+      pred <- simplex_predict_cpp(
+        c(beta_est, gamma_est),
+        X, Z,
+        mean_link = link_id,
+        off_mu_ = off_mu,
+        off_phi_ = off_phi,
+        n_threads = nt,
+        disp_link = disp_id
+      )
+      mu <- stats::setNames(.simplex_expand(as.numeric(pred$mu), des$keep), nms)
+      phi <- stats::setNames(.simplex_expand(as.numeric(pred$phi), des$keep), nms)
+      eta_mu <- stats::setNames(.simplex_expand(as.numeric(pred$eta_mu), des$keep), nms)
+      eta_phi <- stats::setNames(.simplex_expand(as.numeric(pred$eta_phi), des$keep), nms)
+    } else if (need_mean) {
+      X <- des$matrices$mean[, keep_x, drop = FALSE]
+      off_mu <- .simplex_check_offset(
+        .simplex_offset(object$design$terms_mean, des$frames$mean),
+        nrow(X), "mean"
+      )
+      eta_mu_k <- as.numeric(X %*% beta_est)
+      if (!is.null(off_mu)) eta_mu_k <- eta_mu_k + off_mu
+      mu_k <- simplex_linkinv_cpp(eta_mu_k, mean_link = link_id, n_threads = nt)
+      mu <- stats::setNames(.simplex_expand(as.numeric(mu_k), des$keep), nms)
     } else {
-      matrix(1.0, nrow = nrow(X), ncol = 1L,
-             dimnames = list(rownames(X), "(Intercept)"))
+      Z <- des$matrices$dispersion[, keep_z, drop = FALSE]
+      off_phi <- .simplex_check_offset(
+        .simplex_offset(object$design$terms_dispersion, des$frames$dispersion),
+        nrow(Z), "dispersion"
+      )
+      eta_phi_k <- as.numeric(Z %*% gamma_est)
+      if (!is.null(off_phi)) eta_phi_k <- eta_phi_k + off_phi
+      phi <- stats::setNames(
+        .simplex_expand(.simplex_disp_inv(eta_phi_k, disp_name), des$keep),
+        nms
+      )
     }
-
-    # Offsets are part of the linear predictor, so they must be rebuilt from
-    # newdata exactly as the design matrices are; dropping them here would make
-    # predict() disagree with fitted() on the very data the model was fitted to.
-    nd_keep <- newdata[des$keep, , drop = FALSE]
-    off_mu <- .simplex_check_offset(
-      .simplex_offset(object$design$terms_mean, nd_keep), nrow(X), "mean")
-    off_phi <- if (has_disp) {
-      .simplex_check_offset(
-        .simplex_offset(object$design$terms_dispersion, nd_keep), nrow(X), "dispersion")
-    } else NULL
-
-    # Aliased columns were never estimated, so they must be dropped from the
-    # prediction design too -- object$par carries NA in those positions.
-    al <- object$aliased
-    if (!is.null(al) && any(al)) {
-      pf <- ncol(X)
-      X <- X[, !al[seq_len(pf)], drop = FALSE]
-      Z <- Z[, !al[pf + seq_len(ncol(Z))], drop = FALSE]
-      theta_est <- object$par[!al]
-    } else {
-      theta_est <- object$par
-    }
-
-    pred <- simplex_predict_cpp(
-      theta_est,
-      X,
-      Z,
-      mean_link = unname(.simplex_links[[object$link$mean]]),
-      off_mu_ = off_mu,
-      off_phi_ = off_phi
-    )
-    # Rows dropped for missingness come back as NA, so the result always has
-    # length nrow(newdata) and stays aligned with it.
-    nms <- rownames(newdata)
-    mu <- stats::setNames(.simplex_expand(as.numeric(pred$mu), des$keep), nms)
-    phi <- stats::setNames(.simplex_expand(as.numeric(pred$phi), des$keep), nms)
-    eta_mu <- stats::setNames(.simplex_expand(as.numeric(pred$eta_mu), des$keep), nms)
-    eta_phi <- stats::setNames(.simplex_expand(as.numeric(pred$eta_phi), des$keep), nms)
   }
 
   switch(
@@ -423,7 +644,7 @@ predict.simplex_fast <- function(
     mean = mu,
     dispersion = phi,
     link = list(mean = eta_mu, dispersion = eta_phi),
-    both = data.frame(mu = mu, phi = phi)
+    both = data.frame(mu = unname(mu), phi = unname(phi), row.names = names(mu))
   )
 }
 
@@ -454,17 +675,23 @@ predict.simplex_fast <- function(
 print.simplex_fast <- function(x, digits = max(3L, getOption("digits") - 3L), ...) {
   cat("\nFast simplex regression with variable dispersion\n")
   cat("Formula: ")
-  print(x$formula)
+  print(stats::formula(x$formula), showEnv = FALSE)
   cat("Mean link:", x$link$mean, "| Dispersion link:", x$link$dispersion, "\n")
+  if (identical(x$estimation_type, "REML")) {
+    cat("Estimation: REML\n")
+  }
   cat("Observations:", x$nobs, "\n")
   cat("Log-likelihood:", formatC(x$logLik, digits = digits, format = "fg"), "\n")
+  if (identical(x$estimation_type, "REML") && !is.null(x$reml_logLik)) {
+    cat("REML log-likelihood:", formatC(x$reml_logLik, digits = digits, format = "fg"), "\n")
+  }
   cat("AIC:", formatC(x$AIC, digits = digits, format = "fg"), "\n")
   cat("BIC:", formatC(x$BIC, digits = digits, format = "fg"), "\n")
   cat("Convergence:", x$convergence, "-", x$message, "\n\n")
 
   cat("Mean coefficients [", x$link$mean, " link]:\n", sep = "")
   print(round(x$coefficients$mean, digits))
-  cat("\nDispersion coefficients [log link]:\n")
+  cat("\nDispersion coefficients [", x$link$dispersion, " link]:\n", sep = "")
   print(round(x$coefficients$dispersion, digits))
   invisible(x)
 }
@@ -486,8 +713,10 @@ print.simplex_fast <- function(x, digits = max(3L, getOption("digits") - 3L), ..
 #'   component `coefficients` is itself a list with the `mean` and `dispersion`
 #'   coefficient tables (each with columns `Estimate`, `Std. Error`, `z value`
 #'   and `Pr(>|z|)`), together with the quantile residuals, the links, fit
-#'   statistics (log-likelihood, AIC, BIC, deviance) and optimizer diagnostics.
-#'   The `print` method returns its argument invisibly.
+#'   statistics (log-likelihood, AIC, BIC, deviance and `pseudo.r.squared`, the
+#'   squared correlation between \eqn{g(y)} and \eqn{\hat\eta_\mu} following
+#'   Ferrari and Cribari-Neto, 2004) and optimizer diagnostics. The `print`
+#'   method returns its argument invisibly.
 #'
 #' @seealso [fastsimplexreg()], [print.simplex_fast()]
 #'
@@ -525,25 +754,23 @@ summary.simplex_fast <- function(object, ...) {
       call = object$call,
       formula = object$formula,
       link = object$link,
-      # A list with separate mean and dispersion coefficient tables, matching
-      # the layout used by other simplex/beta regression packages.
+      estimation_type = if (is.null(object$estimation_type)) "ML" else object$estimation_type,
+      reml_logLik = object$reml_logLik,
       coefficients = list(mean = mean_tab, dispersion = disp_tab),
-      # Quantile residuals, not Pearson: Pearson residuals rejected up to
-      # 100% of CORRECT models in a Shapiro-Wilk check, because
-      # Var(Y) = phi V(mu) only holds to first order (the measured ratio
-      # falls to 0.437 at phi = 10).
       quantile.residuals = .simplex_resid_raw(object, "quantile"),
+      pseudo.r.squared = object$pseudo.r.squared,
       logLik = object$logLik,
       AIC = object$AIC,
       BIC = object$BIC,
-      deviance = stats::deviance(object),   # unscaled; see ?deviance.simplex_fast
+      deviance = stats::deviance(object),
       nobs = object$nobs,
       vcov_rank = object$vcov_rank,
       vcov_pseudo = object$vcov_pseudo,
       vcov_condition = object$vcov_condition,
       n_saturated = object$n_saturated,
       aliased = object$aliased,
-      npar = .simplex_n_est(object),   # estimable parameters, as in the vcov
+      npar = .simplex_n_est(object),
+      inference = !isFALSE(object$inference),
       no_inference = is.null(object$vcov),
       convergence = object$convergence,
       message = object$message,
@@ -568,7 +795,8 @@ print.summary.simplex_fast <- function(x, digits = max(3L, getOption("digits") -
   }
 
   cat("\nQuantile residuals:\n")
-  res_q <- stats::quantile(x$quantile.residuals, c(0, 0.25, 0.5, 0.75, 1), names = FALSE)
+  res_q <- stats::quantile(x$quantile.residuals, c(0, 0.25, 0.5, 0.75, 1),
+                           names = FALSE, na.rm = TRUE)
   names(res_q) <- c("Min", "1Q", "Median", "3Q", "Max")
   print(round(res_q, digits + 1L))
 
@@ -581,7 +809,12 @@ print.summary.simplex_fast <- function(x, digits = max(3L, getOption("digits") -
   cat("\nLog-likelihood:", formatC(x$logLik, digits = digits, format = "fg"))
   cat(" | AIC:", formatC(x$AIC, digits = digits, format = "fg"))
   cat(" | BIC:", formatC(x$BIC, digits = digits, format = "fg"), "\n")
+  if (identical(x$estimation_type, "REML") && !is.null(x$reml_logLik)) {
+    cat("Estimation: REML | REML log-likelihood:",
+        formatC(x$reml_logLik, digits = digits, format = "fg"), "\n")
+  }
   cat("Deviance:", formatC(x$deviance, digits = digits, format = "fg"))
+  cat(" | Pseudo R-squared:", formatC(x$pseudo.r.squared, digits = digits, format = "fg"))
   cat(" | Observations:", x$nobs, "| Iterations:", x$iterations, "\n")
   .simplex_print_diagnostics(x)
   cat("Convergence:", x$convergence, "-", x$message, "\n")
@@ -623,15 +856,13 @@ simulate.simplex_fast <- function(object, nsim = 1, seed = NULL, ...) {
 
 
 # Internal: RNG bookkeeping and drawing shared by the simulate() methods of both
-# fit classes. Draws from the stored fitted means (conditional on the
-# empirical-Bayes random effects for a mixed fit) and dispersions.
+# fit classes.
 .simplex_simulate <- function(object, nsim, seed) {
   nsim <- as.integer(nsim)
   if (length(nsim) != 1L || is.na(nsim) || nsim < 1L) {
     stop("'nsim' must be a single positive integer.", call. = FALSE)
   }
 
-  # RNG-state bookkeeping, mirroring stats:::simulate.lm.
   if (!exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) {
     stats::runif(1)
   }
@@ -645,21 +876,20 @@ simulate.simplex_fast <- function(object, nsim = 1, seed = NULL, ...) {
   }
 
   n <- object$nobs
-  mu <- object$fitted.values
-  phi <- object$dispersion.values
+  mu <- unname(object$fitted.values)
+  phi <- unname(object$dispersion.values)
 
-  val <- as.data.frame(
-    replicate(nsim, rsimplex(n, mu = mu, phi = phi), simplify = "matrix")
-  )
-  names(val) <- paste0("sim_", seq_len(nsim))
-  if (!is.null(object$y)) {
-    row.names(val) <- names(object$y)
+  cols <- lapply(seq_len(nsim), function(...) rsimplex(n, mu = mu, phi = phi))
+  names(cols) <- paste0("sim_", seq_len(nsim))
+  rnames <- if (!is.null(object$model) && nrow(object$model) == n) {
+    rownames(object$model)
+  } else if (!is.null(names(object$fitted.values)) &&
+             length(names(object$fitted.values)) == n) {
+    names(object$fitted.values)
+  } else {
+    seq_len(n)
   }
-  # Row names come from the stored model frame: object$y is stripped of names by
-  # as.numeric() during fitting, so names(object$y) was always NULL.
-  if (!is.null(object$model) && nrow(object$model) == n) {
-    row.names(val) <- rownames(object$model)
-  }
+  val <- structure(cols, class = "data.frame", row.names = rnames)
   attr(val, "seed") <- RNGstate
   val
 }

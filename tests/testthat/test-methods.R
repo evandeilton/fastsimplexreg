@@ -187,13 +187,24 @@ test_that("plot returns ggplot objects for single and multiple panels", {
 test_that("predict keeps the length of newdata when rows carry NA", {
   fit <- make_fit()$fit
   nd <- data.frame(x1 = c(0.1, NA, 0.3), x2 = c(0, 1, 1), z1 = c(0, 0.2, NA))
+  rownames(nd) <- c("r1", "r2", "r3")
+
+  # Only the submodel needed for `type` is evaluated on `newdata`.
   p <- predict(fit, newdata = nd, type = "response")
-  # A shorter, unaligned vector was the old behavior; predict.lm keeps length.
   expect_length(p, 3L)
-  expect_equal(unname(which(is.na(p))), c(2L, 3L))
+  expect_identical(names(p), rownames(nd))
+  expect_equal(unname(which(is.na(p))), 2L)
+
+  pd <- predict(fit, newdata = nd, type = "dispersion")
+  expect_length(pd, 3L)
+  expect_identical(names(pd), rownames(nd))
+  expect_equal(unname(which(is.na(pd))), 3L)
 
   both <- predict(fit, newdata = nd, type = "both")
   expect_equal(nrow(both), 3L)
+  expect_identical(rownames(both), rownames(nd))
+  expect_equal(which(is.na(both$mu)), c(2L, 3L))
+  expect_equal(which(is.na(both$phi)), c(2L, 3L))
 
   # A variable the model needs but newdata lacks is an error, not a guess.
   expect_error(predict(fit, newdata = data.frame(x1 = 0.1)), "missing from 'newdata'")

@@ -3,15 +3,22 @@
 \name{simplex_fast_mixed-methods}
 \alias{simplex_fast_mixed-methods}
 \alias{coef.simplex_fast_mixed}
+\alias{fixef.simplex_fast_mixed}
 \alias{vcov.simplex_fast_mixed}
+\alias{weights.simplex_fast_mixed}
 \alias{confint.simplex_fast_mixed}
 \alias{logLik.simplex_fast_mixed}
 \alias{nobs.simplex_fast_mixed}
 \alias{fitted.simplex_fast_mixed}
 \alias{residuals.simplex_fast_mixed}
 \alias{deviance.simplex_fast_mixed}
+\alias{anova.simplex_fast_mixed}
+\alias{extractAIC.simplex_fast_mixed}
 \alias{model.matrix.simplex_fast_mixed}
 \alias{terms.simplex_fast_mixed}
+\alias{formula.simplex_fast_mixed}
+\alias{model.frame.simplex_fast_mixed}
+\alias{update.simplex_fast_mixed}
 \alias{simulate.simplex_fast_mixed}
 \alias{ranef.simplex_fast_mixed}
 \alias{VarCorr.simplex_fast_mixed}
@@ -19,9 +26,13 @@
 \usage{
 \method{coef}{simplex_fast_mixed}(object, model = c("all", "mean", "dispersion"), ...)
 
-\method{vcov}{simplex_fast_mixed}(object, ...)
+\method{fixef}{simplex_fast_mixed}(object, model = c("all", "mean", "dispersion"), ...)
 
-\method{confint}{simplex_fast_mixed}(object, parm, level = 0.95, ...)
+\method{vcov}{simplex_fast_mixed}(object, model = c("fixed", "all", "mean", "dispersion"), ...)
+
+\method{weights}{simplex_fast_mixed}(object, ...)
+
+\method{confint}{simplex_fast_mixed}(object, parm, level = 0.95, method = c("wald", "profile"), ...)
 
 \method{logLik}{simplex_fast_mixed}(object, ...)
 
@@ -29,73 +40,125 @@
 
 \method{fitted}{simplex_fast_mixed}(object, model = c("mean", "dispersion"), ...)
 
-\method{residuals}{simplex_fast_mixed}(object, type = c("quantile", "response", "pearson", "deviance"), ...)
+\method{residuals}{simplex_fast_mixed}(
+  object,
+  type = c("quantile", "response", "pearson", "deviance", "stdPerr", "stdscor", "adjvar"),
+  ...
+)
 
 \method{deviance}{simplex_fast_mixed}(object, type = c("unscaled", "scaled"), ...)
+
+\method{anova}{simplex_fast_mixed}(object, ..., test = c("Chisq", "none"), boundary = TRUE)
+
+\method{extractAIC}{simplex_fast_mixed}(fit, scale = 0, k = 2, ...)
 
 \method{model.matrix}{simplex_fast_mixed}(object, model = c("mean", "dispersion", "random"), ...)
 
 \method{terms}{simplex_fast_mixed}(x, model = c("mean", "dispersion", "random"), ...)
 
-\method{simulate}{simplex_fast_mixed}(object, nsim = 1, seed = NULL, ...)
+\method{formula}{simplex_fast_mixed}(x, ...)
 
-\method{ranef}{simplex_fast_mixed}(object, postVar = FALSE, ...)
+\method{model.frame}{simplex_fast_mixed}(formula, ...)
+
+\method{update}{simplex_fast_mixed}(object, formula., ..., evaluate = TRUE)
+
+\method{simulate}{simplex_fast_mixed}(object, nsim = 1, seed = NULL, re.form = NULL, ...)
+
+\method{ranef}{simplex_fast_mixed}(object, postVar = FALSE, method = c("mode", "mean"), ...)
 
 \method{VarCorr}{simplex_fast_mixed}(x, sigma = 1, ...)
 }
 \arguments{
-\item{object, x}{A fitted \code{"simplex_fast_mixed"} object.}
+\item{object, x, formula, fit}{A fitted \code{"simplex_fast_mixed"} object (the
+argument name matches the corresponding generic).}
 
-\item{model}{For \code{coef}, one of \code{"all"}, \code{"mean"} or \code{"dispersion"}; for
-\code{fitted}, one of \code{"mean"} or \code{"dispersion"}; for \code{model.matrix} and
-\code{terms}, one of \code{"mean"}, \code{"dispersion"} or \code{"random"}.}
+\item{model}{For \code{coef} and \code{fixef}, one of \code{"all"}, \code{"mean"} or
+\code{"dispersion"}; for \code{vcov}, one of \code{"fixed"} (default), \code{"all"}, \code{"mean"}
+or \code{"dispersion"}; for \code{fitted}, one of \code{"mean"} or \code{"dispersion"}; for
+\code{model.matrix} and \code{terms}, one of \code{"mean"}, \code{"dispersion"} or \code{"random"}.}
 
-\item{...}{Additional arguments, currently ignored.}
+\item{...}{Additional arguments passed to methods (for \code{anova}, additional
+fitted \code{"simplex_fast_mixed"} or \code{"simplex_fast"} models to compare).}
 
-\item{parm}{For \code{confint}, which parameters to report: numeric positions or
-names, over the full vector \code{c(beta, gamma, omega)}. Defaults to all.}
+\item{parm}{For \code{confint}, which parameters to report: numeric positions
+(including negative indices) or names, over the full vector
+\code{c(beta, gamma, omega)}. Defaults to all.}
 
 \item{level}{For \code{confint}, the confidence level.}
 
-\item{type}{For \code{residuals}, one of \code{"quantile"} (the default; the quantile
-residuals of Dunn and Smyth, 1996), \code{"response"}, \code{"pearson"} or
-\code{"deviance"}. For \code{deviance}, \code{"unscaled"} (default) or \code{"scaled"}.}
+\item{method}{For \code{ranef}, \code{"mode"} (default, empirical-Bayes posterior
+modes) or \code{"mean"} (adaptive Gauss-Hermite posterior means). For
+\code{confint}, \code{"wald"} (default) or \code{"profile"}.}
+
+\item{type}{For \code{residuals}, one of \code{"quantile"}, \code{"response"}, \code{"pearson"},
+\code{"deviance"}, \code{"stdPerr"}, \code{"stdscor"} or \code{"adjvar"}. For \code{deviance},
+\code{"unscaled"} (default) or \code{"scaled"}.}
+
+\item{test}{For \code{anova}, character string specifying the test statistic:
+\code{"Chisq"} (default) or \code{"none"}.}
+
+\item{boundary}{For \code{anova}, logical; when \code{TRUE} (default), applies the
+exact 50:50 chi-bar-squared mixture p-value (\eqn{\frac{1}{2}\chi^2_0 +
+\frac{1}{2}\chi^2_1} when comparing fixed vs. one random effect, or
+\eqn{\frac{1}{2}\chi^2_{q_0} + \frac{1}{2}\chi^2_{q_0+1}} when comparing
+\eqn{q_0} vs. \eqn{q_0 + 1} random effects with identical fixed-effect
+degrees of freedom) instead of the standard \eqn{\chi^2} reference
+distribution.}
+
+\item{scale}{For \code{extractAIC}, unused scale parameter retained for generic
+compatibility.}
+
+\item{k}{For \code{extractAIC}, numeric penalty per parameter (defaults to \code{2}).}
+
+\item{formula.}{For \code{update}, a change to the model formula, following the
+conventions of \code{\link[stats:update.formula]{stats::update.formula()}}.}
+
+\item{evaluate}{For \code{update}, logical; if \code{TRUE} (default) the updated call
+is evaluated and the refitted model returned, otherwise the updated call is
+returned unevaluated.}
 
 \item{nsim}{For \code{simulate}, the number of response vectors to draw.}
 
 \item{seed}{For \code{simulate}, an optional seed, handled as in
-\code{\link[stats:simulate]{stats::simulate()}}: when supplied, the current RNG state is restored on
-exit and the seed is recorded in the \code{"seed"} attribute of the result.}
+\code{\link[stats:simulate]{stats::simulate()}}.}
+
+\item{re.form}{For \code{simulate}, controls how random effects are handled:
+\code{NULL} (default) simulates conditionally on the estimated random effects,
+while \code{NA}, \code{~0} or \code{~-1} simulates unconditionally by drawing fresh
+cluster random effects from \eqn{N_q(0, \hat\Sigma)}.}
 
 \item{postVar}{For \code{ranef}, logical; attach posterior covariances.}
 
-\item{sigma}{For \code{VarCorr}, present only to match the signature of
-\code{\link[nlme:VarCorr]{nlme::VarCorr()}}. A simplex mixed model has no residual scale parameter,
-so the argument rescales nothing; supplying anything other than \code{1} raises
-a warning and is ignored.}
+\item{sigma}{For \code{VarCorr}, present to match the signature of
+\code{\link[nlme:VarCorr]{nlme::VarCorr()}}. Supplying anything other than \code{1} raises a warning and
+is ignored.}
 }
 \value{
-\code{coef}, \code{fitted} and \code{residuals} return numeric vectors; \code{vcov} and
-\code{model.matrix} return matrices; \code{ranef} returns a matrix; \code{VarCorr} returns
-the covariance matrix with \code{stddev}/\code{correlation} attributes; \code{logLik}
-returns a \code{"logLik"} object; \code{deviance} returns a single number; \code{terms}
-returns a \code{"terms"} object; \code{simulate} returns a \code{data.frame} with \code{nsim}
-columns (\code{sim_1}, \code{sim_2}, ...), each of length \code{nobs(object)}.
+\code{coef}, \code{fixef}, \code{fitted} and \code{residuals} return numeric vectors;
+\code{vcov}, \code{confint} and \code{model.matrix} return matrices; \code{ranef} returns a
+matrix; \code{VarCorr} returns the covariance matrix with \code{stddev}/\code{correlation}
+attributes; \code{logLik} returns a \code{"logLik"} object; \code{deviance} returns a
+single number; \code{extractAIC} returns a length-2 numeric vector; \code{anova}
+returns an \code{"anova"} data frame; \code{terms}, \code{formula} and \code{model.frame}
+return the corresponding model-description objects; \code{update} returns a
+refitted \code{"simplex_fast_mixed"} object or unevaluated call; \code{simulate}
+returns a \code{data.frame} with \code{nsim} columns (\code{sim_1}, \code{sim_2}, ...).
 }
 \description{
 Standard extractor methods for objects of class \code{"simplex_fast_mixed"}
 produced by \code{\link[=fastsimplexregmixed]{fastsimplexregmixed()}}.
 
 \describe{
-\item{\code{coef}}{Fixed-effect coefficients (\code{model = "all"}, \code{"mean"} or
-\code{"dispersion"}). \code{"all"} is the mean block followed by the dispersion
-block, whose names carry the \verb{(phi)_} prefix of the parameter vector, so
-that no name repeats; it holds the fixed effects only, not the variance
-components. Aliased coefficients are \code{NA}. Random effects are obtained
-with \code{ranef()}.}
-\item{\code{vcov}}{Covariance matrix of the estimated parameters
-\code{c(beta, gamma, omega)}. Aliased coefficients are not estimated and have
-no row or column.}
+\item{\code{coef}, \code{fixef}}{Fixed-effect coefficients (\code{model = "all"}, \code{"mean"}
+or \code{"dispersion"}). \code{"all"} returns the mean block followed by the
+dispersion block with \verb{(phi)_} prefixes. Aliased coefficients are \code{NA}.
+\code{fixef()} is an alias for \code{coef()} matching \pkg{nlme}/\pkg{lme4}
+conventions. Random effects are obtained with \code{ranef()}.}
+\item{\code{vcov}}{Covariance matrix of the estimable parameters.
+\code{model = "fixed"} (default) returns the fixed-effects block conforming to
+\code{coef()}; \code{model = "all"} returns the full matrix including the packed
+log-Cholesky variance components \code{omega}; \code{"mean"} and \code{"dispersion"}
+return the respective submodel blocks.}
 \item{\code{logLik}}{Maximized marginal log-likelihood, with \code{df} the number of
 estimable parameters (aliased coefficients excluded, variance components
 included) and \code{nobs}.}
@@ -103,35 +166,45 @@ included) and \code{nobs}.}
 \item{\code{ngrps}}{Number of groups.}
 \item{\code{fitted}}{Fitted means (conditional on the empirical-Bayes random
 effects) or fitted dispersions.}
-\item{\code{residuals}}{Quantile (the default; Dunn and Smyth, 1996), response,
-Pearson or deviance residuals, conditional on the empirical-Bayes random
-effects.}
-\item{\code{ranef}}{Empirical-Bayes random-effect modes (a groups-by-\code{q}
-matrix); with \code{postVar = TRUE}, the posterior covariances are attached as
-the \code{"postVar"} attribute.}
+\item{\code{residuals}}{Conditional residuals: \code{"quantile"} (default; Dunn and
+Smyth, 1996), \code{"response"}, \code{"pearson"}, \code{"deviance"}, \code{"stdPerr"},
+\code{"stdscor"} or \code{"adjvar"}.}
+\item{\code{ranef}}{Empirical-Bayes random-effect modes (\code{method = "mode"},
+default) or adaptive Gauss-Hermite posterior means (\code{method = "mean"}),
+returned as a groups-by-\code{q} matrix; with \code{postVar = TRUE}, posterior
+covariances are attached as the \code{"postVar"} attribute.}
 \item{\code{VarCorr}}{The estimated random-effect covariance matrix
 \eqn{\Sigma}, with standard deviations and correlations.}
-\item{\code{confint}}{Wald confidence intervals over the full parameter vector
-\code{c(beta, gamma, omega)}; the rows of aliased coefficients are \code{NA}. Note
-that the intervals for the variance components are on the unconstrained
-log-Cholesky scale, where a Wald interval is defensible; on the variance
-scale it would not be, because the null lies on the boundary.}
-\item{\code{deviance}}{The unscaled deviance \eqn{\sum_i d(y_i;\hat\mu_i)} with
-the simplex unit deviance
-\eqn{d(y;\mu) = (y-\mu)^2 / \{y(1-y)\mu^2(1-\mu)^2\}}, evaluated at the
-fitted means conditional on the empirical-Bayes random effects.
-\code{type = "scaled"} gives \eqn{\sum_i d(y_i;\hat\mu_i)/\hat\phi_i}.}
+\item{\code{confint}}{Wald (\code{method = "wald"}, default) or profile-likelihood
+(\code{method = "profile"}) confidence intervals over the full parameter
+vector \code{c(beta, gamma, omega)} (with variance components on the
+unconstrained log-Cholesky scale).}
+\item{\code{weights}}{Prior observation weights (padded under \code{na.exclude}),
+or \code{NULL} for unweighted fits.}
+\item{\code{deviance}}{The unscaled deviance \eqn{\sum_i d(y_i;\hat\mu_i)}
+(default) or \code{type = "scaled"} (\eqn{\sum_i d(y_i;\hat\mu_i)/\hat\phi_i}),
+evaluated at the conditional fitted means.}
+\item{\code{anova}}{Compares two or more nested \code{"simplex_fast_mixed"} and/or
+\code{"simplex_fast"} fits via marginal likelihood-ratio tests. When
+\code{boundary = TRUE} (default) and a consecutive pair differs solely by
+adding one random effect (unchanged fixed-effect degrees of freedom),
+computes the boundary-adjusted chi-bar-squared p-value of Self and Liang
+(1987) and Stram and Lee (1994).}
+\item{\code{extractAIC}}{Returns \code{c(edf, AIC)} with penalty \code{k} (default \code{2}).}
 \item{\code{model.matrix}}{The mean (\code{model = "mean"}), dispersion
 (\code{"dispersion"}) or random-effects (\code{"random"}) design matrix. Requires
-the fit to have stored the design (\code{x = TRUE}) or the model frame
-(\code{model = TRUE}). The mean and dispersion matrices include any aliased
-columns.}
+\code{x = TRUE} or \code{model = TRUE} at fitting time.}
 \item{\code{terms}}{The \code{"terms"} object of the mean, dispersion or
 random-effects part.}
-\item{\code{simulate}}{Draws \code{nsim} response vectors with \code{\link[=rsimplex]{rsimplex()}} at the
-fitted means and dispersions. The means are CONDITIONAL on the estimated
-random effects, which are held fixed: new clusters are not drawn, so
-this is a parametric bootstrap of the within-cluster noise only.}
+\item{\code{formula}}{Returns the (multi-part) fixed-effects model formula.}
+\item{\code{model.frame}}{Returns the stored model frame (requires
+\code{model = TRUE} at fitting time).}
+\item{\code{update}}{Refits the model with a modified formula and/or arguments,
+preserving the multi-part (\code{|}) \pkg{Formula} structure.}
+\item{\code{simulate}}{Draws \code{nsim} response vectors with \code{\link[=rsimplex]{rsimplex()}}, either
+conditional on the estimated random effects (\code{re.form = NULL}, default)
+or unconditionally by simulating fresh cluster random effects from
+\eqn{N_q(0, \hat\Sigma)} (\code{re.form = NA}, \code{~0} or \code{~-1}).}
 }
 }
 \examples{
@@ -140,16 +213,21 @@ J <- 40; nj <- 8; n <- J * nj
 dat <- data.frame(g = factor(rep(seq_len(J), each = nj)), x1 = rnorm(n))
 b <- rnorm(J, 0, 0.7)[dat$g]
 dat$y <- rsimplex(n, simplex_linkinv(0.3 - 0.6 * dat$x1 + b, "logit"), 1)
+fit0 <- fastsimplexregmixed(y ~ 1, random = ~ 1 | g, data = dat,
+                            nAGQ = 7, n_threads = 1)
 fit <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat,
                            nAGQ = 7, n_threads = 1)
 
 coef(fit)
-coef(fit, "all")
+vcov(fit)
+vcov(fit, model = "all")
 VarCorr(fit)
 head(ranef(fit))
 confint(fit)
+anova(fit0, fit)
 ngrps(fit)
 deviance(fit)
+formula(fit)
 head(model.matrix(fit, "random"))
 head(simulate(fit, nsim = 2, seed = 1))
 }
@@ -157,6 +235,15 @@ head(simulate(fit, nsim = 2, seed = 1))
 Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
 \emph{Journal of Computational and Graphical Statistics}, \strong{5}(3), 236--244.
 \doi{10.1080/10618600.1996.10474708}
+
+Self, S. G. and Liang, K.-Y. (1987). Asymptotic properties of maximum
+likelihood estimators and likelihood ratio tests under nonstandard
+conditions. \emph{Journal of the American Statistical Association}, \strong{82}(398),
+605--610. \doi{10.1080/01621459.1987.10478472}
+
+Stram, D. O. and Lee, J. W. (1994). Variance components testing in the
+longitudinal mixed effects model. \emph{Biometrics}, \strong{50}(4), 1171--1177.
+\doi{10.2307/2533455}
 }
 \seealso{
 \code{\link[=fastsimplexregmixed]{fastsimplexregmixed()}}

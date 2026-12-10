@@ -8,8 +8,7 @@
 }
 \arguments{
 \item{x}{An object of class \code{"VarCorr.simplex_fast_mixed"}, as returned by
-\code{\link[=VarCorr.simplex_fast_mixed]{VarCorr.simplex_fast_mixed()}} -- not a fitted model, but the covariance
-matrix itself, with its \code{stddev}/\code{correlation}/\code{group} attributes.}
+\code{\link[=VarCorr.simplex_fast_mixed]{VarCorr.simplex_fast_mixed()}}.}
 
 \item{digits}{Number of significant digits to display.}
 

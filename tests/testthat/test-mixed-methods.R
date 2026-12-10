@@ -69,9 +69,11 @@ dat_q <- local({
 
 test_that("model.matrix() returns the three design parts", {
   fx <- fastsimplexregmixed(y ~ x1 + f + offset(o) | z1, random = ~ 1 + x1 | g,
-                            data = dat_q, nAGQ = 7L, n_threads = 1L, x = TRUE)
+                            data = dat_q, nAGQ = 7L, n_threads = 1L,
+                            inference = FALSE, x = TRUE)
   fm <- fastsimplexregmixed(y ~ x1 + f + offset(o) | z1, random = ~ 1 + x1 | g,
-                            data = dat_q, nAGQ = 7L, n_threads = 1L)
+                            data = dat_q, nAGQ = 7L, n_threads = 1L,
+                            inference = FALSE)
   n <- nrow(dat_q)
 
   mm <- model.matrix(fx)                       # default is the mean part

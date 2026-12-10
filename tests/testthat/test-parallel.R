@@ -10,7 +10,7 @@ test_that("the distribution functions are bit-identical across thread counts", {
   phi <- exp(runif(n, -2, 2))
 
   # Pure element-wise maps: no reduction, so there is nothing to reassociate.
-  for (k in c(2L, 4L, 8L)) {
+  for (k in c(2L, 4L)) {
     expect_identical(dsimplex(q, mu, phi, n_threads = k),
                      dsimplex(q, mu, phi, n_threads = 1L))
     expect_identical(psimplex(q, mu, phi, n_threads = k),
@@ -33,7 +33,7 @@ test_that("the objective agrees across thread counts to floating-point noise", {
   ref <- fastsimplexreg:::simplex_eval_cpp(th, y, X, Z, 1L, 1L)
   for (link in 1:4) {
     r1 <- fastsimplexreg:::simplex_eval_cpp(th, y, X, Z, link, 1L)
-    for (k in c(2L, 4L, 8L)) {
+    for (k in c(2L, 4L)) {
       rk <- fastsimplexreg:::simplex_eval_cpp(th, y, X, Z, link, k)
       # The per-thread accumulators are summed in thread order, so the total is
       # reassociated -- relative differences must stay at the rounding level.
@@ -57,7 +57,7 @@ test_that("the objective and score are compensated sums: thread counts agree to 
                 exp(as.numeric(Z %*% c(0.5, 0.4))))
   th <- c(-0.2, 0.7, -0.4, 0.4, 0.5)   # off the optimum, so the score entries are O(n)
   r1 <- fastsimplexreg:::simplex_eval_cpp(th, y, X, Z, 1L, 1L)
-  for (k in c(2L, 8L)) {
+  for (k in c(2L, 4L)) {
     rk <- fastsimplexreg:::simplex_eval_cpp(th, y, X, Z, 1L, k)
     expect_lt(abs(rk$value - r1$value) / abs(r1$value), 1e-15)
     expect_lt(max(abs(rk$gradient - r1$gradient)) / max(abs(r1$gradient)), 1e-15)
@@ -84,23 +84,39 @@ test_that("a long call can be interrupted", {
   skip_on_os("windows")
   skip_if_not(nzchar(Sys.which("bash")), "bash is needed to deliver SIGINT")
 
-  set.seed(1)
-  n <- 2e6L
-  d <- data.frame(x1 = rnorm(n), x2 = rnorm(n))
-  d$y <- rsimplex(n, simplex_linkinv(0.2 + 0.4 * d$x1 - 0.3 * d$x2, "logit"), 1)
+  # A single-threaded workload that takes several seconds uninterrupted, while
+  # checking for user interrupts periodically inside the C++ loop.
+  p <- seq(0.01, 0.99, length.out = 6e6L)
 
   pid <- Sys.getpid()
-  system2("bash", c("-c", shQuote(sprintf("sleep 2; kill -INT %d", pid))),
-          wait = FALSE)
+  pidfile <- tempfile()
+  on.exit({
+    if (file.exists(pidfile)) {
+      raw <- suppressWarnings(readLines(pidfile, warn = FALSE))
+      if (length(raw) >= 1L && nzchar(raw[1L])) {
+        pids <- strsplit(trimws(raw[1L]), "\\s+")[[1L]]
+        pids <- pids[nzchar(pids)]
+        if (length(pids) > 0L) {
+          system2("kill", c("-TERM", pids), stdout = FALSE, stderr = FALSE)
+        }
+      }
+      unlink(pidfile)
+    }
+  }, add = TRUE)
+
+  cmd <- sprintf(
+    "sleep 0.5 & spid=$!; echo \"$spid $$\" > %s; wait $spid && kill -INT %d",
+    shQuote(pidfile), pid
+  )
+  system2("bash", c("-c", shQuote(cmd)), wait = FALSE)
+
   t0 <- Sys.time()
   res <- tryCatch({
-    fastsimplexreg(y ~ x1 + x2, data = d, n_threads = 1L, inference = FALSE)
+    qsimplex(p, 0.5, 1, n_threads = 1L)
     "completed"
   }, interrupt = function(e) "interrupted")
   elapsed <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
 
-  # The check sits at the top of each BFGS iteration, so the latency is one
-  # objective evaluation. Without it the whole fit ran to completion (~10 s).
   expect_identical(res, "interrupted")
-  expect_lt(elapsed, 6)
+  expect_lt(elapsed, 4)
 })

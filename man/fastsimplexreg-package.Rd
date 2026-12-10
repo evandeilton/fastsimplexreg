@@ -5,15 +5,20 @@
 \alias{fastsimplexreg-package}
 \title{fastsimplexreg: Fast Simplex Regression with Variable Dispersion}
 \description{
-High-performance maximum-likelihood estimation of simplex regression models
-for continuous proportions in the open interval \eqn{(0, 1)}. The package
-supports separate submodels for the mean and the dispersion through a
-multi-part \link[Formula:Formula]{Formula::Formula} interface (\code{y ~ x1 + x2 | z1 + z2}), four mean
-links (\code{logit}, \code{probit}, \code{cloglog}, \code{neglog}) and a log link for the
-dispersion. The entire numerical hot path -- log-likelihood, analytic score,
-native BFGS optimizer, density, random generation, prediction and link
-inverses -- is implemented in C++ with RcppArmadillo, BLAS/LAPACK and
-optional OpenMP parallelism, so that models scale to large data sets.
+High-performance estimation of simplex regression models for continuous
+proportions on \eqn{(0, 1)} and \eqn{[0, 1]}. Separate submodels for the
+mean and dispersion are specified through a multi-part \link[Formula:Formula]{Formula::Formula}
+interface (\code{y ~ x1 + x2 | z1 + z2}), with five mean links (\code{logit},
+\code{probit}, \code{cloglog}, \code{neglog}/\code{loglog}, \code{cauchit}) and three dispersion
+links (\code{log}, \code{sqrt}, \code{identity}). Supports fixed-effects regression via
+maximum likelihood (ML) or Cox--Reid restricted maximum likelihood (REML),
+two-level mixed-effects models integrated by adaptive Gauss--Hermite
+quadrature (AGHQ), longitudinal score-based generalized estimating equations
+(GEE), and zero-, one- and zero-one-inflated simplex regression models. The
+numerical hot path -- log-likelihood, analytic score, observed and expected
+information matrices, native C++ optimizers, distribution functions,
+prediction, link transformations and diagnostics -- is implemented in C++17
+with RcppArmadillo, BLAS/LAPACK and optional OpenMP parallelism.
 }
 \references{
 Barndorff-Nielsen, O. E. and Jorgensen, B. (1991).
@@ -21,8 +26,11 @@ Some parametric models on the simplex.
 \emph{Journal of Multivariate Analysis}, \strong{39}(1), 106--116.
 \doi{10.1016/0047-259X(91)90008-P}
 
-Jorgensen, B. (1997). \emph{The Theory of Dispersion Models}.
-Chapman & Hall, London.
+Song, P. X.-K., Qiu, Z. and Tan, M. (2004).
+Modelling heterogeneous dispersion in marginal models for longitudinal
+proportional data.
+\emph{Biometrical Journal}, \strong{46}(5), 540--553.
+\doi{10.1002/bimj.200110052}
 
 Zhang, P., Qiu, Z. and Shi, C. (2016).
 simplexreg: An R Package for Regression Analysis of Proportional Data Using
@@ -31,8 +39,10 @@ the Simplex Distribution.
 \doi{10.18637/jss.v071.i11}
 }
 \seealso{
-\code{\link[=fastsimplexreg]{fastsimplexreg()}}, \code{\link[=fastsimplexregmixed]{fastsimplexregmixed()}}, \code{\link[=dsimplex]{dsimplex()}},
-\code{\link[=rsimplex]{rsimplex()}}, \code{\link[=simplex_linkinv]{simplex_linkinv()}}
+\code{\link[=fastsimplexreg]{fastsimplexreg()}}, \code{\link[=fastsimplexreg.fit]{fastsimplexreg.fit()}},
+\code{\link[=fastsimplexregmixed]{fastsimplexregmixed()}}, \code{\link[=fastsimplexgee]{fastsimplexgee()}}, \code{\link[=fastsimplexzois]{fastsimplexzois()}},
+\code{\link[=fastsimplexreg.control]{fastsimplexreg.control()}}, \code{\link[=dsimplex]{dsimplex()}}, \code{\link[=rsimplex]{rsimplex()}},
+\code{\link[=simplex_linkinv]{simplex_linkinv()}}, \code{\link[=simplex_linkfun]{simplex_linkfun()}}
 }
 \author{
 \strong{Maintainer}: José Evandeilton Lopes \email{evandeilton@gmail.com}

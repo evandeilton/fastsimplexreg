@@ -1,15 +1,13 @@
 // simplex_fast.cpp
-// High-performance simplex regression with variable dispersion.
-// Native C++ backend for the fastsimplexreg package. These functions are
-// internal package routines exported to R via // [[Rcpp::export]]; the C++
-// standard (C++17) and OpenMP flags are supplied by src/Makevars, not by
-// Rcpp plugins.
+// High-performance simplex regression with variable dispersion and
+// distribution functions. Native C++17 / OpenMP backend for fastsimplexreg.
 
 // [[Rcpp::depends(RcppArmadillo)]]
 
 #include <RcppArmadillo.h>
 #include "simplex_common.h"
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <algorithm>
 #include <string>
@@ -27,125 +25,119 @@ using Rcpp::Named;
 
 namespace simplex_fast {
 
-// The numeric core (link constants and functions, the per-observation kernel,
-// the EvalResult bundle and the native BFGS driver) lives in simplex_common.h,
-// shared with the mixed-effects backend. This file keeps only the fixed-effects
-// evaluator, the RNG-dependent generator, and the Rcpp-exported wrappers.
+// Precompute log(y * (1 - y)) and 1 / (y * (1 - y)) once per data vector.
+// Entries for y outside (0, 1) are left at zero and rejected by the evaluator.
+inline void make_yv_cache(const vec& y, vec& log_yv, vec& inv_yv,
+                          const int n_threads = 1) {
+  const uword n = y.n_elem;
+  log_yv.set_size(n);
+  inv_yv.set_size(n);
+  const double* yp = y.memptr();
+  double* ly = log_yv.memptr();
+  double* iy = inv_yv.memptr();
+  const int threads = resolve_threads(n_threads, static_cast<std::size_t>(n), 4096);
 
-// Core evaluator of the negative log-likelihood and (optionally) its analytic
-// gradient for the simplex regression model with variable dispersion.
-//
-// For observation i with mean mu_i and dispersion phi_i the simplex
-// log-density is
-//   ld_i = -0.5*(log(2*pi) + log(phi_i))
-//          -1.5*(log(y_i) + log(1 - y_i))
-//          -0.5 * dev_i / phi_i,
-// where the unit deviance is
-//   dev_i = (y_i - mu_i)^2 / [ y_i (1 - y_i) mu_i^2 (1 - mu_i)^2 ].
-// The submodels are g(mu_i) = x_i' beta and log(phi_i) = z_i' gamma.
-//
-// The gradient of the negative log-likelihood is accumulated per observation.
-// For the mean submodel the chain rule gives
-//   d log L / d beta_j = (d log L / d mu) * (d mu / d eta) * x_ij,
-// and for the dispersion submodel, because log(phi) = z' gamma,
-//   d log L / d gamma_j = (d log L / d eta_phi) * z_ij,
-//   with d log L / d eta_phi = -1/2 + dev/(2*phi).
-//
-// The observation loop is optionally parallelized with OpenMP. Only pure C++
-// arithmetic runs inside the parallel region (no R API calls); each thread
-// accumulates into its own private buffers which are reduced afterwards.
-// Precompute log(y) + log(1-y), the part of the simplex log-density that
-// depends only on the data. Entries for y outside the open support are left at
-// zero; evaluate_impl() rejects those observations before ever reading them.
-inline vec make_log_yv(const vec& y) {
-  vec out(y.n_elem, arma::fill::zeros);
-  for (uword i = 0; i < y.n_elem; ++i) {
-    const double yi = y[i];
-    if (yi > 0.0 && yi < 1.0) out[i] = std::log(yi) + std::log(1.0 - yi);
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(threads) schedule(static) if(threads > 1)
+#endif
+  for (uword i = 0; i < n; ++i) {
+    const double yi = yp[i];
+    if (yi > 0.0 && yi < 1.0) {
+      const double v = yi * (1.0 - yi);
+      ly[i] = std::log(v);
+      iy[i] = 1.0 / v;
+    } else {
+      ly[i] = 0.0;
+      iy[i] = 0.0;
+    }
   }
-  return out;
 }
 
-EvalResult evaluate_impl(
+struct EvalHessResult {
+  double nll;
+  vec grad;
+  mat hess;
+  bool valid;
+  int n_saturated = 0;
+};
+
+// Link-templated evaluator of NLL, analytic gradient, and (optionally) either
+// the exact observed Hessian or the exact expected Fisher information.
+// When `row_major` is true, `X_mat` is Xt (p x n) and `Z_mat` is Zt (q x n)
+// so each observation's design rows are contiguous in memory.
+template <int Link>
+EvalHessResult eval_fast_link(
     const vec& theta,
     const vec& y,
-    const mat& X,
-    const mat& Z,
+    const mat& X_mat,
+    const mat& Z_mat,
+    const bool row_major,
     const vec& off_mu,
     const vec& off_phi,
     const vec& log_yv,
-    const int mean_link,
+    const vec& inv_yv,
     const int n_threads,
-    const bool need_grad = true) {
+    const bool need_grad,
+    const bool need_hess,
+    const bool use_fisher,
+    const int disp_link = DISP_LOG,
+    const vec& weights = vec()) {
 
   const uword n = y.n_elem;
-  const uword p = X.n_cols;
-  const uword q = Z.n_cols;
+  const uword p = row_major ? X_mat.n_rows : X_mat.n_cols;
+  const uword q = row_major ? Z_mat.n_rows : Z_mat.n_cols;
   const uword d = p + q;
 
-  // An offset of length 0 means "no offset"; anything else must match n.
-  if (theta.n_elem != d || X.n_rows != n || Z.n_rows != n ||
+  auto fail = [&]() {
+    return EvalHessResult{
+      std::numeric_limits<double>::infinity(),
+      need_grad ? vec(d, arma::fill::zeros) : vec(),
+      need_hess ? mat(d, d, arma::fill::zeros) : mat(),
+      false,
+      0
+    };
+  };
+
+  const uword x_obs = row_major ? X_mat.n_cols : X_mat.n_rows;
+  const uword z_obs = row_major ? Z_mat.n_cols : Z_mat.n_rows;
+  if (theta.n_elem != d || x_obs != n || z_obs != n ||
       (off_mu.n_elem != 0 && off_mu.n_elem != n) ||
-      (off_phi.n_elem != 0 && off_phi.n_elem != n)) {
-    return {std::numeric_limits<double>::infinity(), vec(d, arma::fill::zeros), false};
+      (off_phi.n_elem != 0 && off_phi.n_elem != n) ||
+      (weights.n_elem != 0 && weights.n_elem != n) ||
+      disp_link < DISP_LOG || disp_link > DISP_IDENTITY) {
+    return fail();
   }
 
-  const vec beta = theta.head(p);
-  const vec gamma = theta.tail(q);
-
-  // The two linear predictors are computed INSIDE the parallel region below,
-  // one row at a time, rather than by two BLAS gemv calls here. An offset
-  // shifts eta by a known constant; it carries no parameter, so the score is
-  // unchanged in form -- d log L / d beta_j is still (d log L / d eta) * x_ij.
-  //
-  // Why not BLAS: these gemvs are memory-bound, and a threaded BLAS makes them
-  // slower, not faster. Measured on a 1e6 x 2 matvec, OpenBLAS took 14.9 ms
-  // across 24 threads against 5.4 ms pinned to one -- 2.8x slower FOR being
-  // parallelized. Worse, the gemvs ran serially with respect to our own OpenMP
-  // region, so they became an Amdahl ceiling: at n = 2e6 they were 24% of an
-  // evaluation on one thread but 71% on sixteen, capping total speedup near 2x
-  // while the observation loop itself scaled 7.5x. Folding them into the loop
-  // removes both problems and leaves the package independent of how the user's
-  // BLAS is configured.
+  const double* beta = theta.memptr();
+  const double* gamma = theta.memptr() + p;
+  const double* yp = y.memptr();
+  const double* Xp = X_mat.memptr();
+  const double* Zp = Z_mat.memptr();
+  const double* ly = log_yv.memptr();
+  const double* iy = inv_yv.memptr();
   const bool use_off_mu = (off_mu.n_elem == n);
   const bool use_off_phi = (off_phi.n_elem == n);
+  const bool use_weights = (weights.n_elem == n);
+  const double* omu = use_off_mu ? off_mu.memptr() : nullptr;
+  const double* ophi = use_off_phi ? off_phi.memptr() : nullptr;
+  const double* wp = use_weights ? weights.memptr() : nullptr;
 
-  int threads = 1;
-#ifdef _OPENMP
-  threads = (n_threads > 0) ? n_threads : omp_get_max_threads();
-  threads = std::max(1, threads);
-#else
-  (void)n_threads;
-#endif
+  const bool need_obs_hess = need_hess && !use_fisher;
+  const int threads = resolve_threads(n_threads, static_cast<std::size_t>(n), 1024);
 
-  // Per-thread accumulators to avoid data races; reduced after the region.
-  // The totals are blocked and compensated sums (see two_sum_acc and BLOCK
-  // below), not plain running sums. A plain sum of n = 1e6 terms reaches 8.7e5
-  // and each addition rounds at ~1e-10, so the objective was noisy in theta by
-  // ~1e-8..1e-7. At one thread the line search then could not see the ~4e-10
-  // decrease it was after: the fit stalled at a gradient of 2.7e-2 and took 608
-  // evaluations (19.2 s) against 96 (0.9 s) on eight threads, whose partial
-  // sums are 8x shorter. With this change both take 96 evaluations, and the
-  // objective is identical at 1 and 8 threads.
   std::vector<double> nll_local(static_cast<std::size_t>(threads), 0.0);
   std::vector<double> nll_comp(static_cast<std::size_t>(threads), 0.0);
   std::vector<int> sat_local(static_cast<std::size_t>(threads), 0);
-  std::vector<vec> grad_local, grad_comp, grad_blk;
-  if (need_grad) {
-    grad_local.reserve(static_cast<std::size_t>(threads));
-    grad_comp.reserve(static_cast<std::size_t>(threads));
-    grad_blk.reserve(static_cast<std::size_t>(threads));
-    for (int t = 0; t < threads; ++t) {
-      grad_local.emplace_back(d, arma::fill::zeros);
-      grad_comp.emplace_back(d, arma::fill::zeros);
-      grad_blk.emplace_back(d, arma::fill::zeros);
-    }
-  }
+  std::vector<std::vector<double>> grad_local(static_cast<std::size_t>(threads));
+  std::vector<std::vector<double>> grad_comp(static_cast<std::size_t>(threads));
+  std::vector<std::vector<double>> hbb_local(static_cast<std::size_t>(threads));
+  std::vector<std::vector<double>> hbg_local(static_cast<std::size_t>(threads));
+  std::vector<std::vector<double>> hgg_local(static_cast<std::size_t>(threads));
 
   int invalid = 0;
 
 #ifdef _OPENMP
-  #pragma omp parallel num_threads(threads) reduction(|:invalid)
+  #pragma omp parallel num_threads(threads) reduction(|:invalid) if(threads > 1)
 #endif
   {
     int tid = 0;
@@ -154,15 +146,13 @@ EvalResult evaluate_impl(
 #endif
     double local_nll = 0.0, local_nll_c = 0.0;
     int local_sat = 0;
-    double* gs = need_grad ? grad_local[static_cast<std::size_t>(tid)].memptr() : nullptr;
-    double* gc = need_grad ? grad_comp[static_cast<std::size_t>(tid)].memptr() : nullptr;
-    double* gb = need_grad ? grad_blk[static_cast<std::size_t>(tid)].memptr() : nullptr;
+    std::vector<double> gs(need_grad ? d : 0, 0.0);
+    std::vector<double> gc(need_grad ? d : 0, 0.0);
+    std::vector<double> gb(need_grad ? d : 0, 0.0);
+    std::vector<double> hbb(need_hess ? p * p : 0, 0.0);
+    std::vector<double> hbg(need_obs_hess ? p * q : 0, 0.0);
+    std::vector<double> hgg(need_hess ? q * q : 0, 0.0);
 
-    // Terms go into a short plain block first (<= BLOCK of them, so its partial
-    // sums stay small and its rounding is negligible); only the block totals
-    // enter the compensated thread totals. A TwoSum on every term and component
-    // gave the same accuracy but cost +16% per evaluation at n = 1e6; this costs
-    // nothing measurable (37 ms either way).
     constexpr uword BLOCK = 256;
     double blk_nll = 0.0;
     uword in_blk = 0;
@@ -182,100 +172,183 @@ EvalResult evaluate_impl(
     #pragma omp for schedule(static)
 #endif
     for (uword i = 0; i < n; ++i) {
-      const double yi = y[i];
+      const double yi = yp[i];
       if (!(yi > 0.0 && yi < 1.0) || !std::isfinite(yi)) {
         invalid = 1;
         continue;
       }
 
-      // eta_i = x_i' beta and eta_phi_i = z_i' gamma, accumulated in the same
-      // column order a column-major gemv uses, so the result is bit-identical
-      // to the BLAS call this replaces (verified across n, p and link).
       double eta_mu_i = 0.0;
-      for (uword j = 0; j < p; ++j) eta_mu_i += X(i, j) * beta[j];
-      if (use_off_mu) eta_mu_i += off_mu[i];
       double eta_phi_i = 0.0;
-      for (uword j = 0; j < q; ++j) eta_phi_i += Z(i, j) * gamma[j];
-      if (use_off_phi) eta_phi_i += off_phi[i];
+      const double* xi = nullptr;
+      const double* zi = nullptr;
+      if (row_major) {
+        xi = Xp + i * p;
+        zi = Zp + i * q;
+        for (uword j = 0; j < p; ++j) eta_mu_i += xi[j] * beta[j];
+        for (uword j = 0; j < q; ++j) eta_phi_i += zi[j] * gamma[j];
+      } else {
+        for (uword j = 0; j < p; ++j) eta_mu_i += Xp[j * n + i] * beta[j];
+        for (uword j = 0; j < q; ++j) eta_phi_i += Zp[j * n + i] * gamma[j];
+      }
+      if (use_off_mu) eta_mu_i += omu[i];
+      if (use_off_phi) eta_phi_i += ophi[i];
 
-      double mu = 0.0;
-      double dmu_deta = 0.0;
+      if (!std::isfinite(eta_mu_i) || !std::isfinite(eta_phi_i)) {
+        invalid = 1;
+        continue;
+      }
+
+      double mu = 0.0, dmu = 0.0, d2mu = 0.0;
       bool sat = false;
-      if (!mean_from_eta(eta_mu_i, mean_link, mu, dmu_deta, &sat)) {
+      bool link_ok = false;
+      if (need_obs_hess) {
+        link_ok = mean_deriv2_from_eta_t<Link>(eta_mu_i, mu, dmu, d2mu, &sat);
+      } else {
+        link_ok = mean_from_eta_t<Link>(eta_mu_i, mu, dmu, &sat);
+      }
+      if (!link_ok) {
         invalid = 1;
         continue;
       }
       if (sat) ++local_sat;
 
-      // Dispersion link is log, so phi = exp(eta_phi) is strictly positive.
-      const double phi = safe_exp(eta_phi_i);
-      if (!(phi > 0.0) || !std::isfinite(phi)) {
+      double phi = 0.0, log_phi = 0.0, inv_phi = 0.0;
+      double dphi_over_phi = 0.0, dphi = 0.0, d2phi = 0.0;
+      if (!disp_from_eta(eta_phi_i, disp_link, phi, log_phi, inv_phi,
+                         dphi_over_phi, dphi, d2phi)) {
         invalid = 1;
         continue;
       }
 
-      const double one_y = 1.0 - yi;
-      const double one_mu = 1.0 - mu;
-      const double qmu = mu * one_mu;
+      const double wi = use_weights ? wp[i] : 1.0;
+      const double u = mu * (1.0 - mu);
+      const double inv_u = 1.0 / u;
+      const double inv_u2 = inv_u * inv_u;
       const double diff = yi - mu;
-      const double inv_yvar = 1.0 / (yi * one_y);
-      const double qmu2 = qmu * qmu;
-      // Unit deviance dev = (y-mu)^2 / [y(1-y) (mu(1-mu))^2].
-      const double dev = diff * diff * inv_yvar / qmu2;
+      const double inv_v = iy[i];
+      const double dev = diff * diff * inv_v * inv_u2;
+      const double dev_inv_phi = dev * inv_phi;
 
-      // log(y_i) + log(1-y_i) depends only on the DATA, so it is computed once
-      // per call site rather than on every one of the ~76 objective evaluations
-      // a fit makes. A profile attributed ~20% of a single-threaded fixed-effects
-      // fit to libm's log, and two of the three log calls per observation were
-      // this constant. The arithmetic is unchanged term for term, so the result
-      // is bit-identical -- only the transcendental calls move.
-      const double loglik_i = -0.5 * (LOG_2PI + std::log(phi))
-                            -1.5 * log_yv[i]
-                            -0.5 * dev / phi;
-
+      const double loglik_i = -0.5 * (LOG_2PI + log_phi)
+                            - 1.5 * ly[i]
+                            - 0.5 * dev_inv_phi;
       if (!std::isfinite(loglik_i)) {
         invalid = 1;
         continue;
       }
-      // Accumulate the negative log-likelihood.
-      blk_nll -= loglik_i;
+      blk_nll -= wi * loglik_i;
+
+      double score_mu = 0.0;
+      double score_phi = 0.0;
+      double neg_d2_phi = 0.0;
+      double fisher_phi = 0.0;
+      double dl_dmu = 0.0;
+      double P = 0.0;
+
+      if (need_grad || need_hess) {
+        disp_score_hess(dev, inv_phi, dphi_over_phi, dphi, d2phi, disp_link,
+                        score_phi, neg_d2_phi, fisher_phi);
+      }
+      if (need_grad || need_obs_hess) {
+        const double inv_u3 = inv_u2 * inv_u;
+        P = diff * (mu * mu - 2.0 * mu * yi + yi);
+        dl_dmu = P * inv_v * inv_phi * inv_u3;
+        score_mu = dl_dmu * dmu;
+      }
 
       if (need_grad) {
-        // Analytic score for the mean submodel via the chain rule.
-        // d log L / d mu = (y-mu)(mu^2 - 2*mu*y + y)
-        //                    / { phi * y * (1-y) * [mu*(1-mu)]^3 }.
-        const double score_mu_raw = diff * (mu * mu - 2.0 * mu * yi + yi)
-                                  * inv_yvar / (phi * qmu2 * qmu);
-        // Multiply by dmu/deta to obtain the score with respect to eta_mu.
-        const double score_mu = score_mu_raw * dmu_deta;
-
-        // Score for the dispersion submodel under the log link:
-        // d log L / d eta_phi = -1/2 + dev/(2*phi).
-        const double score_phi = -0.5 + 0.5 * dev / phi;
-
-        // Gradient of the NEGATIVE log-likelihood accumulates -score * design.
-        for (uword j = 0; j < p; ++j) {
-          gb[j] -= X(i, j) * score_mu;
-        }
-        for (uword j = 0; j < q; ++j) {
-          gb[p + j] -= Z(i, j) * score_phi;
+        const double w_smu = wi * score_mu;
+        const double w_sphi = wi * score_phi;
+        if (row_major) {
+          for (uword j = 0; j < p; ++j) gb[j] -= xi[j] * w_smu;
+          for (uword j = 0; j < q; ++j) gb[p + j] -= zi[j] * w_sphi;
+        } else {
+          for (uword j = 0; j < p; ++j) gb[j] -= Xp[j * n + i] * w_smu;
+          for (uword j = 0; j < q; ++j) gb[p + j] -= Zp[j * n + i] * w_sphi;
         }
       }
+
+      if (need_hess) {
+        double w_bb = 0.0;
+        double w_bg = 0.0;
+        double w_gg = 0.0;
+        if (use_fisher) {
+          w_bb = wi * simplex_fisher_eta_mu_fast(dmu, inv_u, inv_phi);
+          w_gg = wi * fisher_phi;
+        } else {
+          const double inv_u4 = inv_u2 * inv_u2;
+          const double Pprime = -3.0 * mu * mu + 6.0 * mu * yi - 2.0 * yi * yi - yi;
+          const double uprime = 1.0 - 2.0 * mu;
+          const double d2l_dmu2 = inv_v * inv_phi * (Pprime * u - 3.0 * P * uprime) * inv_u4;
+          const double d2l_deta2 = d2l_dmu2 * dmu * dmu + dl_dmu * d2mu;
+          w_bb = wi * (-d2l_deta2);
+          w_bg = wi * dphi_over_phi * score_mu;
+          w_gg = wi * neg_d2_phi;
+        }
+
+        if (row_major) {
+          for (uword j = 0; j < p; ++j) {
+            const double w_xj = w_bb * xi[j];
+            double* row_j = hbb.data() + j * p;
+            for (uword k = j; k < p; ++k) row_j[k] += w_xj * xi[k];
+          }
+          if (need_obs_hess) {
+            for (uword j = 0; j < p; ++j) {
+              const double w_xj = w_bg * xi[j];
+              double* row_j = hbg.data() + j * q;
+              for (uword k = 0; k < q; ++k) row_j[k] += w_xj * zi[k];
+            }
+          }
+          for (uword j = 0; j < q; ++j) {
+            const double w_zj = w_gg * zi[j];
+            double* row_j = hgg.data() + j * q;
+            for (uword k = j; k < q; ++k) row_j[k] += w_zj * zi[k];
+          }
+        } else {
+          for (uword j = 0; j < p; ++j) {
+            const double xij = Xp[j * n + i];
+            const double w_xj = w_bb * xij;
+            double* row_j = hbb.data() + j * p;
+            for (uword k = j; k < p; ++k) row_j[k] += w_xj * Xp[k * n + i];
+          }
+          if (need_obs_hess) {
+            for (uword j = 0; j < p; ++j) {
+              const double w_xj = w_bg * Xp[j * n + i];
+              double* row_j = hbg.data() + j * q;
+              for (uword k = 0; k < q; ++k) row_j[k] += w_xj * Zp[k * n + i];
+            }
+          }
+          for (uword j = 0; j < q; ++j) {
+            const double zij = Zp[j * n + i];
+            const double w_zj = w_gg * zij;
+            double* row_j = hgg.data() + j * q;
+            for (uword k = j; k < q; ++k) row_j[k] += w_zj * Zp[k * n + i];
+          }
+        }
+      }
+
       if (++in_blk == BLOCK) flush_block();
     }
     flush_block();
 
-    nll_local[static_cast<std::size_t>(tid)] = local_nll;
-    nll_comp[static_cast<std::size_t>(tid)] = local_nll_c;
-    sat_local[static_cast<std::size_t>(tid)] = local_sat;
+    const std::size_t utid = static_cast<std::size_t>(tid);
+    nll_local[utid] = local_nll;
+    nll_comp[utid] = local_nll_c;
+    sat_local[utid] = local_sat;
+    if (need_grad) {
+      grad_local[utid] = std::move(gs);
+      grad_comp[utid] = std::move(gc);
+    }
+    if (need_hess) {
+      hbb_local[utid] = std::move(hbb);
+      if (need_obs_hess) hbg_local[utid] = std::move(hbg);
+      hgg_local[utid] = std::move(hgg);
+    }
   }
 
-  if (invalid != 0) {
-    return {std::numeric_limits<double>::infinity(), vec(d, arma::fill::zeros), false};
-  }
+  if (invalid != 0) return fail();
 
-  // Cross-thread reduction, compensated as well: thread partials are summed
-  // with two_sum_acc and every thread's own error term is added at the end.
   double nll = 0.0, nll_c = 0.0;
   for (std::size_t t = 0; t < nll_local.size(); ++t) {
     two_sum_acc(nll, nll_c, nll_local[t]);
@@ -286,10 +359,12 @@ EvalResult evaluate_impl(
   int n_saturated = 0;
   for (const int value : sat_local) n_saturated += value;
 
-  vec grad(d, arma::fill::zeros);
+  vec grad;
   if (need_grad) {
+    grad.zeros(d);
     vec grad_c(d, arma::fill::zeros);
     for (std::size_t t = 0; t < grad_local.size(); ++t) {
+      if (grad_local[t].empty()) continue;
       for (uword j = 0; j < d; ++j) {
         two_sum_acc(grad[j], grad_c[j], grad_local[t][j]);
         grad_c[j] += grad_comp[t][j];
@@ -298,159 +373,157 @@ EvalResult evaluate_impl(
     grad += grad_c;
   }
 
-  // Only loglik_i is checked per observation, but the score can still overflow
-  // (e.g. 0 * Inf where the mean is clamped and phi is tiny, which gave a NaN
-  // gradient with valid = TRUE). A non-finite term never becomes finite by
-  // addition, so one check on the totals rejects the point like any other
-  // invalid one and the line search simply backs off.
-  if (!std::isfinite(nll) || (need_grad && !grad.is_finite())) {
-    return {std::numeric_limits<double>::infinity(), vec(d, arma::fill::zeros), false};
+  mat hess;
+  if (need_hess) {
+    hess.zeros(d, d);
+    for (std::size_t t = 0; t < hbb_local.size(); ++t) {
+      if (hbb_local[t].empty()) continue;
+      const auto& hb = hbb_local[t];
+      for (uword j = 0; j < p; ++j) {
+        for (uword k = j; k < p; ++k) {
+          hess(j, k) += hb[j * p + k];
+        }
+      }
+      if (need_obs_hess && !hbg_local[t].empty()) {
+        const auto& hc = hbg_local[t];
+        for (uword j = 0; j < p; ++j) {
+          for (uword k = 0; k < q; ++k) {
+            hess(j, p + k) += hc[j * q + k];
+          }
+        }
+      }
+      if (!hgg_local[t].empty()) {
+        const auto& hg = hgg_local[t];
+        for (uword j = 0; j < q; ++j) {
+          for (uword k = j; k < q; ++k) {
+            hess(p + j, p + k) += hg[j * q + k];
+          }
+        }
+      }
+    }
+    // Symmetrize from upper triangle.
+    for (uword j = 0; j < d; ++j) {
+      for (uword k = j + 1; k < d; ++k) {
+        hess(k, j) = hess(j, k);
+      }
+    }
   }
 
-  return {nll, std::move(grad), true, n_saturated};
+  if (!std::isfinite(nll) ||
+      (need_grad && !grad.is_finite()) ||
+      (need_hess && !hess.is_finite())) {
+    return fail();
+  }
+
+  return EvalHessResult{nll, std::move(grad), std::move(hess), true, n_saturated};
 }
 
-// Draw a single inverse-Gaussian variate by the Michael-Schucany-Haas
-// algorithm. A chi-squared(1) draw z produces a candidate root x; with the
-// acceptance probability mean/(mean + x) the smaller root is kept, otherwise
-// the reflected root mean^2/x is returned. This calls R's RNG and therefore
-// must run in serial code only.
+inline EvalHessResult eval_fast(
+    const vec& theta,
+    const vec& y,
+    const mat& X_mat,
+    const mat& Z_mat,
+    const bool row_major,
+    const vec& off_mu,
+    const vec& off_phi,
+    const vec& log_yv,
+    const vec& inv_yv,
+    const int mean_link,
+    const int n_threads,
+    const bool need_grad,
+    const bool need_hess,
+    const bool use_fisher,
+    const int disp_link = DISP_LOG,
+    const vec& weights = vec()) {
+
+  switch (mean_link) {
+    case LOGIT:
+      return eval_fast_link<LOGIT>(theta, y, X_mat, Z_mat, row_major, off_mu, off_phi,
+                                   log_yv, inv_yv, n_threads, need_grad, need_hess,
+                                   use_fisher, disp_link, weights);
+    case PROBIT:
+      return eval_fast_link<PROBIT>(theta, y, X_mat, Z_mat, row_major, off_mu, off_phi,
+                                    log_yv, inv_yv, n_threads, need_grad, need_hess,
+                                    use_fisher, disp_link, weights);
+    case CLOGLOG:
+      return eval_fast_link<CLOGLOG>(theta, y, X_mat, Z_mat, row_major, off_mu, off_phi,
+                                     log_yv, inv_yv, n_threads, need_grad, need_hess,
+                                     use_fisher, disp_link, weights);
+    case NEGLOG:
+      return eval_fast_link<NEGLOG>(theta, y, X_mat, Z_mat, row_major, off_mu, off_phi,
+                                    log_yv, inv_yv, n_threads, need_grad, need_hess,
+                                    use_fisher, disp_link, weights);
+    case CAUCHIT:
+      return eval_fast_link<CAUCHIT>(theta, y, X_mat, Z_mat, row_major, off_mu, off_phi,
+                                     log_yv, inv_yv, n_threads, need_grad, need_hess,
+                                     use_fisher, disp_link, weights);
+    default: {
+      const uword d = theta.n_elem;
+      return EvalHessResult{
+        std::numeric_limits<double>::infinity(),
+        need_grad ? vec(d, arma::fill::zeros) : vec(),
+        need_hess ? mat(d, d, arma::fill::zeros) : mat(),
+        false,
+        0
+      };
+    }
+  }
+}
+
+// Cancellation-free inverse-Gaussian draw via the Michael-Schucany-Haas
+// transformation. Writes r = 1 + w/2 + sqrt(w(1 + w/4)) with w = mean*tau*z
+// so the smaller root x = mean / r and acceptance probability r / (r + 1)
+// never suffer catastrophic cancellation even at extreme tau.
+// Calls R's RNG and must run in serial code only.
 inline double inv_gaussian_one(const double mean, const double tau) {
-  // Parameterization inherited from the simplex-regression mixture generator.
-  const double z = R::rchisq(1.0);
-  const double root = std::sqrt(4.0 * mean * z / tau + (mean * z) * (mean * z));
-  double x = mean + 0.5 * mean * mean * tau * z - 0.5 * mean * tau * root;
-  x = std::max(x, std::numeric_limits<double>::min());
-  if (R::runif(0.0, 1.0) > mean / (mean + x)) {
-    x = mean * mean / x;
+  const double z_norm = R::norm_rand();
+  const double z = z_norm * z_norm;
+  const double w = mean * tau * z;
+  const double r = (w > 1e150)
+      ? (1.0 + w)
+      : (1.0 + 0.5 * w + std::sqrt(w * (1.0 + 0.25 * w)));
+  double x = mean / r;
+  const double p_small = std::isfinite(r) ? (r / (r + 1.0)) : 1.0;
+  if (R::unif_rand() > p_small) {
+    x = mean * r;
   }
   return x;
 }
 
-constexpr double HALF_LOG_2PI = 0.5 * LOG_2PI;
-constexpr double LOG_2 = 0.693147180559945309417232121458;
-
-// log(1 - exp(x)) for x < 0, switching form at -log(2) so that neither a tiny
-// nor an O(1) exp(x) loses digits (Maechler, 2012).
-inline double log1mexp(const double x) noexcept {
-  return (x > -LOG_2) ? std::log(-std::expm1(x)) : std::log1p(-std::exp(x));
-}
-
-// log of the Mills ratio m(x) = Phi(-x) / phi(x) for x >= 0, with m(Inf) -> 1/x.
-//
-// Below x = 3 the direct form log Phi(-x) + x^2/2 + log sqrt(2 pi) is accurate
-// to ~1e-15 relative in m (measured up to 1.1e-15 on [2, 3), 5e-16 below 2).
-// Above it the rounding of log Phi(-x) itself (|log Phi| ~ x^2/2)
-// grows to ~2e-15 at x = 6 and worse beyond, so the Laplace continued fraction
-//   m(x) = 1 / (x + 1/(x + 2/(x + 3/(x + ...)))) = 1 / t_0,
-//   t_k = x + (k+1)/t_{k+1},
-// is evaluated backward instead. The tail is started at the fixed point of
-// t = x + (n+1)/t rather than at x, which saves ~30% of the terms; the depth n
-// per band is the smallest tested one plus 2, and reproduces a 20000-term
-// evaluation to <= 1.5 ulp on a dense grid over [3, 1e8]. For x > 1e8,
-// m(x) = 1/x (1 - 1/x^2 + ...) is 1/x to 1e-16 (and Inf gives -Inf).
-inline double log_mills(const double x) noexcept {
-  if (x < 3.0) return R::pnorm(-x, 0.0, 1.0, 1, 1) + 0.5 * x * x + HALF_LOG_2PI;
-  if (x > 1e8) return -std::log(x);
-  const int n = (x < 3.5) ? 38 : (x < 4.0) ? 31 : (x < 5.0) ? 26 : (x < 6.0) ? 20
-              : (x < 8.0) ? 17 : (x < 10.0) ? 13 : (x < 15.0) ? 11 : (x < 20.0) ? 9
-              : (x < 30.0) ? 8 : (x < 50.0) ? 6 : 5;
-  double t = 0.5 * (x + std::sqrt(x * x + 4.0 * (n + 1)));
-  for (int k = n; k >= 1; --k) t = x + k / t;
-  return -std::log(t);
-}
-
-// log of one tail of the simplex distribution, in CLOSED FORM.
-//
-// Writing X = Y/(1-Y) maps the simplex onto the odds scale, where its density
-// is the mixture (1-mu) f_IG(x) + mu * (size-biased f_IG)(x) with an inverse
-// Gaussian of mean mu/(1-mu) and shape 1/(phi (1-mu)^2). Both pieces integrate
-// in closed form, and after collecting terms
-//
-//   F(y; mu, phi) = Phi(a) + (1 - 2 mu) exp(k) Phi(b),
-//     a = (y - mu) / s,    b = -(y + mu - 2 y mu) / s,
-//     s = mu(1-mu) sqrt(phi y (1-y)),    k = 2 / (phi mu (1-mu)).
-//
-// Forming exp(k) overflows already at k = 800, and k + log Phi(b) subtracts two
-// numbers of size k, so for tiny mu (k ~ 1e8) it carries an absolute error of
-// ~1e-8 or worse. Neither is necessary. With A = y(1-mu) and B = mu(1-y) one has
-// a = (A-B)/s, b = -(A+B)/s and (A+B)^2 - (A-B)^2 = 4AB = 4 mu(1-mu) y(1-y), so
-//
-//   k - b^2/2 = -a^2/2    EXACTLY,
-//
-// and with beta = -b > 0 and the Mills ratio m(x) = Phi(-x)/phi(x)
-//
-//   exp(k) Phi(b) = exp(-a^2/2) m(beta) / sqrt(2 pi) = phi(a) m(beta),
-//   F = Phi(a) + (1 - 2 mu) phi(a) m(beta).
-//
-// Nothing of size k is ever formed. For a < 0 the identity Phi(a) = phi(a) m(-a)
-// also makes the ratio of the two terms a pure difference of log Mills ratios,
-// d = log|c| + log m(beta) - log m(-a), in which the a^2/2 terms cancel exactly.
-//
-// The arguments are the quantities that enter, supplied by the caller so that no
-// "1 - x" is ever formed from a rounded complement: u = mu(1-mu), v = y(1-y),
-// A, B as above, diff = y - mu, c = 1 - 2 mu. The upper tail is the exact
-// reflection S(y; mu) = F(1-y; 1-mu) (the unit deviance satisfies
-// d(y; mu) = d(1-y; 1-mu)), which merely swaps A and B and flips the signs of
-// diff and c -- so a tiny mu is never converted into mu' = 1 - mu ~ 1, where the
-// complement 1 - mu' would keep only ~16 - log10(1/mu) digits.
-//
-// Remaining limit: for mu > 1/2 and a < 0 the result is log Phi(a) + log(1 - r)
-// with r = |c| m(beta)/m(-a) < 1, and 1 - r is a genuine cancellation when
-// k = 2 / (phi mu (1-mu)) is small, i.e. phi mu (1-mu) is not small. Measured
-// against a 140-digit evaluation, the relative error of log T is about 1e-16/k
-// at worst: 1e-14 at mu = 0.999, phi = 1e6 (k = 2e-3) and 4e-10 at
-// mu = 1 - 1e-10, phi = 1e20 (k = 2e-10), but 4e-16 at phi = 1 for any mu. The
-// value stays finite and in [0, 1], and is -Inf only if rounding makes r >= 1.
-//
-// Measured: F + S = 1 to 2.2e-16 for mu from 1e-12 to 1 - 1e-12 (the previous
-// code: 1 at mu = 1e-8), and both tails match a quadrature of the density to
-// 2e-15 down to mu = 1e-10.
+// Pure C++ thread-safe log of one tail of the simplex distribution in closed form.
 inline double simplex_logtail_core(const double u, const double v,
                                    const double A, const double B,
                                    const double diff, const double c,
                                    const double phi) noexcept {
   constexpr double NINF = -std::numeric_limits<double>::infinity();
   const double s = u * std::sqrt(phi * v);
-  // Degenerate (s underflows or overflows): the distribution is a point mass.
   if (!(s > 0.0) || !std::isfinite(s)) return (diff >= 0.0) ? 0.0 : NINF;
   const double a = diff / s;
   if (!std::isfinite(a)) return (a > 0.0) ? 0.0 : NINF;
-  const double t1 = R::pnorm(a, 0.0, 1.0, 1, 1);          // log Phi(a)
-  if (c == 0.0) return t1;                                // mu = 1/2: the term vanishes
+
+  double lm_neg_a = 0.0;
+  const double t1 = log_phi_cdf_cpp(a, a < 0.0 ? &lm_neg_a : nullptr);
+  if (c == 0.0) return t1;
 
   const double lc = std::log(std::fabs(c));
-  const double lmb = log_mills((A + B) / s);              // log m(beta); -Inf if beta = Inf
+  const double lmb = log_mills_cpp((A + B) / s);
   if (a >= 0.0) {
-    // Phi(a) >= 1/2 dominates, so work with the log of the second term directly.
     const double lt2 = lc - 0.5 * a * a - HALF_LOG_2PI + lmb;
-    if (c > 0.0) {                                        // mu < 1/2: log-sum-exp
+    if (c > 0.0) {
       const double m = std::max(t1, lt2);
       return m + std::log(std::exp(t1 - m) + std::exp(lt2 - m));
     }
-    // mu > 1/2: log-difference-exp. t1 dominates in exact arithmetic; if rounding
-    // says otherwise the true value has underflowed to zero.
     if (lt2 >= t1) return NINF;
-    return t1 + log1mexp(lt2 - t1);
+    return t1 + fast_log1mexp(lt2 - t1);
   }
-  // a < 0: factor Phi(a) out; the a^2/2 terms of the two pieces cancel exactly.
-  const double d = lc + lmb - log_mills(-a);
-  if (c > 0.0) return t1 + std::log1p(std::exp(d));       // mu < 1/2
-  if (d >= 0.0) return NINF;                              // mu > 1/2, rounding
-  return t1 + log1mexp(d);
+  const double d = lc + lmb - lm_neg_a;
+  if (c > 0.0) return t1 + std::log1p(std::exp(d));
+  if (d >= 0.0) return NINF;
+  return t1 + fast_log1mexp(d);
 }
 
-// log of ONE tail at a single point: lower = TRUE gives log P(Y <= q) and
-// FALSE gives log P(Y > q). Each tail is evaluated directly, never as
-// log(1 - other) while it is the small one, so it keeps full relative accuracy
-// in its own far tail.
-//
-// A tail above 1/2 is the exception, in the other direction: its log is a few
-// 1e-16 from 0 at best, so the log of a sum (or of Phi(a)(1 + x)) cannot resolve
-// log T = -1e-20, and the result would be wrong by O(1). There the exact
-// complement is used instead, log T = log(1 - exp(log T_other)), with the OTHER
-// tail (< 1/2, so accurate in a relative sense) from the same closed form.
-// T + T_other = 1 holds for both tails and either side of mu = 1/2.
+// Pure C++ log of one tail at a single point: lower = true gives log P(Y <= q)
+// and lower = false gives log P(Y > q).
 inline double simplex_logtail_one(const double q, const double mu, const double phi,
                                   const bool lower) noexcept {
   constexpr double NINF = -std::numeric_limits<double>::infinity();
@@ -460,62 +533,41 @@ inline double simplex_logtail_one(const double q, const double mu, const double 
   const double u = mu * mubar, v = q * qbar;
   const double A = q * mubar, B = mu * qbar;
   const double diff = q - mu, c = 1.0 - 2.0 * mu;
-  // Upper tail: reflection (y, mu) -> (1-y, 1-mu), i.e. A <-> B, diff -> -diff, c -> -c.
   auto tail = [&](const bool lw) {
     return lw ? simplex_logtail_core(u, v, A, B, diff, c, phi)
               : simplex_logtail_core(u, v, B, A, -diff, -c, phi);
   };
   double lt = tail(lower);
   if (lt > -LOG_2) {
-    // lo == 0 only for a point mass at q == mu, where the direct value stands.
     const double lo = tail(!lower);
     if (lo < 0.0) {
-      lt = log1mexp(lo);
-      if (lt == 0.0) lt = 0.0;                  // log1mexp(-Inf) = -0 -> +0
+      lt = fast_log1mexp(lo);
+      if (lt == 0.0) lt = 0.0;
     }
   }
-  return (lt > 0.0) ? 0.0 : lt;                 // a log probability is <= 0; trim rounding
+  return (lt > 0.0) ? 0.0 : lt;
 }
 
-// Simplex quantile from the log of a tail probability, by safeguarded
-// Newton-bisection (Press et al., "rtsafe"): a Newton step is taken only when
-// it stays inside the current bracket and halves the step, otherwise the method
-// bisects. Bisection alone would converge; the Newton steps cut the number of
-// (expensive) CDF evaluations to roughly a dozen.
-//
-// The equation solved is  log T(y) - lp = 0,  T the requested tail, so that
-// probabilities down to 1e-300 (any lp <= 0, which is how log.p = TRUE arrives)
-// stay exact, and the upper tail is solved in y itself -- never as 1 - q(1-mu) --
-// so a tiny quantile keeps its relative precision. The derivative of log T is
-// +-f/T. A probability above 1/2 is solved on the opposite tail with
-// log(1 - p), which is exact for p near 1 (p = 1 - 1e-12 would otherwise be
-// pinned to 1e-4 relative accuracy by log F = -1e-12).
-//
-// The step test is RELATIVE (10 eps * y): an absolute 1e-15 is about one
-// standard deviation when mu ~ 1e-10, where sd = sqrt(phi mu^3) ~ 1e-15.
+// Simplex quantile from the log of a tail probability via safeguarded
+// Newton-bisection.
 inline double simplex_quantile_one(double lp, const double mu, const double phi,
                                    bool lower) noexcept {
   if (!(lp > -std::numeric_limits<double>::infinity())) return lower ? 0.0 : 1.0;
   if (!(lp < 0.0)) return lower ? 1.0 : 0.0;
-  if (lp > -LOG_2) { lp = log1mexp(lp); lower = !lower; }
+  if (lp > -LOG_2) { lp = fast_log1mexp(lp); lower = !lower; }
 
   constexpr double TOL = 10.0 * std::numeric_limits<double>::epsilon();
   double lo = 0.0, hi = 1.0;
   double y = mu;
   double dy_old = 1.0, dy = 1.0;
 
-  // Verified for phi <= 1e6, mu in [1e-14, 1 - 1e-12] and log p >= -1e4. Beyond
-  // that (phi >= 1e56, mu <= 1e-200, |log p| >= 1e17) the cap below can be hit
-  // and the last iterate is returned without a warning.
   for (int it = 0; it < 200; ++it) {
     const double lt = simplex_logtail_one(y, mu, phi, lower);
-    const double g = lt - lp;                    // zero at the root
+    const double g = lt - lp;
     if (std::isnan(g)) return std::numeric_limits<double>::quiet_NaN();
     if (g == 0.0) return y;
-    // g > 0: the lower tail is too large (y too big) or the upper one is (y too small).
     if ((g > 0.0) == lower) hi = y; else lo = y;
 
-    // d g / d y = +-f/T, the hazard-type ratio of density to tail probability.
     const double r = std::exp(simplex_logpdf(y, mu, phi) - lt);
     const double dg = lower ? r : -r;
 
@@ -541,16 +593,6 @@ inline double simplex_quantile_one(double lp, const double mu, const double phi,
 
 
 // Fast simplex density in C++.
-// Follows the base-R d*() contract exactly:
-//   * NA / NaN in any argument propagates (NA wins over NaN, via the standard
-//     `x + mu + phi` idiom used throughout R's own d*() sources);
-//   * an out-of-domain mu or phi yields NaN and is counted, so the R wrapper can
-//     raise the canonical "NaNs produced" warning;
-//   * x outside the open support (0, 1) yields 0 (or -Inf on the log scale),
-//     which is a genuine density value, not a missing one;
-//   * x, mu and phi are recycled to their common maximum length.
-// The per-observation loop is optionally parallelized with OpenMP; it touches no
-// R API state and is therefore thread-safe.
 // [[Rcpp::export]]
 Rcpp::NumericVector dsimplex_cpp(
     const Rcpp::NumericVector& y,
@@ -564,63 +606,129 @@ Rcpp::NumericVector dsimplex_cpp(
   const R_xlen_t n = std::max(ny, std::max(nm, np));
 
   Rcpp::NumericVector out(n);
-  int threads = 1;
-#ifdef _OPENMP
-  threads = (n_threads > 0) ? n_threads : omp_get_max_threads();
-  threads = std::max(1, threads);
-#else
-  (void)n_threads;
-#endif
+  const double* yp = y.begin();
+  const double* mp = mu.begin();
+  const double* pp = phi.begin();
+  double* outp = out.begin();
 
-  int n_bad = 0;
-  // Chunked so that an interrupt check can sit BETWEEN parallel regions --
-  // Rcpp::checkUserInterrupt() throws, so it must never be called from inside
-  // one. 65536 elements is ~0.10 s of work for the slowest of these kernels
-  // (qsimplex, measured at 1.58 us/element single-threaded), which bounds the
-  // interrupt latency, while libgomp's region-entry cost of a few microseconds
-  // is under 0.01% of a chunk. n_bad becomes a sum of partial reductions, which
-  // is an integer count, so nothing numerical changes.
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 4096);
+  constexpr double QNAN = std::numeric_limits<double>::quiet_NaN();
+  constexpr double NINF = -std::numeric_limits<double>::infinity();
+  int any_bad = 0;
   constexpr R_xlen_t CHUNK = 1 << 16;
-  for (R_xlen_t base = 0; base < n; base += CHUNK) {
-    Rcpp::checkUserInterrupt();
-    const R_xlen_t hi = std::min(n, base + CHUNK);
-#ifdef _OPENMP
-  #pragma omp parallel for num_threads(threads) schedule(static) reduction(+:n_bad)
-#endif
-    for (R_xlen_t i = base; i < hi; ++i) {
-    const double yi = y[i % ny];
-    const double mui = mu[i % nm];
-    const double phii = phi[i % np];
 
-    if (ISNAN(yi) || ISNAN(mui) || ISNAN(phii)) {
-      out[i] = yi + mui + phii;        // propagates NA, else NaN
-      continue;
+  if (nm == 1 && np == 1) {
+    const double m0 = mp[0];
+    const double p0 = pp[0];
+    const bool mp_nan = std::isnan(m0) || std::isnan(p0);
+    const bool mp_bad = !mp_nan && (!(m0 > 0.0 && m0 < 1.0) || !(p0 > 0.0) ||
+                                    !std::isfinite(m0) || !std::isfinite(p0));
+    if (mp_nan) {
+      for (R_xlen_t i = 0; i < n; ++i) outp[i] = yp[i] + m0 + p0;
+    } else if (mp_bad) {
+      for (R_xlen_t i = 0; i < n; ++i) {
+        const double yi = yp[i];
+        if (std::isnan(yi)) {
+          outp[i] = yi + m0 + p0;
+        } else {
+          outp[i] = QNAN;
+          any_bad = 1;
+        }
+      }
+    } else {
+      const double c0 = -0.5 * (simplex_fast::LOG_2PI + std::log(p0));
+      const double u = m0 * (1.0 - m0);
+      const double inv_2phi_u2 = 0.5 / (p0 * u * u);
+      for (R_xlen_t base = 0; base < n; base += CHUNK) {
+        Rcpp::checkUserInterrupt();
+        const R_xlen_t hi = std::min(n, base + CHUNK);
+#ifdef _OPENMP
+        #pragma omp parallel for num_threads(threads) schedule(static) if(threads > 1)
+#endif
+        for (R_xlen_t i = base; i < hi; ++i) {
+          const double yi = yp[i];
+          if (std::isnan(yi)) {
+            outp[i] = yi + m0 + p0;
+            continue;
+          }
+          if (!(yi > 0.0 && yi < 1.0)) {
+            outp[i] = log ? NINF : 0.0;
+            continue;
+          }
+          const double v = yi * (1.0 - yi);
+          const double diff = yi - m0;
+          const double ld = c0 - 1.5 * std::log(v) - (diff * diff / v) * inv_2phi_u2;
+          outp[i] = log ? ld : std::exp(ld);
+        }
+      }
     }
-    if (!(mui > 0.0 && mui < 1.0) || !(phii > 0.0) ||
-        !R_FINITE(mui) || !R_FINITE(phii)) {
-      out[i] = R_NaN;                  // invalid parameter, R convention
-      ++n_bad;
-      continue;
+  } else if (ny == n && nm == n && np == n) {
+    for (R_xlen_t base = 0; base < n; base += CHUNK) {
+      Rcpp::checkUserInterrupt();
+      const R_xlen_t hi = std::min(n, base + CHUNK);
+#ifdef _OPENMP
+      #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:any_bad) if(threads > 1)
+#endif
+      for (R_xlen_t i = base; i < hi; ++i) {
+        const double yi = yp[i];
+        const double mui = mp[i];
+        const double phii = pp[i];
+        if (std::isnan(yi) || std::isnan(mui) || std::isnan(phii)) {
+          outp[i] = yi + mui + phii;
+          continue;
+        }
+        if (!(mui > 0.0 && mui < 1.0) || !(phii > 0.0) ||
+            !std::isfinite(mui) || !std::isfinite(phii)) {
+          outp[i] = QNAN;
+          any_bad = 1;
+          continue;
+        }
+        if (!(yi > 0.0 && yi < 1.0)) {
+          outp[i] = log ? NINF : 0.0;
+          continue;
+        }
+        const double ld = simplex_fast::simplex_logpdf(yi, mui, phii);
+        outp[i] = log ? ld : std::exp(ld);
+      }
     }
-    if (!(yi > 0.0 && yi < 1.0)) {
-      out[i] = log ? R_NegInf : 0.0;   // outside the support: density is zero
-      continue;
-    }
-    const double ld = simplex_fast::simplex_logpdf(yi, mui, phii);
-    out[i] = log ? ld : std::exp(ld);
+  } else {
+    for (R_xlen_t base = 0; base < n; base += CHUNK) {
+      Rcpp::checkUserInterrupt();
+      const R_xlen_t hi = std::min(n, base + CHUNK);
+#ifdef _OPENMP
+      #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:any_bad) if(threads > 1)
+#endif
+      for (R_xlen_t i = base; i < hi; ++i) {
+        const double yi = yp[i % ny];
+        const double mui = mp[i % nm];
+        const double phii = pp[i % np];
+        if (std::isnan(yi) || std::isnan(mui) || std::isnan(phii)) {
+          outp[i] = yi + mui + phii;
+          continue;
+        }
+        if (!(mui > 0.0 && mui < 1.0) || !(phii > 0.0) ||
+            !std::isfinite(mui) || !std::isfinite(phii)) {
+          outp[i] = QNAN;
+          any_bad = 1;
+          continue;
+        }
+        if (!(yi > 0.0 && yi < 1.0)) {
+          outp[i] = log ? NINF : 0.0;
+          continue;
+        }
+        const double ld = simplex_fast::simplex_logpdf(yi, mui, phii);
+        outp[i] = log ? ld : std::exp(ld);
+      }
     }
   }
 
-  out.attr("n_invalid_par") = n_bad;
+  out.attr("n_invalid_par") = any_bad;
   return out;
 }
 
 
 // Simplex distribution function in C++.
-// Evaluated from the closed form in simplex_logtail_core(); log_p is computed on
-// the log scale throughout rather than as log() of a linear value. Argument
-// conventions follow base R's p*(): `lower_tail` and `log_p` are honored,
-// NA/NaN propagate, and invalid parameters give NaN.
 // [[Rcpp::export]]
 Rcpp::NumericVector psimplex_cpp(
     const Rcpp::NumericVector& q,
@@ -635,62 +743,111 @@ Rcpp::NumericVector psimplex_cpp(
   const R_xlen_t n = std::max(nq, std::max(nm, np));
 
   Rcpp::NumericVector out(n);
-  int threads = 1;
-#ifdef _OPENMP
-  threads = (n_threads > 0) ? n_threads : omp_get_max_threads();
-  threads = std::max(1, threads);
-#else
-  (void)n_threads;
-#endif
+  const double* qp = q.begin();
+  const double* mp = mu.begin();
+  const double* pp = phi.begin();
+  double* outp = out.begin();
 
-  int n_bad = 0;
-  // Chunked so that an interrupt check can sit BETWEEN parallel regions --
-  // Rcpp::checkUserInterrupt() throws, so it must never be called from inside
-  // one. 65536 elements is ~0.10 s of work for the slowest of these kernels
-  // (qsimplex, measured at 1.58 us/element single-threaded), which bounds the
-  // interrupt latency, while libgomp's region-entry cost of a few microseconds
-  // is under 0.01% of a chunk. n_bad becomes a sum of partial reductions, which
-  // is an integer count, so nothing numerical changes.
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 1024);
+  constexpr double QNAN = std::numeric_limits<double>::quiet_NaN();
+  int any_bad = 0;
   constexpr R_xlen_t CHUNK = 1 << 16;
-  for (R_xlen_t base = 0; base < n; base += CHUNK) {
-    Rcpp::checkUserInterrupt();
-    const R_xlen_t hi = std::min(n, base + CHUNK);
-#ifdef _OPENMP
-  #pragma omp parallel for num_threads(threads) schedule(static) reduction(+:n_bad)
-#endif
-    for (R_xlen_t i = base; i < hi; ++i) {
-    const double qi = q[i % nq];
-    const double mui = mu[i % nm];
-    const double phii = phi[i % np];
 
-    if (ISNAN(qi) || ISNAN(mui) || ISNAN(phii)) {
-      out[i] = qi + mui + phii;
-      continue;
+  if (nm == 1 && np == 1) {
+    const double m0 = mp[0];
+    const double p0 = pp[0];
+    const bool mp_nan = std::isnan(m0) || std::isnan(p0);
+    const bool mp_bad = !mp_nan && (!(m0 > 0.0 && m0 < 1.0) || !(p0 > 0.0) ||
+                                    !std::isfinite(m0) || !std::isfinite(p0));
+    if (mp_nan) {
+      for (R_xlen_t i = 0; i < n; ++i) outp[i] = qp[i] + m0 + p0;
+    } else if (mp_bad) {
+      for (R_xlen_t i = 0; i < n; ++i) {
+        const double qi = qp[i];
+        if (std::isnan(qi)) {
+          outp[i] = qi + m0 + p0;
+        } else {
+          outp[i] = QNAN;
+          any_bad = 1;
+        }
+      }
+    } else {
+      for (R_xlen_t base = 0; base < n; base += CHUNK) {
+        Rcpp::checkUserInterrupt();
+        const R_xlen_t hi = std::min(n, base + CHUNK);
+#ifdef _OPENMP
+        #pragma omp parallel for num_threads(threads) schedule(static) if(threads > 1)
+#endif
+        for (R_xlen_t i = base; i < hi; ++i) {
+          const double qi = qp[i];
+          if (std::isnan(qi)) {
+            outp[i] = qi + m0 + p0;
+            continue;
+          }
+          const double lv = simplex_fast::simplex_logtail_one(qi, m0, p0, lower_tail);
+          outp[i] = log_p ? lv : std::min(1.0, std::max(0.0, std::exp(lv)));
+        }
+      }
     }
-    if (!(mui > 0.0 && mui < 1.0) || !(phii > 0.0) ||
-        !R_FINITE(mui) || !R_FINITE(phii)) {
-      out[i] = R_NaN;
-      ++n_bad;
-      continue;
+  } else if (nq == n && nm == n && np == n) {
+    for (R_xlen_t base = 0; base < n; base += CHUNK) {
+      Rcpp::checkUserInterrupt();
+      const R_xlen_t hi = std::min(n, base + CHUNK);
+#ifdef _OPENMP
+      #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:any_bad) if(threads > 1)
+#endif
+      for (R_xlen_t i = base; i < hi; ++i) {
+        const double qi = qp[i];
+        const double mui = mp[i];
+        const double phii = pp[i];
+        if (std::isnan(qi) || std::isnan(mui) || std::isnan(phii)) {
+          outp[i] = qi + mui + phii;
+          continue;
+        }
+        if (!(mui > 0.0 && mui < 1.0) || !(phii > 0.0) ||
+            !std::isfinite(mui) || !std::isfinite(phii)) {
+          outp[i] = QNAN;
+          any_bad = 1;
+          continue;
+        }
+        const double lv = simplex_fast::simplex_logtail_one(qi, mui, phii, lower_tail);
+        outp[i] = log_p ? lv : std::min(1.0, std::max(0.0, std::exp(lv)));
+      }
     }
-    // The log scale is computed DIRECTLY, never as log() of a linear value
-    // that has already underflowed: psimplex(0.15, 0.5, 0.01, log.p = TRUE)
-    // used to return -Inf where the true value is -773.216.
-    const double lv = simplex_fast::simplex_logtail_one(qi, mui, phii, lower_tail);
-    out[i] = log_p ? lv : std::min(1.0, std::max(0.0, std::exp(lv)));
+  } else {
+    for (R_xlen_t base = 0; base < n; base += CHUNK) {
+      Rcpp::checkUserInterrupt();
+      const R_xlen_t hi = std::min(n, base + CHUNK);
+#ifdef _OPENMP
+      #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:any_bad) if(threads > 1)
+#endif
+      for (R_xlen_t i = base; i < hi; ++i) {
+        const double qi = qp[i % nq];
+        const double mui = mp[i % nm];
+        const double phii = pp[i % np];
+        if (std::isnan(qi) || std::isnan(mui) || std::isnan(phii)) {
+          outp[i] = qi + mui + phii;
+          continue;
+        }
+        if (!(mui > 0.0 && mui < 1.0) || !(phii > 0.0) ||
+            !std::isfinite(mui) || !std::isfinite(phii)) {
+          outp[i] = QNAN;
+          any_bad = 1;
+          continue;
+        }
+        const double lv = simplex_fast::simplex_logtail_one(qi, mui, phii, lower_tail);
+        outp[i] = log_p ? lv : std::min(1.0, std::max(0.0, std::exp(lv)));
+      }
     }
   }
 
-  out.attr("n_invalid_par") = n_bad;
+  out.attr("n_invalid_par") = any_bad;
   return out;
 }
 
 
 // Simplex quantile function in C++.
-// Inverts psimplex_cpp() by safeguarded Newton-bisection. Argument conventions
-// follow base R's q*(): `lower_tail` and `log_p` are honored, NA/NaN
-// propagate, and a probability outside [0, 1] (or an invalid parameter) gives
-// NaN.
 // [[Rcpp::export]]
 Rcpp::NumericVector qsimplex_cpp(
     const Rcpp::NumericVector& p,
@@ -705,72 +862,127 @@ Rcpp::NumericVector qsimplex_cpp(
   const R_xlen_t n = std::max(npr, std::max(nm, np));
 
   Rcpp::NumericVector out(n);
-  int threads = 1;
-#ifdef _OPENMP
-  threads = (n_threads > 0) ? n_threads : omp_get_max_threads();
-  threads = std::max(1, threads);
-#else
-  (void)n_threads;
-#endif
+  const double* prp = p.begin();
+  const double* mp = mu.begin();
+  const double* pp = phi.begin();
+  double* outp = out.begin();
 
-  int n_bad = 0;
-  // Chunked so that an interrupt check can sit BETWEEN parallel regions --
-  // Rcpp::checkUserInterrupt() throws, so it must never be called from inside
-  // one. 65536 elements is ~0.10 s of work for the slowest of these kernels
-  // (qsimplex, measured at 1.58 us/element single-threaded), which bounds the
-  // interrupt latency, while libgomp's region-entry cost of a few microseconds
-  // is under 0.01% of a chunk. n_bad becomes a sum of partial reductions, which
-  // is an integer count, so nothing numerical changes.
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 256);
+  constexpr double QNAN = std::numeric_limits<double>::quiet_NaN();
+  int any_bad = 0;
   constexpr R_xlen_t CHUNK = 1 << 16;
-  for (R_xlen_t base = 0; base < n; base += CHUNK) {
-    Rcpp::checkUserInterrupt();
-    const R_xlen_t hi = std::min(n, base + CHUNK);
+
+  if (nm == 1 && np == 1) {
+    const double m0 = mp[0];
+    const double p0 = pp[0];
+    const bool mp_nan = std::isnan(m0) || std::isnan(p0);
+    const bool mp_bad = !mp_nan && (!(m0 > 0.0 && m0 < 1.0) || !(p0 > 0.0) ||
+                                    !std::isfinite(m0) || !std::isfinite(p0));
+    if (mp_nan) {
+      for (R_xlen_t i = 0; i < n; ++i) outp[i] = prp[i] + m0 + p0;
+    } else if (mp_bad) {
+      for (R_xlen_t i = 0; i < n; ++i) {
+        const double pi_ = prp[i];
+        if (std::isnan(pi_)) {
+          outp[i] = pi_ + m0 + p0;
+        } else {
+          outp[i] = QNAN;
+          any_bad = 1;
+        }
+      }
+    } else {
+      for (R_xlen_t base = 0; base < n; base += CHUNK) {
+        Rcpp::checkUserInterrupt();
+        const R_xlen_t hi = std::min(n, base + CHUNK);
 #ifdef _OPENMP
-  #pragma omp parallel for num_threads(threads) schedule(static) reduction(+:n_bad)
+        #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:any_bad) if(threads > 1)
 #endif
-    for (R_xlen_t i = base; i < hi; ++i) {
-    const double pi_ = p[i % npr];
-    const double mui = mu[i % nm];
-    const double phii = phi[i % np];
-
-    if (ISNAN(pi_) || ISNAN(mui) || ISNAN(phii)) {
-      out[i] = pi_ + mui + phii;
-      continue;
+        for (R_xlen_t i = base; i < hi; ++i) {
+          const double pi_ = prp[i];
+          if (std::isnan(pi_)) {
+            outp[i] = pi_ + m0 + p0;
+            continue;
+          }
+          if (log_p ? (pi_ > 0.0) : (pi_ < 0.0 || pi_ > 1.0)) {
+            outp[i] = QNAN;
+            any_bad = 1;
+            continue;
+          }
+          const double lp = log_p ? pi_ : std::log(pi_);
+          outp[i] = simplex_fast::simplex_quantile_one(lp, m0, p0, lower_tail);
+        }
+      }
     }
-    if (!(mui > 0.0 && mui < 1.0) || !(phii > 0.0) ||
-        !R_FINITE(mui) || !R_FINITE(phii)) {
-      out[i] = R_NaN;
-      ++n_bad;
-      continue;
+  } else if (npr == n && nm == n && np == n) {
+    for (R_xlen_t base = 0; base < n; base += CHUNK) {
+      Rcpp::checkUserInterrupt();
+      const R_xlen_t hi = std::min(n, base + CHUNK);
+#ifdef _OPENMP
+      #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:any_bad) if(threads > 1)
+#endif
+      for (R_xlen_t i = base; i < hi; ++i) {
+        const double pi_ = prp[i];
+        const double mui = mp[i];
+        const double phii = pp[i];
+        if (std::isnan(pi_) || std::isnan(mui) || std::isnan(phii)) {
+          outp[i] = pi_ + mui + phii;
+          continue;
+        }
+        if (!(mui > 0.0 && mui < 1.0) || !(phii > 0.0) ||
+            !std::isfinite(mui) || !std::isfinite(phii)) {
+          outp[i] = QNAN;
+          any_bad = 1;
+          continue;
+        }
+        if (log_p ? (pi_ > 0.0) : (pi_ < 0.0 || pi_ > 1.0)) {
+          outp[i] = QNAN;
+          any_bad = 1;
+          continue;
+        }
+        const double lp = log_p ? pi_ : std::log(pi_);
+        outp[i] = simplex_fast::simplex_quantile_one(lp, mui, phii, lower_tail);
+      }
     }
-    // The solver works on log p of the REQUESTED tail, so neither 1 - p nor
-    // exp(log p) is ever formed: p = 1e-300 and any log p <= 0 are exact.
-    if (log_p ? (pi_ > 0.0) : (pi_ < 0.0 || pi_ > 1.0)) {
-      out[i] = R_NaN;
-      ++n_bad;
-      continue;
-    }
-    const double lp = log_p ? pi_ : std::log(pi_);
-
-    out[i] = simplex_fast::simplex_quantile_one(lp, mui, phii, lower_tail);
+  } else {
+    for (R_xlen_t base = 0; base < n; base += CHUNK) {
+      Rcpp::checkUserInterrupt();
+      const R_xlen_t hi = std::min(n, base + CHUNK);
+#ifdef _OPENMP
+      #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:any_bad) if(threads > 1)
+#endif
+      for (R_xlen_t i = base; i < hi; ++i) {
+        const double pi_ = prp[i % npr];
+        const double mui = mp[i % nm];
+        const double phii = pp[i % np];
+        if (std::isnan(pi_) || std::isnan(mui) || std::isnan(phii)) {
+          outp[i] = pi_ + mui + phii;
+          continue;
+        }
+        if (!(mui > 0.0 && mui < 1.0) || !(phii > 0.0) ||
+            !std::isfinite(mui) || !std::isfinite(phii)) {
+          outp[i] = QNAN;
+          any_bad = 1;
+          continue;
+        }
+        if (log_p ? (pi_ > 0.0) : (pi_ < 0.0 || pi_ > 1.0)) {
+          outp[i] = QNAN;
+          any_bad = 1;
+          continue;
+        }
+        const double lp = log_p ? pi_ : std::log(pi_);
+        outp[i] = simplex_fast::simplex_quantile_one(lp, mui, phii, lower_tail);
+      }
     }
   }
 
-  out.attr("n_invalid_par") = n_bad;
+  out.attr("n_invalid_par") = any_bad;
   return out;
 }
 
 
 // Fast random generation from the simplex distribution in C++.
-// Uses the exact inverse-Gaussian-mixture transformation: with
-// epsilon = mu/(1-mu) and tau = phi (1-mu)^2, a variate x is built from an
-// inverse-Gaussian draw plus, with probability mu, a chi-squared(1) term; the
-// result is mapped back to (0,1) via x/(1+x). Because it calls R's RNG, the
-// loop is kept strictly serial (never parallelize R API calls).
-// Follows the base-R r*() contract: mu and phi are recycled to length n, and an
-// invalid or missing parameter yields NaN for that draw (counted, so the R
-// wrapper can raise the canonical "NAs produced" warning) rather than aborting
-// the whole call.
+// Serial only (uses R's RNG).
 // [[Rcpp::export]]
 Rcpp::NumericVector rsimplex_cpp(
     const R_xlen_t n,
@@ -785,37 +997,45 @@ Rcpp::NumericVector rsimplex_cpp(
 
   Rcpp::RNGScope scope;
   Rcpp::NumericVector out(n);
-  int n_bad = 0;
+  const double* mp = mu.begin();
+  const double* pp = phi.begin();
+  double* outp = out.begin();
+  constexpr double QNAN = std::numeric_limits<double>::quiet_NaN();
+  int any_bad = 0;
 
   for (R_xlen_t i = 0; i < n; ++i) {
-    const double mui = mu[i % nm];
-    const double phii = phi[i % np];
-    if (ISNAN(mui) || ISNAN(phii) ||
+    if ((i & 0xFFFF) == 0) Rcpp::checkUserInterrupt();
+    const double mui = (nm == 1) ? mp[0] : mp[i % nm];
+    const double phii = (np == 1) ? pp[0] : pp[i % np];
+    if (std::isnan(mui) || std::isnan(phii) ||
         !(mui > 0.0 && mui < 1.0) || !(phii > 0.0) ||
-        !R_FINITE(mui) || !R_FINITE(phii)) {
-      out[i] = R_NaN;
-      ++n_bad;
+        !std::isfinite(mui) || !std::isfinite(phii)) {
+      outp[i] = QNAN;
+      any_bad = 1;
       continue;
     }
 
-    const double epsilon = mui / (1.0 - mui);
-    const double tau = phii * (1.0 - mui) * (1.0 - mui);
+    const double one_m = 1.0 - mui;
+    const double epsilon = mui / one_m;
+    const double tau = phii * one_m * one_m;
 
-    const double x1 = simplex_fast::inv_gaussian_one(epsilon, tau);
-    const double x3 = R::rchisq(1.0) * tau * epsilon * epsilon;
-    const double x = (R::runif(0.0, 1.0) < mui) ? (x1 + x3) : x1;
-    out[i] = x / (1.0 + x);
+    double x = simplex_fast::inv_gaussian_one(epsilon, tau);
+    if (R::unif_rand() < mui) {
+      const double zn = R::norm_rand();
+      x += (zn * zn) * tau * epsilon * epsilon;
+    }
+    outp[i] = std::isinf(x)
+        ? simplex_fast::MU_UPPER
+        : std::min(simplex_fast::MU_UPPER,
+                   std::max(simplex_fast::MU_LOWER, x / (1.0 + x)));
   }
 
-  out.attr("n_invalid_par") = n_bad;
+  out.attr("n_invalid_par") = any_bad;
   return out;
 }
 
 
-// Evaluate the negative log-likelihood and its analytic gradient at a given
-// parameter vector theta = c(beta, gamma). Returns a list with elements
-// "value" (the NLL), "gradient" (its gradient), and "valid" (false when any
-// observation falls outside the model support).
+// Evaluate the negative log-likelihood and its analytic gradient at theta.
 // [[Rcpp::export]]
 Rcpp::List simplex_eval_cpp(
     const arma::vec& theta,
@@ -825,16 +1045,23 @@ Rcpp::List simplex_eval_cpp(
     const int mean_link = 1,
     const int n_threads = 1,
     Rcpp::Nullable<Rcpp::NumericVector> off_mu_ = R_NilValue,
-    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue) {
+    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue,
+    const int disp_link = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue) {
 
-  const arma::vec off_mu = off_mu_.isNotNull()
-    ? Rcpp::as<arma::vec>(off_mu_.get()) : arma::vec();
-  const arma::vec off_phi = off_phi_.isNotNull()
-    ? Rcpp::as<arma::vec>(off_phi_.get()) : arma::vec();
+  const vec off_mu = off_mu_.isNotNull()
+    ? Rcpp::as<vec>(off_mu_.get()) : vec();
+  const vec off_phi = off_phi_.isNotNull()
+    ? Rcpp::as<vec>(off_phi_.get()) : vec();
+  const vec weights = weights_.isNotNull()
+    ? Rcpp::as<vec>(weights_.get()) : vec();
+  simplex_fast::validate_weights(weights, y.n_elem);
 
-  const arma::vec log_yv = simplex_fast::make_log_yv(y);
-  const auto res = simplex_fast::evaluate_impl(theta, y, X, Z, off_mu, off_phi,
-                                               log_yv, mean_link, n_threads, true);
+  vec log_yv, inv_yv;
+  simplex_fast::make_yv_cache(y, log_yv, inv_yv, n_threads);
+  const auto res = simplex_fast::eval_fast(theta, y, X, Z, false, off_mu, off_phi,
+                                           log_yv, inv_yv, mean_link, n_threads,
+                                           true, false, false, disp_link, weights);
   return List::create(
     Named("value") = res.nll,
     Named("gradient") = res.grad,
@@ -844,19 +1071,159 @@ Rcpp::List simplex_eval_cpp(
 }
 
 
-// Fit simplex regression by a native BFGS optimizer with an Armijo
-// backtracking line search.
-//
-// At each iteration the search direction is -H * grad, where H is the current
-// BFGS approximation to the inverse Hessian. If that direction is not a descent
-// direction the method resets H to the identity and falls back to steepest
-// descent. The Armijo line search shrinks the step by a factor of 0.5 until the
-// sufficient-decrease condition nll(theta + step*dir) <= nll + c1*step*slope
-// holds. The inverse Hessian is updated by the BFGS formula
-//   H <- (I - rho s y') H (I - rho y s') + rho s s',  rho = 1/(y's),
-// with the curvature safeguard y's > 0, and symmetrized each step. Convergence
-// is declared on the infinity-norm of the gradient or on a small relative change
-// in the objective combined with a modest gradient norm.
+// Exact 1-pass analytic observed Hessian of the negative log-likelihood.
+// [[Rcpp::export]]
+arma::mat simplex_hessian_cpp(
+    const arma::vec& theta,
+    const arma::vec& y,
+    const arma::mat& X,
+    const arma::mat& Z,
+    const int mean_link = 1,
+    const int n_threads = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> off_mu_ = R_NilValue,
+    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue,
+    const int disp_link = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue) {
+
+  const vec off_mu = off_mu_.isNotNull()
+    ? Rcpp::as<vec>(off_mu_.get()) : vec();
+  const vec off_phi = off_phi_.isNotNull()
+    ? Rcpp::as<vec>(off_phi_.get()) : vec();
+  const vec weights = weights_.isNotNull()
+    ? Rcpp::as<vec>(weights_.get()) : vec();
+  simplex_fast::validate_weights(weights, y.n_elem);
+
+  vec log_yv, inv_yv;
+  simplex_fast::make_yv_cache(y, log_yv, inv_yv, n_threads);
+  const auto res = simplex_fast::eval_fast(theta, y, X, Z, false, off_mu, off_phi,
+                                           log_yv, inv_yv, mean_link, n_threads,
+                                           false, true, false, disp_link, weights);
+  if (!res.valid || !res.hess.is_finite()) {
+    Rcpp::stop("Non-finite evaluation while computing the analytic Hessian.");
+  }
+  return res.hess;
+}
+
+
+// Exact 1-pass expected (Fisher) information matrix for c(beta, gamma).
+// [[Rcpp::export]]
+arma::mat simplex_expected_info_cpp(
+    const arma::vec& eta_mu,
+    const arma::vec& eta_phi,
+    const arma::mat& X,
+    const arma::mat& Z,
+    const int mean_link = 1,
+    const int n_threads = 1,
+    const int disp_link = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue) {
+
+  const uword n = eta_mu.n_elem;
+  const uword p = X.n_cols;
+  const uword q = Z.n_cols;
+  const uword d = p + q;
+
+  if (eta_phi.n_elem != n || X.n_rows != n || Z.n_rows != n) {
+    Rcpp::stop("Non-conformable linear predictors and design matrices.");
+  }
+  if (mean_link < simplex_fast::LOGIT || mean_link > simplex_fast::CAUCHIT) {
+    Rcpp::stop("Unsupported mean_link code.");
+  }
+  if (disp_link < simplex_fast::DISP_LOG || disp_link > simplex_fast::DISP_IDENTITY) {
+    Rcpp::stop("Unsupported disp_link code.");
+  }
+  const vec weights = weights_.isNotNull() ? Rcpp::as<vec>(weights_.get()) : vec();
+  simplex_fast::validate_weights(weights, n);
+
+  const double* em = eta_mu.memptr();
+  const double* ep = eta_phi.memptr();
+  const double* Xp = X.memptr();
+  const double* Zp = Z.memptr();
+  const bool use_weights = (weights.n_elem == n);
+  const double* wp = use_weights ? weights.memptr() : nullptr;
+
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 1024);
+
+  std::vector<std::vector<double>> ibb_local(static_cast<std::size_t>(threads));
+  std::vector<std::vector<double>> igg_local(static_cast<std::size_t>(threads));
+  int invalid = 0;
+
+#ifdef _OPENMP
+  #pragma omp parallel num_threads(threads) reduction(|:invalid) if(threads > 1)
+#endif
+  {
+    int tid = 0;
+#ifdef _OPENMP
+    tid = omp_get_thread_num();
+#endif
+    std::vector<double> ibb(p * p, 0.0);
+    std::vector<double> igg(q * q, 0.0);
+
+#ifdef _OPENMP
+    #pragma omp for schedule(static)
+#endif
+    for (uword i = 0; i < n; ++i) {
+      double mu = 0.0, dmu = 0.0;
+      double phi = 0.0, log_phi = 0.0, inv_phi = 0.0;
+      double dphi_over_phi = 0.0, dphi = 0.0, d2phi = 0.0;
+      if (!simplex_fast::mean_dmu_from_eta_exact(em[i], mean_link, mu, dmu) ||
+          !simplex_fast::disp_from_eta(ep[i], disp_link, phi, log_phi, inv_phi,
+                                       dphi_over_phi, dphi, d2phi)) {
+        invalid = 1;
+        continue;
+      }
+      const double wi = use_weights ? wp[i] : 1.0;
+      const double inv_u = 1.0 / (mu * (1.0 - mu));
+      const double w_mu = wi * simplex_fast::simplex_fisher_eta_mu_fast(dmu, inv_u, inv_phi);
+      const double w_phi = wi * 0.5 * dphi_over_phi * dphi_over_phi;
+      if (!std::isfinite(w_mu) || !std::isfinite(w_phi)) {
+        invalid = 1;
+        continue;
+      }
+
+      for (uword j = 0; j < p; ++j) {
+        const double w_xj = w_mu * Xp[j * n + i];
+        double* row_j = ibb.data() + j * p;
+        for (uword k = j; k < p; ++k) row_j[k] += w_xj * Xp[k * n + i];
+      }
+      for (uword j = 0; j < q; ++j) {
+        const double w_zj = w_phi * Zp[j * n + i];
+        double* row_j = igg.data() + j * q;
+        for (uword k = j; k < q; ++k) row_j[k] += w_zj * Zp[k * n + i];
+      }
+    }
+
+    const std::size_t utid = static_cast<std::size_t>(tid);
+    ibb_local[utid] = std::move(ibb);
+    igg_local[utid] = std::move(igg);
+  }
+
+  if (invalid != 0) {
+    Rcpp::stop("Non-finite evaluation while computing the expected information matrix.");
+  }
+
+  mat info(d, d, arma::fill::zeros);
+  for (std::size_t t = 0; t < ibb_local.size(); ++t) {
+    if (!ibb_local[t].empty()) {
+      for (uword j = 0; j < p; ++j) {
+        for (uword k = j; k < p; ++k) info(j, k) += ibb_local[t][j * p + k];
+      }
+    }
+    if (!igg_local[t].empty()) {
+      for (uword j = 0; j < q; ++j) {
+        for (uword k = j; k < q; ++k) info(p + j, p + k) += igg_local[t][j * q + k];
+      }
+    }
+  }
+  for (uword j = 0; j < d; ++j) {
+    for (uword k = j + 1; k < d; ++k) info(k, j) = info(j, k);
+  }
+  return info;
+}
+
+
+// Fit simplex regression with Hybrid Fisher-Scoring -> Damped Newton-Raphson
+// (for d <= 32, with seamless BFGS fallback) or scaled-H0 O(d^2) BFGS (d > 32).
 // [[Rcpp::export]]
 Rcpp::List simplex_bfgs_cpp(
     const arma::vec& start,
@@ -870,30 +1237,248 @@ Rcpp::List simplex_bfgs_cpp(
     const int n_threads = 1,
     const bool trace = false,
     Rcpp::Nullable<Rcpp::NumericVector> off_mu_ = R_NilValue,
-    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue) {
+    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue,
+    const int disp_link = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue) {
 
-  const arma::vec off_mu = off_mu_.isNotNull()
-    ? Rcpp::as<arma::vec>(off_mu_.get()) : arma::vec();
-  const arma::vec off_phi = off_phi_.isNotNull()
-    ? Rcpp::as<arma::vec>(off_phi_.get()) : arma::vec();
+  const vec off_mu = off_mu_.isNotNull()
+    ? Rcpp::as<vec>(off_mu_.get()) : vec();
+  const vec off_phi = off_phi_.isNotNull()
+    ? Rcpp::as<vec>(off_phi_.get()) : vec();
+  const vec weights = weights_.isNotNull()
+    ? Rcpp::as<vec>(weights_.get()) : vec();
+  simplex_fast::validate_weights(weights, y.n_elem);
 
-  // Delegate to the shared native BFGS driver, wrapping the fixed-effects
-  // evaluator as the objective. The optimizer logic is identical to before;
-  // it now lives once in simplex_common.h and is reused by the mixed backend.
-  const arma::vec log_yv = simplex_fast::make_log_yv(y);
-  auto objective = [&](const arma::vec& th) {
-    return simplex_fast::evaluate_impl(th, y, X, Z, off_mu, off_phi, log_yv,
-                                       mean_link, n_threads, true);
+  const uword d = start.n_elem;
+  vec log_yv, inv_yv;
+  simplex_fast::make_yv_cache(y, log_yv, inv_yv, n_threads);
+
+  const bool use_row_major = (d >= 8);
+  mat Xt, Zt;
+  if (use_row_major) {
+    Xt = X.t();
+    Zt = Z.t();
+  }
+  const mat& X_ref = use_row_major ? Xt : X;
+  const mat& Z_ref = use_row_major ? Zt : Z;
+
+  auto eval_fg = [&](const vec& th) -> simplex_fast::EvalResult {
+    auto r = simplex_fast::eval_fast(th, y, X_ref, Z_ref, use_row_major,
+                                     off_mu, off_phi, log_yv, inv_yv,
+                                     mean_link, n_threads, true, false, false,
+                                     disp_link, weights);
+    return simplex_fast::EvalResult{r.nll, std::move(r.grad), r.valid, r.n_saturated};
   };
-  return simplex_fast::bfgs_minimize(start, objective, maxit, rel_tol, grad_tol, trace);
+
+  if (d > 32) {
+    Rcpp::List out = simplex_fast::bfgs_minimize(start, eval_fg, maxit, rel_tol,
+                                                 grad_tol, trace);
+    out["hessian_obs"] = R_NilValue;
+    return out;
+  }
+
+  auto eval_fgh = [&](const vec& th, const bool use_fisher) -> simplex_fast::EvalHessResult {
+    return simplex_fast::eval_fast(th, y, X_ref, Z_ref, use_row_major,
+                                   off_mu, off_phi, log_yv, inv_yv,
+                                   mean_link, n_threads, true, true, use_fisher,
+                                   disp_link, weights);
+  };
+
+  vec theta = start;
+  auto cur = eval_fgh(theta, /*use_fisher=*/true);
+  if (!cur.valid || !std::isfinite(cur.nll)) {
+    Rcpp::stop("Initial parameter vector produces a non-finite objective or gradient.");
+  }
+
+  bool have_H = true;
+  bool H_is_obs = false;
+  mat H_cur = std::move(cur.hess);
+  int convergence = 1;
+  int iter_done = 0;
+  int fn_evals = 1;
+  int grad_evals = 1;
+  double last_rel_change = std::numeric_limits<double>::infinity();
+  std::string message = "Maximum number of iterations reached.";
+
+  for (int iter = 0; iter < maxit; ++iter) {
+    Rcpp::checkUserInterrupt();
+    iter_done = iter + 1;
+    const double ginf = arma::abs(cur.grad).max();
+    if (ginf <= grad_tol) {
+      convergence = 0;
+      message = "Converged: gradient tolerance satisfied.";
+      break;
+    }
+
+    const bool want_fisher = (iter < 2);
+    if (!have_H || (want_fisher && H_is_obs) || (!want_fisher && !H_is_obs)) {
+      auto hres = eval_fgh(theta, want_fisher);
+      ++fn_evals;
+      ++grad_evals;
+      if (hres.valid && hres.hess.is_finite()) {
+        H_cur = std::move(hres.hess);
+        have_H = true;
+        H_is_obs = !want_fisher;
+      } else {
+        have_H = false;
+      }
+    }
+
+    vec direction;
+    double slope = 0.0;
+    bool have_dir = false;
+    bool is_steepest = false;
+    const double gnorm = arma::norm(cur.grad, 2);
+
+    auto try_spd_dir = [&](const mat& M) -> bool {
+      mat R;
+      if (!arma::chol(R, M)) return false;
+      vec tmp;
+      if (!arma::solve(tmp, arma::trimatl(R.t()), -cur.grad, arma::solve_opts::no_approx)) return false;
+      if (!arma::solve(direction, arma::trimatu(R), tmp, arma::solve_opts::no_approx)) return false;
+      if (!direction.is_finite()) return false;
+      slope = arma::dot(cur.grad, direction);
+      const double dnorm = arma::norm(direction, 2);
+      return std::isfinite(slope) && (slope < -1e-14 * gnorm * dnorm);
+    };
+
+    if (have_H) {
+      have_dir = try_spd_dir(H_cur);
+    }
+    if (!have_dir && !want_fisher) {
+      // Observed Hessian was not SPD; fall back to exact Fisher information.
+      auto fres = eval_fgh(theta, /*use_fisher=*/true);
+      ++fn_evals;
+      ++grad_evals;
+      if (fres.valid && fres.hess.is_finite()) {
+        have_dir = try_spd_dir(fres.hess);
+      }
+    }
+    if (!have_dir) {
+      direction = -cur.grad;
+      slope = -(gnorm * gnorm);
+      is_steepest = true;
+    }
+
+    constexpr double c1 = 1e-4;
+    constexpr double shrink = 0.5;
+    constexpr int max_ls = 40;
+    double step = 1.0;
+    if (is_steepest) {
+      const double dmax = arma::abs(direction).max();
+      if (std::isfinite(dmax) && dmax > 1.0) step = 1.0 / dmax;
+    }
+
+    const bool next_use_fisher = (iter + 1 < 2);
+    bool accepted = false;
+    bool next_have_H = false;
+    bool next_H_obs = false;
+    simplex_fast::EvalHessResult cand;
+
+    for (int ls = 0; ls < max_ls; ++ls) {
+      const vec th_try = theta + step * direction;
+      if (ls == 0 && !is_steepest) {
+        cand = eval_fgh(th_try, next_use_fisher);
+        ++fn_evals;
+        ++grad_evals;
+        if (cand.valid && std::isfinite(cand.nll) &&
+            cand.nll <= cur.nll + c1 * step * slope) {
+          accepted = true;
+          next_have_H = cand.hess.is_finite();
+          next_H_obs = !next_use_fisher;
+          break;
+        }
+      } else {
+        auto fg = eval_fg(th_try);
+        ++fn_evals;
+        ++grad_evals;
+        if (fg.valid && std::isfinite(fg.nll) &&
+            fg.nll <= cur.nll + c1 * step * slope) {
+          cand.nll = fg.nll;
+          cand.grad = std::move(fg.grad);
+          cand.valid = true;
+          cand.n_saturated = fg.n_saturated;
+          accepted = true;
+          next_have_H = false;
+          next_H_obs = false;
+          break;
+        }
+      }
+      step *= shrink;
+    }
+
+    if (!accepted) {
+      if (iter > 0 && last_rel_change <= std::sqrt(rel_tol)) {
+        convergence = 0;
+        message = "Converged: objective stationary (line search reached its floor).";
+        break;
+      }
+      // Seamless fallback to scaled-H0 BFGS from the best iterate so far.
+      const int rem_maxit = std::max(1, maxit - iter);
+      Rcpp::List bfgs_out = simplex_fast::bfgs_minimize(
+          theta, eval_fg, rem_maxit, rel_tol, grad_tol, trace);
+      bfgs_out["iterations"] = iter + Rcpp::as<int>(bfgs_out["iterations"]);
+      bfgs_out["function_evaluations"] =
+          (fn_evals - 1) + Rcpp::as<int>(bfgs_out["function_evaluations"]);
+      bfgs_out["gradient_evaluations"] =
+          (grad_evals - 1) + Rcpp::as<int>(bfgs_out["gradient_evaluations"]);
+      bfgs_out["hessian_obs"] = R_NilValue;
+      return bfgs_out;
+    }
+
+    const double rel_change = std::abs(cur.nll - cand.nll) /
+                              (1.0 + std::abs(cur.nll));
+    last_rel_change = rel_change;
+
+    theta += step * direction;
+    cur.nll = cand.nll;
+    cur.grad = std::move(cand.grad);
+    cur.valid = cand.valid;
+    cur.n_saturated = cand.n_saturated;
+    have_H = next_have_H;
+    H_is_obs = next_H_obs;
+    if (have_H) H_cur = std::move(cand.hess);
+
+    if (trace) {
+      Rcpp::Rcout << "iter=" << iter_done
+                  << std::setprecision(15)
+                  << " nll=" << cur.nll
+                  << std::setprecision(6)
+                  << " grad_inf=" << arma::abs(cur.grad).max()
+                  << " rel_change=" << rel_change
+                  << " step=" << step << '\n';
+    }
+
+    if (rel_change <= rel_tol && arma::abs(cur.grad).max() <= std::sqrt(grad_tol)) {
+      convergence = 0;
+      message = "Converged: relative objective tolerance satisfied.";
+      break;
+    }
+  }
+
+  mat inv_H;
+  if (!have_H || !arma::inv_sympd(inv_H, H_cur)) {
+    inv_H = arma::eye<mat>(d, d);
+  }
+
+  return List::create(
+    Named("par") = theta,
+    Named("value") = cur.nll,
+    Named("gradient") = cur.grad,
+    Named("inverse_hessian_bfgs") = inv_H,
+    Named("convergence") = convergence,
+    Named("message") = message,
+    Named("iterations") = iter_done,
+    Named("function_evaluations") = fn_evals,
+    Named("gradient_evaluations") = grad_evals,
+    Named("n_saturated") = cur.n_saturated,
+    Named("hessian_obs") = (have_H && H_is_obs) ? Rcpp::wrap(H_cur) : R_NilValue
+  );
 }
 
 
-// Finite-difference Hessian of the negative log-likelihood.
-// Forms the Hessian by central differencing of the analytic gradient: column j
-// is (grad(theta + h e_j) - grad(theta - h e_j)) / (2h) with a relative step h.
-// If either perturbed evaluation is non-finite the step is shrunk adaptively.
-// The result is symmetrized. Intended for post-fit inference only.
+// Finite-difference Hessian of the negative log-likelihood via central
+// differences of the analytic gradient.
 // [[Rcpp::export]]
 arma::mat simplex_hessian_fd_cpp(
     const arma::vec& theta,
@@ -904,20 +1489,33 @@ arma::mat simplex_hessian_fd_cpp(
     const double rel_step = 1e-5,
     const int n_threads = 1,
     Rcpp::Nullable<Rcpp::NumericVector> off_mu_ = R_NilValue,
-    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue) {
+    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue,
+    const int disp_link = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue) {
 
-  const arma::vec off_mu = off_mu_.isNotNull()
-    ? Rcpp::as<arma::vec>(off_mu_.get()) : arma::vec();
-  const arma::vec off_phi = off_phi_.isNotNull()
-    ? Rcpp::as<arma::vec>(off_phi_.get()) : arma::vec();
+  const vec off_mu = off_mu_.isNotNull()
+    ? Rcpp::as<vec>(off_mu_.get()) : vec();
+  const vec off_phi = off_phi_.isNotNull()
+    ? Rcpp::as<vec>(off_phi_.get()) : vec();
+  const vec weights = weights_.isNotNull()
+    ? Rcpp::as<vec>(weights_.get()) : vec();
+  simplex_fast::validate_weights(weights, y.n_elem);
 
   const uword d = theta.n_elem;
   mat H(d, d, arma::fill::zeros);
-  const arma::vec log_yv = simplex_fast::make_log_yv(y);
+  vec log_yv, inv_yv;
+  simplex_fast::make_yv_cache(y, log_yv, inv_yv, n_threads);
+
+  const bool use_row_major = (d >= 8);
+  mat Xt, Zt;
+  if (use_row_major) {
+    Xt = X.t();
+    Zt = Z.t();
+  }
+  const mat& X_ref = use_row_major ? Xt : X;
+  const mat& Z_ref = use_row_major ? Zt : Z;
 
   for (uword j = 0; j < d; ++j) {
-    // Serial loop of 2d objective evaluations; a meaningful share of a long
-    // fit, and previously unreachable by Ctrl-C.
     Rcpp::checkUserInterrupt();
     double h = rel_step * std::max(1.0, std::abs(theta[j]));
     bool success = false;
@@ -928,10 +1526,14 @@ arma::mat simplex_hessian_fd_cpp(
       plus[j] += h;
       minus[j] -= h;
 
-      const auto gp = simplex_fast::evaluate_impl(plus, y, X, Z, off_mu, off_phi,
-                                                 log_yv, mean_link, n_threads, true);
-      const auto gm = simplex_fast::evaluate_impl(minus, y, X, Z, off_mu, off_phi,
-                                                 log_yv, mean_link, n_threads, true);
+      const auto gp = simplex_fast::eval_fast(plus, y, X_ref, Z_ref, use_row_major,
+                                              off_mu, off_phi, log_yv, inv_yv,
+                                              mean_link, n_threads, true, false, false,
+                                              disp_link, weights);
+      const auto gm = simplex_fast::eval_fast(minus, y, X_ref, Z_ref, use_row_major,
+                                              off_mu, off_phi, log_yv, inv_yv,
+                                              mean_link, n_threads, true, false, false,
+                                              disp_link, weights);
 
       if (gp.valid && gm.valid && std::isfinite(gp.nll) && std::isfinite(gm.nll)) {
         H.col(j) = (gp.grad - gm.grad) / (2.0 * h);
@@ -950,10 +1552,353 @@ arma::mat simplex_hessian_fd_cpp(
 }
 
 
-// Compute fitted mean and dispersion vectors from a parameter vector.
-// Applies the mean link inverse to eta_mu = X * beta and the log link inverse
-// (exp) to eta_phi = Z * gamma. Returns a list with "mu", "phi", and both
-// linear predictors "eta_mu" and "eta_phi".
+// Fast OpenMP residual computation for simplex models.
+// type_id: 1 = quantile (exact in both tails), 2 = response, 3 = pearson,
+//          4 = deviance, 5 = stdPerr (exact variance), 6 = stdscor, 7 = adjvar.
+// [[Rcpp::export]]
+Rcpp::NumericVector simplex_residuals_cpp(
+    const Rcpp::NumericVector& y,
+    const Rcpp::NumericVector& mu,
+    const Rcpp::NumericVector& phi,
+    const int type_id,
+    const int n_threads = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> eta_mu_ = R_NilValue,
+    const int mean_link = 1) {
+
+  const R_xlen_t n = y.size();
+  if (mu.size() != n || phi.size() != n) {
+    Rcpp::stop("'y', 'mu', and 'phi' must have the same length.");
+  }
+  if (type_id < 1 || type_id > 7) {
+    Rcpp::stop("Unsupported residual 'type_id': must be an integer in 1..7.");
+  }
+  if (type_id == 7 && (mean_link < simplex_fast::LOGIT || mean_link > simplex_fast::CAUCHIT)) {
+    Rcpp::stop("Unsupported mean_link code.");
+  }
+
+  Rcpp::NumericVector eta_mu_vec;
+  const double* em_p = nullptr;
+  if (eta_mu_.isNotNull()) {
+    eta_mu_vec = eta_mu_.get();
+    if (eta_mu_vec.size() != n) {
+      Rcpp::stop("'eta_mu_' must have the same length as 'y'.");
+    }
+    em_p = eta_mu_vec.begin();
+  }
+
+  Rcpp::NumericVector out(n);
+  const double* yp = y.begin();
+  const double* mp = mu.begin();
+  const double* pp = phi.begin();
+  double* outp = out.begin();
+
+  const std::size_t min_work = (type_id == 1) ? 512 : 4096;
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), min_work);
+  constexpr R_xlen_t CHUNK = 1 << 16;
+
+  for (R_xlen_t base = 0; base < n; base += CHUNK) {
+    Rcpp::checkUserInterrupt();
+    const R_xlen_t hi = std::min(n, base + CHUNK);
+#ifdef _OPENMP
+    #pragma omp parallel for num_threads(threads) schedule(static) if(threads > 1)
+#endif
+    for (R_xlen_t i = base; i < hi; ++i) {
+      const double yi = yp[i];
+      const double mui = mp[i];
+      const double phii = pp[i];
+      if (std::isnan(yi) || std::isnan(mui) || std::isnan(phii)) {
+        outp[i] = yi + mui + phii;
+        continue;
+      }
+      switch (type_id) {
+        case 1: {
+          // Symmetric quantile residual: invert whichever tail is <= 1/2.
+          const double lp = simplex_fast::simplex_logtail_one(yi, mui, phii, true);
+          if (lp <= -simplex_fast::LOG_2) {
+            outp[i] = simplex_fast::qnorm_logp_cpp(lp, true);
+          } else {
+            const double lp_u = simplex_fast::simplex_logtail_one(yi, mui, phii, false);
+            outp[i] = simplex_fast::qnorm_logp_cpp(lp_u, false);
+          }
+          break;
+        }
+        case 2:
+          outp[i] = yi - mui;
+          break;
+        case 3: {
+          const double u = mui * (1.0 - mui);
+          outp[i] = (yi - mui) / std::sqrt(phii * u * u * u);
+          break;
+        }
+        case 4: {
+          const double diff = yi - mui;
+          const double u = mui * (1.0 - mui);
+          const double dev = (diff * diff) / (yi * (1.0 - yi) * u * u);
+          const double sgn = (diff > 0.0) ? 1.0 : ((diff < 0.0) ? -1.0 : 0.0);
+          outp[i] = sgn * std::sqrt(dev / phii);
+          break;
+        }
+        case 5: {
+          const double var_exact = simplex_fast::simplex_exact_var_cpp(mui, phii);
+          outp[i] = (yi - mui) / std::sqrt(var_exact);
+          break;
+        }
+        case 6: {
+          const double u = mui * (1.0 - mui);
+          const double inv_u = 1.0 / u;
+          const double diff = yi - mui;
+          const double P = diff * (mui * mui - 2.0 * mui * yi + yi);
+          const double num = (P / (phii * yi * (1.0 - yi))) * (inv_u * std::sqrt(inv_u));
+          const double den = std::sqrt(1.0 / phii + 3.0 * u * u);
+          outp[i] = num / den;
+          break;
+        }
+        case 7: {
+          double eta_i = 0.0;
+          if (em_p != nullptr) {
+            eta_i = em_p[i];
+          } else if (!simplex_fast::eta_from_mu_exact(mui, mean_link, eta_i)) {
+            outp[i] = std::numeric_limits<double>::quiet_NaN();
+            break;
+          }
+          double mu_tmp = 0.0, dmu = 0.0;
+          if (!simplex_fast::mean_dmu_from_eta_exact(eta_i, mean_link, mu_tmp, dmu) ||
+              !(dmu > 0.0)) {
+            outp[i] = std::numeric_limits<double>::quiet_NaN();
+            break;
+          }
+          const double u = mui * (1.0 - mui);
+          const double diff = yi - mui;
+          const double P = diff * (mui * mui - 2.0 * mui * yi + yi);
+          const double step_mu = (P / (yi * (1.0 - yi))) / (1.0 + 3.0 * phii * u * u);
+          outp[i] = eta_i + step_mu / dmu;
+          break;
+        }
+      }
+    }
+  }
+
+  return out;
+}
+
+
+// Fast compensated-sum simplex deviance (unscaled or scaled by phi).
+// [[Rcpp::export]]
+double simplex_deviance_cpp(
+    const Rcpp::NumericVector& y,
+    const Rcpp::NumericVector& mu,
+    const Rcpp::NumericVector& phi,
+    const bool scaled = false,
+    const int n_threads = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue) {
+
+  const R_xlen_t n = y.size();
+  if (mu.size() != n || (scaled && phi.size() != n)) {
+    Rcpp::stop("Non-conformable lengths for 'y', 'mu', and 'phi'.");
+  }
+  const vec weights = weights_.isNotNull() ? Rcpp::as<vec>(weights_.get()) : vec();
+  simplex_fast::validate_weights(weights, static_cast<uword>(n));
+  if (n == 0) return 0.0;
+
+  const double* yp = y.begin();
+  const double* mp = mu.begin();
+  const double* pp = scaled ? phi.begin() : nullptr;
+  const bool use_weights = (weights.n_elem == static_cast<uword>(n));
+  const double* wp = use_weights ? weights.memptr() : nullptr;
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 4096);
+
+  std::vector<double> sum_local(static_cast<std::size_t>(threads), 0.0);
+  std::vector<double> comp_local(static_cast<std::size_t>(threads), 0.0);
+
+#ifdef _OPENMP
+  #pragma omp parallel num_threads(threads) if(threads > 1)
+#endif
+  {
+    int tid = 0;
+#ifdef _OPENMP
+    tid = omp_get_thread_num();
+#endif
+    double ls = 0.0, lc = 0.0, blk = 0.0;
+    constexpr R_xlen_t BLOCK = 256;
+    R_xlen_t in_blk = 0;
+
+#ifdef _OPENMP
+    #pragma omp for schedule(static)
+#endif
+    for (R_xlen_t i = 0; i < n; ++i) {
+      const double yi = yp[i];
+      const double mui = mp[i];
+      const double diff = yi - mui;
+      const double u = mui * (1.0 - mui);
+      double term = (diff * diff) / (yi * (1.0 - yi) * u * u);
+      if (scaled) term /= pp[i];
+      if (use_weights) term *= wp[i];
+      blk += term;
+      if (++in_blk == BLOCK) {
+        simplex_fast::two_sum_acc(ls, lc, blk);
+        blk = 0.0;
+        in_blk = 0;
+      }
+    }
+    if (in_blk > 0) simplex_fast::two_sum_acc(ls, lc, blk);
+    sum_local[static_cast<std::size_t>(tid)] = ls;
+    comp_local[static_cast<std::size_t>(tid)] = lc;
+  }
+
+  double total = 0.0, comp = 0.0;
+  for (std::size_t t = 0; t < sum_local.size(); ++t) {
+    simplex_fast::two_sum_acc(total, comp, sum_local[t]);
+    comp += comp_local[t];
+  }
+  return total + comp;
+}
+
+
+// Fast offset-aware starting values c(beta, gamma) for simplex regression.
+// [[Rcpp::export]]
+arma::vec simplex_start_cpp(
+    const arma::vec& y,
+    const arma::mat& X,
+    const arma::mat& Z,
+    const int mean_link = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> off_mu_ = R_NilValue,
+    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue,
+    const int n_threads = 1,
+    const int disp_link = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue) {
+
+  const uword n = y.n_elem;
+  const uword p = X.n_cols;
+  const uword q = Z.n_cols;
+  if (X.n_rows != n || Z.n_rows != n) {
+    Rcpp::stop("Non-conformable response and design matrices.");
+  }
+  if (mean_link < simplex_fast::LOGIT || mean_link > simplex_fast::CAUCHIT) {
+    Rcpp::stop("Unsupported mean_link code.");
+  }
+  if (disp_link < simplex_fast::DISP_LOG || disp_link > simplex_fast::DISP_IDENTITY) {
+    Rcpp::stop("Unsupported disp_link code.");
+  }
+
+  const vec off_mu = off_mu_.isNotNull() ? Rcpp::as<vec>(off_mu_.get()) : vec();
+  const vec off_phi = off_phi_.isNotNull() ? Rcpp::as<vec>(off_phi_.get()) : vec();
+  const vec weights = weights_.isNotNull() ? Rcpp::as<vec>(weights_.get()) : vec();
+  if ((off_mu.n_elem != 0 && off_mu.n_elem != n) ||
+      (off_phi.n_elem != 0 && off_phi.n_elem != n)) {
+    Rcpp::stop("Offset length does not match the number of observations.");
+  }
+  simplex_fast::validate_weights(weights, n);
+
+  vec start(p + q, arma::fill::zeros);
+  if (n == 0) return start;
+
+  auto find_intercept_col = [&](const mat& M) -> int {
+    const double* Mp = M.memptr();
+    const uword ncols = M.n_cols;
+    for (uword j = 0; j < ncols; ++j) {
+      const double* col = Mp + j * n;
+      bool all_one = true;
+      for (uword i = 0; i < n; ++i) {
+        if (col[i] != 1.0) { all_one = false; break; }
+      }
+      if (all_one) return static_cast<int>(j);
+    }
+    return -1;
+  };
+
+  const int ix_int = find_intercept_col(X);
+  const int iz_int = find_intercept_col(Z);
+  const bool use_off_mu = (off_mu.n_elem == n);
+  const bool use_off_phi = (off_phi.n_elem == n);
+  const bool use_weights = (weights.n_elem == n);
+  const double* yp = y.memptr();
+  const double* omu = use_off_mu ? off_mu.memptr() : nullptr;
+  const double* ophi = use_off_phi ? off_phi.memptr() : nullptr;
+  const double* wp = use_weights ? weights.memptr() : nullptr;
+
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 4096);
+
+  double sum_w = 0.0;
+  double sum_y = 0.0;
+  double sum_omu = 0.0;
+  double sum_ophi = 0.0;
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(threads) schedule(static) reduction(+:sum_w,sum_y,sum_omu,sum_ophi) if(threads > 1)
+#endif
+  for (uword i = 0; i < n; ++i) {
+    const double wi = use_weights ? wp[i] : 1.0;
+    sum_w += wi;
+    sum_y += wi * yp[i];
+    if (use_off_mu) sum_omu += wi * omu[i];
+    if (use_off_phi) sum_ophi += wi * ophi[i];
+  }
+
+  const double mu0 = std::min(1.0 - 1e-6, std::max(1e-6, sum_y / sum_w));
+  double eta0 = 0.0;
+  if (!simplex_fast::eta_from_mu_exact(mu0, mean_link, eta0)) {
+    Rcpp::stop("Failed to compute starting linear predictor.");
+  }
+  const double beta0 = eta0 - (use_off_mu ? (sum_omu / sum_w) : 0.0);
+  if (ix_int >= 0) {
+    start[static_cast<uword>(ix_int)] = beta0;
+  }
+
+  const double qmu0 = mu0 * (1.0 - mu0);
+  const double inv_qmu0_2 = 1.0 / (qmu0 * qmu0);
+  const double eta_base = (ix_int >= 0) ? beta0 : 0.0;
+  double sum_dev = 0.0;
+
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(threads) schedule(static) reduction(+:sum_dev) if(threads > 1)
+#endif
+  for (uword i = 0; i < n; ++i) {
+    const double wi = use_weights ? wp[i] : 1.0;
+    const double yi = yp[i];
+    double dev_i = 0.0;
+    if (!use_off_mu) {
+      const double diff = yi - mu0;
+      dev_i = (diff * diff) / (yi * (1.0 - yi)) * inv_qmu0_2;
+    } else {
+      double mui = mu0;
+      simplex_fast::mean_from_eta_exact(eta_base + omu[i], mean_link, mui);
+      mui = std::min(1.0 - 1e-6, std::max(1e-6, mui));
+      const double diff = yi - mui;
+      const double u = mui * (1.0 - mui);
+      dev_i = (diff * diff) / (yi * (1.0 - yi) * u * u);
+    }
+    if (use_off_phi && disp_link == simplex_fast::DISP_LOG) {
+      dev_i *= simplex_fast::safe_exp(-ophi[i]);
+    }
+    sum_dev += wi * dev_i;
+  }
+
+  const double phi0 = std::max(sum_dev / sum_w, 1e-6);
+  const double mean_ophi = use_off_phi ? (sum_ophi / sum_w) : 0.0;
+  double min_ophi = 0.0;
+  if (use_off_phi && disp_link != simplex_fast::DISP_LOG) {
+    min_ophi = off_phi.min();
+  }
+  if (iz_int >= 0) {
+    double g0 = 0.0;
+    if (disp_link == simplex_fast::DISP_LOG) {
+      g0 = std::log(phi0);
+    } else if (disp_link == simplex_fast::DISP_SQRT) {
+      g0 = std::max(std::sqrt(phi0) - mean_ophi, 1e-3);
+      if (use_off_phi && g0 + min_ophi <= 0.0) g0 = -min_ophi + 1e-3;
+    } else {
+      g0 = std::max(phi0 - mean_ophi, 1e-4);
+      if (use_off_phi && g0 + min_ophi <= 0.0) g0 = -min_ophi + 1e-4;
+    }
+    start[p + static_cast<uword>(iz_int)] = g0;
+  }
+  return start;
+}
+
+
+// Compute fitted mean and dispersion vectors from theta via a fused OpenMP loop.
 // [[Rcpp::export]]
 Rcpp::List simplex_predict_cpp(
     const arma::vec& theta,
@@ -961,12 +1906,14 @@ Rcpp::List simplex_predict_cpp(
     const arma::mat& Z,
     const int mean_link = 1,
     Rcpp::Nullable<Rcpp::NumericVector> off_mu_ = R_NilValue,
-    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue) {
+    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue,
+    const int n_threads = 1,
+    const int disp_link = 1) {
 
-  const arma::vec off_mu = off_mu_.isNotNull()
-    ? Rcpp::as<arma::vec>(off_mu_.get()) : arma::vec();
-  const arma::vec off_phi = off_phi_.isNotNull()
-    ? Rcpp::as<arma::vec>(off_phi_.get()) : arma::vec();
+  const vec off_mu = off_mu_.isNotNull()
+    ? Rcpp::as<vec>(off_mu_.get()) : vec();
+  const vec off_phi = off_phi_.isNotNull()
+    ? Rcpp::as<vec>(off_phi_.get()) : vec();
 
   const uword p = X.n_cols;
   const uword q = Z.n_cols;
@@ -978,21 +1925,75 @@ Rcpp::List simplex_predict_cpp(
       (off_phi.n_elem != 0 && off_phi.n_elem != n)) {
     Rcpp::stop("Offset length does not match the number of rows.");
   }
+  if (mean_link < simplex_fast::LOGIT || mean_link > simplex_fast::CAUCHIT) {
+    Rcpp::stop("The linear predictor is outside the valid domain of the selected mean link.");
+  }
+  if (disp_link < simplex_fast::DISP_LOG || disp_link > simplex_fast::DISP_IDENTITY) {
+    Rcpp::stop("Unsupported disp_link code.");
+  }
 
-  vec eta_mu = X * theta.head(p);
-  vec eta_phi = Z * theta.tail(q);
-  if (off_mu.n_elem == n) eta_mu += off_mu;
-  if (off_phi.n_elem == n) eta_phi += off_phi;
-  vec mu(eta_mu.n_elem);
-  vec phi(eta_phi.n_elem);
+  Rcpp::NumericVector mu(n), phi(n), eta_mu(n), eta_phi(n);
+  double* mup = mu.begin();
+  double* phip = phi.begin();
+  double* emp = eta_mu.begin();
+  double* epp = eta_phi.begin();
 
-  for (uword i = 0; i < eta_mu.n_elem; ++i) {
-    // Unclamped: fitted means keep their full dynamic range and agree with base
-    // R (plogis/pnorm/...). The epsilon floor belongs to the likelihood path.
-    if (!simplex_fast::mean_from_eta_exact(eta_mu[i], mean_link, mu[i])) {
-      Rcpp::stop("The linear predictor is outside the valid domain of the selected mean link.");
+  const double* beta = theta.memptr();
+  const double* gamma = theta.memptr() + p;
+  const double* Xp = X.memptr();
+  const double* Zp = Z.memptr();
+  const bool use_off_mu = (off_mu.n_elem == n);
+  const bool use_off_phi = (off_phi.n_elem == n);
+  const double* omu = use_off_mu ? off_mu.memptr() : nullptr;
+  const double* ophi = use_off_phi ? off_phi.memptr() : nullptr;
+
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 4096);
+  int bad_mean = 0;
+  int bad_disp = 0;
+
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:bad_mean,bad_disp) if(threads > 1)
+#endif
+  for (uword i = 0; i < n; ++i) {
+    double em = 0.0;
+    for (uword j = 0; j < p; ++j) em += Xp[j * n + i] * beta[j];
+    if (use_off_mu) em += omu[i];
+    double ep = 0.0;
+    for (uword j = 0; j < q; ++j) ep += Zp[j * n + i] * gamma[j];
+    if (use_off_phi) ep += ophi[i];
+
+    emp[i] = em;
+    epp[i] = ep;
+
+    double m_ = 0.0;
+    if (!simplex_fast::mean_from_eta_exact(em, mean_link, m_)) {
+      bad_mean = 1;
+      continue;
     }
-    phi[i] = simplex_fast::safe_exp(eta_phi[i]);
+    mup[i] = m_;
+    if (disp_link == simplex_fast::DISP_LOG) {
+      phip[i] = simplex_fast::safe_exp(ep);
+    } else if (disp_link == simplex_fast::DISP_SQRT) {
+      if (!(ep > 0.0) || !std::isfinite(ep)) {
+        bad_disp = 1;
+        continue;
+      }
+      phip[i] = ep * ep;
+    } else {
+      if (!(ep > 0.0) || !std::isfinite(ep)) {
+        bad_disp = 1;
+        continue;
+      }
+      phip[i] = ep;
+    }
+  }
+
+  if (bad_mean != 0) {
+    Rcpp::stop("The linear predictor is outside the valid domain of the selected mean link.");
+  }
+  if (bad_disp != 0) {
+    Rcpp::stop("The dispersion linear predictor is outside the valid domain of the selected dispersion link.");
   }
 
   return List::create(
@@ -1005,24 +2006,1157 @@ Rcpp::List simplex_predict_cpp(
 
 
 // Inverse mean-link transformation in C++.
-// Maps a linear predictor eta to the mean in (0,1) using the mean link
-// identified by mean_link (1 logit, 2 probit, 3 cloglog, 4 neglog).
 // [[Rcpp::export]]
 Rcpp::NumericVector simplex_linkinv_cpp(
     const Rcpp::NumericVector& eta,
-    const int mean_link = 1) {
+    const int mean_link = 1,
+    const int n_threads = 1) {
+
+  if (mean_link < simplex_fast::LOGIT || mean_link > simplex_fast::CAUCHIT) {
+    Rcpp::stop("Linear predictor outside the valid domain of the selected link.");
+  }
 
   const R_xlen_t n = eta.size();
   Rcpp::NumericVector out(n);
+  const double* ep = eta.begin();
+  double* outp = out.begin();
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 4096);
+  int bad = 0;
+
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:bad) if(threads > 1)
+#endif
   for (R_xlen_t i = 0; i < n; ++i) {
-    double mu = 0.0;
-    if (Rcpp::NumericVector::is_na(eta[i])) { out[i] = eta[i]; continue; }
-    // Unclamped, so simplex_linkinv() reproduces stats::plogis()/pnorm()/...
-    // exactly instead of flooring at 1e-12.
-    if (!simplex_fast::mean_from_eta_exact(eta[i], mean_link, mu)) {
-      Rcpp::stop("Linear predictor outside the valid domain of the selected link.");
+    const double ei = ep[i];
+    if (std::isnan(ei)) {
+      outp[i] = ei;
+      continue;
     }
-    out[i] = mu;
+    double mu = 0.0;
+    if (!simplex_fast::mean_from_eta_exact(ei, mean_link, mu)) {
+      bad = 1;
+      continue;
+    }
+    outp[i] = mu;
+  }
+
+  if (bad != 0) {
+    Rcpp::stop("Linear predictor outside the valid domain of the selected link.");
   }
   return out;
+}
+
+
+// Forward mean-link transformation in C++ (inverse of simplex_linkinv_cpp).
+// [[Rcpp::export]]
+Rcpp::NumericVector simplex_linkfun_cpp(
+    const Rcpp::NumericVector& mu,
+    const int mean_link = 1,
+    const int n_threads = 1) {
+
+  if (mean_link < simplex_fast::LOGIT || mean_link > simplex_fast::CAUCHIT) {
+    Rcpp::stop("Unsupported mean_link code.");
+  }
+
+  const R_xlen_t n = mu.size();
+  Rcpp::NumericVector out(n);
+  const double* mp = mu.begin();
+  double* outp = out.begin();
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 4096);
+  int bad = 0;
+
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:bad) if(threads > 1)
+#endif
+  for (R_xlen_t i = 0; i < n; ++i) {
+    const double mui = mp[i];
+    if (std::isnan(mui)) {
+      outp[i] = mui;
+      continue;
+    }
+    double eta = 0.0;
+    if (!simplex_fast::eta_from_mu_exact(mui, mean_link, eta)) {
+      bad = 1;
+      continue;
+    }
+    outp[i] = eta;
+  }
+
+  if (bad != 0) {
+    Rcpp::stop("Mean values must lie strictly inside (0, 1) for the selected link.");
+  }
+  return out;
+}
+
+
+// Per-observation score matrix d(log L_i) / d(theta) (n x (p + q)) for
+// sandwich::estfun().
+// [[Rcpp::export]]
+arma::mat simplex_score_obs_cpp(
+    const arma::vec& theta,
+    const arma::vec& y,
+    const arma::mat& X,
+    const arma::mat& Z,
+    const int mean_link = 1,
+    const int n_threads = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> off_mu_ = R_NilValue,
+    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue,
+    const int disp_link = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue) {
+
+  const uword n = y.n_elem;
+  const uword p = X.n_cols;
+  const uword q = Z.n_cols;
+  const uword d = p + q;
+
+  const vec off_mu = off_mu_.isNotNull() ? Rcpp::as<vec>(off_mu_.get()) : vec();
+  const vec off_phi = off_phi_.isNotNull() ? Rcpp::as<vec>(off_phi_.get()) : vec();
+  const vec weights = weights_.isNotNull() ? Rcpp::as<vec>(weights_.get()) : vec();
+  if (theta.n_elem != d || X.n_rows != n || Z.n_rows != n ||
+      (off_mu.n_elem != 0 && off_mu.n_elem != n) ||
+      (off_phi.n_elem != 0 && off_phi.n_elem != n)) {
+    Rcpp::stop("Non-conformable inputs to simplex_score_obs_cpp().");
+  }
+  if (mean_link < simplex_fast::LOGIT || mean_link > simplex_fast::CAUCHIT) {
+    Rcpp::stop("Unsupported mean_link code.");
+  }
+  if (disp_link < simplex_fast::DISP_LOG || disp_link > simplex_fast::DISP_IDENTITY) {
+    Rcpp::stop("Unsupported disp_link code.");
+  }
+  simplex_fast::validate_weights(weights, n);
+
+  mat scores(n, d, arma::fill::zeros);
+  const double* beta = theta.memptr();
+  const double* gamma = theta.memptr() + p;
+  const double* yp = y.memptr();
+  const double* Xp = X.memptr();
+  const double* Zp = Z.memptr();
+  double* Sp = scores.memptr();
+  const bool use_off_mu = (off_mu.n_elem == n);
+  const bool use_off_phi = (off_phi.n_elem == n);
+  const bool use_weights = (weights.n_elem == n);
+  const double* omu = use_off_mu ? off_mu.memptr() : nullptr;
+  const double* ophi = use_off_phi ? off_phi.memptr() : nullptr;
+  const double* wp = use_weights ? weights.memptr() : nullptr;
+
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 2048);
+  int invalid = 0;
+
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:invalid) if(threads > 1)
+#endif
+  for (uword i = 0; i < n; ++i) {
+    const double yi = yp[i];
+    if (!(yi > 0.0 && yi < 1.0) || !std::isfinite(yi)) {
+      invalid = 1;
+      continue;
+    }
+    double em = 0.0;
+    for (uword j = 0; j < p; ++j) em += Xp[j * n + i] * beta[j];
+    if (use_off_mu) em += omu[i];
+    double ep = 0.0;
+    for (uword j = 0; j < q; ++j) ep += Zp[j * n + i] * gamma[j];
+    if (use_off_phi) ep += ophi[i];
+
+    double mu = 0.0, dmu = 0.0;
+    double phi = 0.0, log_phi = 0.0, inv_phi = 0.0;
+    double dphi_over_phi = 0.0, dphi = 0.0, d2phi = 0.0;
+    if (!std::isfinite(em) ||
+        !simplex_fast::mean_from_eta(em, mean_link, mu, dmu) ||
+        !simplex_fast::disp_from_eta(ep, disp_link, phi, log_phi, inv_phi,
+                                     dphi_over_phi, dphi, d2phi)) {
+      invalid = 1;
+      continue;
+    }
+    const double wi = use_weights ? wp[i] : 1.0;
+    const double inv_v = 1.0 / (yi * (1.0 - yi));
+    const double inv_u = 1.0 / (mu * (1.0 - mu));
+    const double inv_u2 = inv_u * inv_u;
+    const double diff = yi - mu;
+    const double dev = diff * diff * inv_v * inv_u2;
+    const double P = diff * (mu * mu - 2.0 * mu * yi + yi);
+    const double s_mu = wi * P * inv_v * inv_phi * (inv_u2 * inv_u) * dmu;
+    double score_phi = 0.0, neg_d2_phi = 0.0, fisher_phi = 0.0;
+    simplex_fast::disp_score_hess(dev, inv_phi, dphi_over_phi, dphi, d2phi, disp_link,
+                                  score_phi, neg_d2_phi, fisher_phi);
+    const double s_phi = wi * score_phi;
+
+    if (!std::isfinite(s_mu) || !std::isfinite(s_phi)) {
+      invalid = 1;
+      continue;
+    }
+    for (uword j = 0; j < p; ++j) Sp[j * n + i] = Xp[j * n + i] * s_mu;
+    for (uword j = 0; j < q; ++j) Sp[(p + j) * n + i] = Zp[j * n + i] * s_phi;
+  }
+
+  if (invalid != 0) {
+    Rcpp::stop("Non-finite evaluation while computing observation scores.");
+  }
+  return scores;
+}
+
+
+// Exact leverage diagonal h_ii = w_i * w_{mu,i} * x_i' (X' W_mu X)^{-1} x_i.
+// [[Rcpp::export]]
+Rcpp::NumericVector simplex_hatvalues_cpp(
+    const arma::vec& eta_mu,
+    const arma::vec& eta_phi,
+    const arma::mat& X,
+    const int mean_link = 1,
+    const int n_threads = 1,
+    const int disp_link = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue) {
+
+  const uword n = eta_mu.n_elem;
+  const uword p = X.n_cols;
+  if (eta_phi.n_elem != n || X.n_rows != n) {
+    Rcpp::stop("Non-conformable linear predictors and mean design matrix.");
+  }
+  if (mean_link < simplex_fast::LOGIT || mean_link > simplex_fast::CAUCHIT) {
+    Rcpp::stop("Unsupported mean_link code.");
+  }
+  if (disp_link < simplex_fast::DISP_LOG || disp_link > simplex_fast::DISP_IDENTITY) {
+    Rcpp::stop("Unsupported disp_link code.");
+  }
+  const vec weights = weights_.isNotNull() ? Rcpp::as<vec>(weights_.get()) : vec();
+  simplex_fast::validate_weights(weights, n);
+  if (n == 0) return Rcpp::NumericVector(0);
+
+  const double* em = eta_mu.memptr();
+  const double* ep = eta_phi.memptr();
+  const double* Xp = X.memptr();
+  const bool use_weights = (weights.n_elem == n);
+  const double* wp = use_weights ? weights.memptr() : nullptr;
+
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 1024);
+
+  std::vector<double> w_mu(static_cast<std::size_t>(n), 0.0);
+  std::vector<std::vector<double>> ibb_local(static_cast<std::size_t>(threads));
+  int invalid = 0;
+
+#ifdef _OPENMP
+  #pragma omp parallel num_threads(threads) reduction(|:invalid) if(threads > 1)
+#endif
+  {
+    int tid = 0;
+#ifdef _OPENMP
+    tid = omp_get_thread_num();
+#endif
+    std::vector<double> ibb(p * p, 0.0);
+
+#ifdef _OPENMP
+    #pragma omp for schedule(static)
+#endif
+    for (uword i = 0; i < n; ++i) {
+      double mu = 0.0, dmu = 0.0;
+      double phi = 0.0, log_phi = 0.0, inv_phi = 0.0;
+      double dphi_over_phi = 0.0, dphi = 0.0, d2phi = 0.0;
+      if (!simplex_fast::mean_dmu_from_eta_exact(em[i], mean_link, mu, dmu) ||
+          !simplex_fast::disp_from_eta(ep[i], disp_link, phi, log_phi, inv_phi,
+                                       dphi_over_phi, dphi, d2phi)) {
+        invalid = 1;
+        continue;
+      }
+      const double wt = use_weights ? wp[i] : 1.0;
+      const double inv_u = 1.0 / (mu * (1.0 - mu));
+      const double wi = wt * simplex_fast::simplex_fisher_eta_mu_fast(dmu, inv_u, inv_phi);
+      if (!std::isfinite(wi)) {
+        invalid = 1;
+        continue;
+      }
+      w_mu[static_cast<std::size_t>(i)] = wi;
+      for (uword j = 0; j < p; ++j) {
+        const double w_xj = wi * Xp[j * n + i];
+        double* row_j = ibb.data() + j * p;
+        for (uword k = j; k < p; ++k) row_j[k] += w_xj * Xp[k * n + i];
+      }
+    }
+    ibb_local[static_cast<std::size_t>(tid)] = std::move(ibb);
+  }
+
+  if (invalid != 0) {
+    Rcpp::stop("Non-finite evaluation while computing leverage values.");
+  }
+
+  mat Ibb(p, p, arma::fill::zeros);
+  for (std::size_t t = 0; t < ibb_local.size(); ++t) {
+    if (ibb_local[t].empty()) continue;
+    for (uword j = 0; j < p; ++j) {
+      for (uword k = j; k < p; ++k) Ibb(j, k) += ibb_local[t][j * p + k];
+    }
+  }
+  for (uword j = 0; j < p; ++j) {
+    for (uword k = j + 1; k < p; ++k) Ibb(k, j) = Ibb(j, k);
+  }
+
+  mat Iinv;
+  if (!arma::inv_sympd(Iinv, Ibb)) {
+    Iinv = arma::pinv(Ibb);
+  }
+  const double* Ip = Iinv.memptr();
+
+  Rcpp::NumericVector out(n);
+  double* outp = out.begin();
+
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(threads) schedule(static) if(threads > 1)
+#endif
+  for (uword i = 0; i < n; ++i) {
+    double quad = 0.0;
+    for (uword j = 0; j < p; ++j) {
+      const double xij = Xp[j * n + i];
+      double s = Ip[j * p + j] * xij;
+      for (uword k = j + 1; k < p; ++k) {
+        s += 2.0 * Ip[k * p + j] * Xp[k * n + i];
+      }
+      quad += xij * s;
+    }
+    outp[i] = w_mu[static_cast<std::size_t>(i)] * quad;
+  }
+
+  return out;
+}
+
+
+// Exact Cox-Reid (1987) restricted maximum likelihood (REML) estimator for
+// simplex regression, exploiting mean-dispersion orthogonality.
+// [[Rcpp::export]]
+Rcpp::List simplex_reml_cpp(
+    const arma::vec& start,
+    const arma::vec& y,
+    const arma::mat& X,
+    const arma::mat& Z,
+    const int mean_link = 1,
+    const int maxit = 300,
+    const double rel_tol = 1e-9,
+    const double grad_tol = 1e-6,
+    const int n_threads = 1,
+    const bool trace = false,
+    Rcpp::Nullable<Rcpp::NumericVector> off_mu_ = R_NilValue,
+    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue,
+    const int disp_link = 1,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue) {
+
+  const uword n = y.n_elem;
+  const uword p = X.n_cols;
+  const uword q = Z.n_cols;
+  const uword d = p + q;
+
+  if (start.n_elem != d || X.n_rows != n || Z.n_rows != n) {
+    Rcpp::stop("Non-conformable inputs to simplex_reml_cpp().");
+  }
+  if (mean_link < simplex_fast::LOGIT || mean_link > simplex_fast::CAUCHIT) {
+    Rcpp::stop("Unsupported mean_link code.");
+  }
+  if (disp_link < simplex_fast::DISP_LOG || disp_link > simplex_fast::DISP_IDENTITY) {
+    Rcpp::stop("Unsupported disp_link code.");
+  }
+
+  const vec off_mu = off_mu_.isNotNull() ? Rcpp::as<vec>(off_mu_.get()) : vec();
+  const vec off_phi = off_phi_.isNotNull() ? Rcpp::as<vec>(off_phi_.get()) : vec();
+  const vec weights = weights_.isNotNull() ? Rcpp::as<vec>(weights_.get()) : vec();
+  if ((off_mu.n_elem != 0 && off_mu.n_elem != n) ||
+      (off_phi.n_elem != 0 && off_phi.n_elem != n)) {
+    Rcpp::stop("Offset length does not match the number of observations.");
+  }
+  simplex_fast::validate_weights(weights, n);
+
+  vec log_yv, inv_yv;
+  simplex_fast::make_yv_cache(y, log_yv, inv_yv, n_threads);
+
+  const bool use_off_mu = (off_mu.n_elem == n);
+  const bool use_off_phi = (off_phi.n_elem == n);
+  const bool use_weights = (weights.n_elem == n);
+  const double* yp = y.memptr();
+  const double* Xp = X.memptr();
+  const double* Zp = Z.memptr();
+  const double* lyp = log_yv.memptr();
+  const double* iyp = inv_yv.memptr();
+  const double* omu = use_off_mu ? off_mu.memptr() : nullptr;
+  const double* ophi = use_off_phi ? off_phi.memptr() : nullptr;
+  const double* wp = use_weights ? weights.memptr() : nullptr;
+
+  const bool use_row_major = (d >= 8);
+  mat Xt, Zt;
+  if (use_row_major) {
+    Xt = X.t();
+    Zt = Z.t();
+  }
+  const mat& X_ref = use_row_major ? Xt : X;
+  const mat& Z_ref = use_row_major ? Zt : Z;
+
+  const int threads = simplex_fast::resolve_threads(
+      n_threads, static_cast<std::size_t>(n), 1024);
+
+  vec theta = start;
+  auto init_check = simplex_fast::eval_fast(
+      theta, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+      mean_link, n_threads, true, false, false, disp_link, weights);
+  if (!init_check.valid || !std::isfinite(init_check.nll)) {
+    Rcpp::stop("Initial parameter vector produces a non-finite objective or gradient.");
+  }
+
+  int fn_evals = 1;
+  int grad_evals = 1;
+  int last_n_sat = init_check.n_saturated;
+
+  // Inner beta-step: minimize -l(beta, gamma) over beta holding gamma fixed.
+  const double inner_grad_tol = std::min(grad_tol * 0.1, 1e-9);
+  const double inner_rel_tol = std::min(rel_tol * 0.1, 1e-12);
+
+  auto optimize_beta = [&](vec& th) -> simplex_fast::EvalHessResult {
+    auto eval_b_fg = [&](const vec& b) -> simplex_fast::EvalResult {
+      vec full = th;
+      if (p > 0) full.head(p) = b;
+      auto r = simplex_fast::eval_fast(
+          full, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+          mean_link, n_threads, true, false, false, disp_link, weights);
+      ++fn_evals;
+      ++grad_evals;
+      return simplex_fast::EvalResult{
+        r.nll, p > 0 ? r.grad.head(p) : vec(), r.valid, r.n_saturated
+      };
+    };
+
+    if (p == 0) {
+      auto r = simplex_fast::eval_fast(
+          th, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+          mean_link, n_threads, true, false, false, disp_link, weights);
+      ++fn_evals;
+      ++grad_evals;
+      return r;
+    }
+
+    if (p > 32) {
+      Rcpp::List bo = simplex_fast::bfgs_minimize(
+          th.head(p), eval_b_fg, 100, inner_rel_tol, inner_grad_tol, false);
+      th.head(p) = Rcpp::as<vec>(bo["par"]);
+      auto r = simplex_fast::eval_fast(
+          th, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+          mean_link, n_threads, true, false, false, disp_link, weights);
+      ++fn_evals;
+      ++grad_evals;
+      return r;
+    }
+
+    auto cur = simplex_fast::eval_fast(
+        th, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+        mean_link, n_threads, true, true, true, disp_link, weights);
+    ++fn_evals;
+    ++grad_evals;
+    if (!cur.valid) return cur;
+
+    for (int bit = 0; bit < 40; ++bit) {
+      Rcpp::checkUserInterrupt();
+      const vec gb = cur.grad.head(p);
+      if (arma::abs(gb).max() <= inner_grad_tol) break;
+
+      const mat Hbb = cur.hess.submat(0, 0, p - 1, p - 1);
+      vec dir;
+      double slope = 0.0;
+      bool have_dir = false;
+      const double gnorm = arma::norm(gb, 2);
+
+      auto try_dir = [&](const mat& M) -> bool {
+        mat R;
+        if (!arma::chol(R, M)) return false;
+        vec tmp;
+        if (!arma::solve(tmp, arma::trimatl(R.t()), -gb, arma::solve_opts::no_approx)) return false;
+        if (!arma::solve(dir, arma::trimatu(R), tmp, arma::solve_opts::no_approx)) return false;
+        if (!dir.is_finite()) return false;
+        slope = arma::dot(gb, dir);
+        return std::isfinite(slope) && (slope < -1e-14 * gnorm * arma::norm(dir, 2));
+      };
+
+      have_dir = try_dir(Hbb);
+      if (!have_dir && bit >= 1) {
+        auto fr = simplex_fast::eval_fast(
+            th, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+            mean_link, n_threads, true, true, true, disp_link, weights);
+        ++fn_evals;
+        ++grad_evals;
+        if (fr.valid) have_dir = try_dir(fr.hess.submat(0, 0, p - 1, p - 1));
+      }
+      if (!have_dir) {
+        dir = -gb;
+        slope = -(gnorm * gnorm);
+      }
+
+      double step = 1.0;
+      if (!have_dir) {
+        const double dmax = arma::abs(dir).max();
+        if (std::isfinite(dmax) && dmax > 1.0) step = 1.0 / dmax;
+      }
+
+      bool accepted = false;
+      simplex_fast::EvalHessResult cand;
+      for (int ls = 0; ls < 35; ++ls) {
+        vec th_try = th;
+        th_try.head(p) += step * dir;
+        const bool next_fisher = (bit < 1);
+        if (ls == 0 && have_dir) {
+          cand = simplex_fast::eval_fast(
+              th_try, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+              mean_link, n_threads, true, true, next_fisher, disp_link, weights);
+          ++fn_evals;
+          ++grad_evals;
+          if (cand.valid && std::isfinite(cand.nll) &&
+              cand.nll <= cur.nll + 1e-4 * step * slope) {
+            accepted = true;
+            break;
+          }
+        } else {
+          auto fg = simplex_fast::eval_fast(
+              th_try, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+              mean_link, n_threads, true, false, false, disp_link, weights);
+          ++fn_evals;
+          ++grad_evals;
+          if (fg.valid && std::isfinite(fg.nll) &&
+              fg.nll <= cur.nll + 1e-4 * step * slope) {
+            cand = simplex_fast::eval_fast(
+                th_try, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+                mean_link, n_threads, true, true, false, disp_link, weights);
+            ++fn_evals;
+            ++grad_evals;
+            accepted = cand.valid;
+            break;
+          }
+        }
+        step *= 0.5;
+      }
+
+      if (!accepted) {
+        Rcpp::List bo = simplex_fast::bfgs_minimize(
+            th.head(p), eval_b_fg, 60, inner_rel_tol, inner_grad_tol, false);
+        th.head(p) = Rcpp::as<vec>(bo["par"]);
+        cur = simplex_fast::eval_fast(
+            th, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+            mean_link, n_threads, true, false, false, disp_link, weights);
+        ++fn_evals;
+        ++grad_evals;
+        break;
+      }
+
+      const double rel_ch = std::abs(cur.nll - cand.nll) / (1.0 + std::abs(cur.nll));
+      th.head(p) += step * dir;
+      cur = std::move(cand);
+      if (rel_ch <= inner_rel_tol && arma::abs(cur.grad.head(p)).max() <= std::sqrt(inner_grad_tol)) {
+        break;
+      }
+    }
+    return cur;
+  };
+
+  // Precomputed beta-dependent arrays for the gamma REML objective.
+  std::vector<double> dev_cache(static_cast<std::size_t>(n), 0.0);
+  std::vector<double> a1_cache(static_cast<std::size_t>(n), 0.0);
+  std::vector<double> a2_cache(static_cast<std::size_t>(n), 0.0);
+  std::vector<double> w1_dpop(static_cast<std::size_t>(n), 0.0);
+  double cst_sum = 0.0;
+
+  auto prepare_beta_cache = [&](const vec& beta_cur) -> bool {
+    const double* bp = beta_cur.memptr();
+    int invalid = 0;
+    int sat_tot = 0;
+    double cst = 0.0;
+
+#ifdef _OPENMP
+    #pragma omp parallel for num_threads(threads) schedule(static) reduction(|:invalid) reduction(+:cst,sat_tot) if(threads > 1)
+#endif
+    for (uword i = 0; i < n; ++i) {
+      const double yi = yp[i];
+      if (!(yi > 0.0 && yi < 1.0) || !std::isfinite(yi)) {
+        invalid = 1;
+        continue;
+      }
+      double em = 0.0;
+      for (uword j = 0; j < p; ++j) em += Xp[j * n + i] * bp[j];
+      if (use_off_mu) em += omu[i];
+      double mu = 0.0, dmu = 0.0;
+      bool sat = false;
+      if (!std::isfinite(em) || !simplex_fast::mean_from_eta(em, mean_link, mu, dmu, &sat)) {
+        invalid = 1;
+        continue;
+      }
+      if (sat) ++sat_tot;
+      const double wi = use_weights ? wp[i] : 1.0;
+      const double u = mu * (1.0 - mu);
+      const double inv_u = 1.0 / u;
+      const double inv_u2 = inv_u * inv_u;
+      const double diff = yi - mu;
+      const double dev_i = diff * diff * iyp[i] * inv_u2;
+      const double dmu_over_u = dmu * inv_u;
+      dev_cache[static_cast<std::size_t>(i)] = dev_i;
+      a1_cache[static_cast<std::size_t>(i)] = wi * (dmu_over_u * dmu_over_u) * inv_u;
+      a2_cache[static_cast<std::size_t>(i)] = wi * 3.0 * dmu * dmu_over_u;
+      cst += wi * (-0.5 * simplex_fast::LOG_2PI - 1.5 * lyp[i]);
+    }
+    cst_sum = cst;
+    last_n_sat = sat_tot;
+    return (invalid == 0) && std::isfinite(cst_sum);
+  };
+
+  auto eval_gamma_reml = [&](const vec& gam) -> simplex_fast::EvalResult {
+    ++fn_evals;
+    ++grad_evals;
+    auto fail_g = [&]() {
+      return simplex_fast::EvalResult{
+        std::numeric_limits<double>::infinity(), vec(q, arma::fill::zeros), false, last_n_sat
+      };
+    };
+
+    const double* gp = gam.memptr();
+    std::vector<double> nll_local(static_cast<std::size_t>(threads), 0.0);
+    std::vector<double> nll_comp(static_cast<std::size_t>(threads), 0.0);
+    std::vector<std::vector<double>> glik_local(static_cast<std::size_t>(threads));
+    std::vector<std::vector<double>> ibb_local(static_cast<std::size_t>(threads));
+    int invalid = 0;
+
+#ifdef _OPENMP
+    #pragma omp parallel num_threads(threads) reduction(|:invalid) if(threads > 1)
+#endif
+    {
+      int tid = 0;
+#ifdef _OPENMP
+      tid = omp_get_thread_num();
+#endif
+      double ln = 0.0, lc = 0.0;
+      std::vector<double> gl(q, 0.0);
+      std::vector<double> ibb(p * p, 0.0);
+
+#ifdef _OPENMP
+      #pragma omp for schedule(static)
+#endif
+      for (uword i = 0; i < n; ++i) {
+        double ep = 0.0;
+        for (uword k = 0; k < q; ++k) ep += Zp[k * n + i] * gp[k];
+        if (use_off_phi) ep += ophi[i];
+
+        double phi = 0.0, log_phi = 0.0, inv_phi = 0.0;
+        double dphi_over_phi = 0.0, dphi = 0.0, d2phi = 0.0;
+        if (!simplex_fast::disp_from_eta(ep, disp_link, phi, log_phi, inv_phi,
+                                         dphi_over_phi, dphi, d2phi)) {
+          invalid = 1;
+          continue;
+        }
+        const double wi = use_weights ? wp[i] : 1.0;
+        const double dev_i = dev_cache[static_cast<std::size_t>(i)];
+        const double term = wi * (0.5 * log_phi + 0.5 * dev_i * inv_phi);
+        if (!std::isfinite(term)) {
+          invalid = 1;
+          continue;
+        }
+        simplex_fast::two_sum_acc(ln, lc, term);
+
+        double score_phi = 0.0, neg_d2_phi = 0.0, fisher_phi = 0.0;
+        simplex_fast::disp_score_hess(dev_i, inv_phi, dphi_over_phi, dphi, d2phi, disp_link,
+                                      score_phi, neg_d2_phi, fisher_phi);
+        const double ws = wi * score_phi;
+        for (uword k = 0; k < q; ++k) gl[k] -= ws * Zp[k * n + i];
+
+        const double w1_i = a1_cache[static_cast<std::size_t>(i)] * inv_phi;
+        const double w_tot_i = w1_i + a2_cache[static_cast<std::size_t>(i)];
+        w1_dpop[static_cast<std::size_t>(i)] = w1_i * dphi_over_phi;
+
+        for (uword j = 0; j < p; ++j) {
+          const double w_xj = w_tot_i * Xp[j * n + i];
+          double* row_j = ibb.data() + j * p;
+          for (uword k = j; k < p; ++k) row_j[k] += w_xj * Xp[k * n + i];
+        }
+      }
+
+      const std::size_t utid = static_cast<std::size_t>(tid);
+      nll_local[utid] = ln;
+      nll_comp[utid] = lc;
+      glik_local[utid] = std::move(gl);
+      ibb_local[utid] = std::move(ibb);
+    }
+
+    if (invalid != 0) return fail_g();
+
+    double nll_part = 0.0, nll_c = 0.0;
+    for (std::size_t t = 0; t < nll_local.size(); ++t) {
+      simplex_fast::two_sum_acc(nll_part, nll_c, nll_local[t]);
+      nll_c += nll_comp[t];
+    }
+    nll_part += nll_c;
+
+    vec grad_g(q, arma::fill::zeros);
+    for (std::size_t t = 0; t < glik_local.size(); ++t) {
+      if (glik_local[t].empty()) continue;
+      for (uword k = 0; k < q; ++k) grad_g[k] += glik_local[t][k];
+    }
+
+    double logdet_Ibb = 0.0;
+    if (p > 0) {
+      mat Ibb(p, p, arma::fill::zeros);
+      for (std::size_t t = 0; t < ibb_local.size(); ++t) {
+        if (ibb_local[t].empty()) continue;
+        for (uword j = 0; j < p; ++j) {
+          for (uword k = j; k < p; ++k) Ibb(j, k) += ibb_local[t][j * p + k];
+        }
+      }
+      for (uword j = 0; j < p; ++j) {
+        for (uword k = j + 1; k < p; ++k) Ibb(k, j) = Ibb(j, k);
+      }
+
+      mat R;
+      if (!arma::chol(R, Ibb)) return fail_g();
+      for (uword j = 0; j < p; ++j) logdet_Ibb += 2.0 * std::log(R(j, j));
+      mat Rinv;
+      if (!arma::inv(Rinv, arma::trimatu(R))) return fail_g();
+      const mat Iinv = Rinv * Rinv.t();
+      const double* Ip = Iinv.memptr();
+
+      std::vector<std::vector<double>> gpen_local(static_cast<std::size_t>(threads));
+#ifdef _OPENMP
+      #pragma omp parallel num_threads(threads) if(threads > 1)
+#endif
+      {
+        int tid = 0;
+#ifdef _OPENMP
+        tid = omp_get_thread_num();
+#endif
+        std::vector<double> gpen(q, 0.0);
+#ifdef _OPENMP
+        #pragma omp for schedule(static)
+#endif
+        for (uword i = 0; i < n; ++i) {
+          double quad = 0.0;
+          for (uword j = 0; j < p; ++j) {
+            const double xij = Xp[j * n + i];
+            double s = Ip[j * p + j] * xij;
+            for (uword k = j + 1; k < p; ++k) {
+              s += 2.0 * Ip[k * p + j] * Xp[k * n + i];
+            }
+            quad += xij * s;
+          }
+          const double coeff = -0.5 * w1_dpop[static_cast<std::size_t>(i)] * quad;
+          for (uword k = 0; k < q; ++k) gpen[k] += coeff * Zp[k * n + i];
+        }
+        gpen_local[static_cast<std::size_t>(tid)] = std::move(gpen);
+      }
+
+      for (std::size_t t = 0; t < gpen_local.size(); ++t) {
+        if (gpen_local[t].empty()) continue;
+        for (uword k = 0; k < q; ++k) grad_g[k] += gpen_local[t][k];
+      }
+    }
+
+    const double reml_nll = -cst_sum + nll_part + 0.5 * logdet_Ibb;
+    if (!std::isfinite(reml_nll) || !grad_g.is_finite()) return fail_g();
+    return simplex_fast::EvalResult{reml_nll, std::move(grad_g), true, last_n_sat};
+  };
+
+  // Initial beta optimization at starting gamma.
+  auto b_res = optimize_beta(theta);
+  if (!b_res.valid || !std::isfinite(b_res.nll)) {
+    Rcpp::stop("Failed to optimize mean parameters during REML initialization.");
+  }
+
+  int convergence = 1;
+  int iter_done = 0;
+  std::string message = "Maximum number of iterations reached.";
+  double std_nll = b_res.nll;
+  double reml_nll = std::numeric_limits<double>::infinity();
+  vec grad_reml(d, arma::fill::zeros);
+
+  for (int outer = 0; outer < maxit; ++outer) {
+    Rcpp::checkUserInterrupt();
+    iter_done = outer + 1;
+    const vec theta_prev = theta;
+
+    // 1. Gamma step holding beta fixed.
+    if (!prepare_beta_cache(theta.head(p))) {
+      Rcpp::stop("Non-finite evaluation while updating dispersion parameters in REML.");
+    }
+    if (q > 0) {
+      Rcpp::List g_opt = simplex_fast::bfgs_minimize(
+          theta.tail(q), eval_gamma_reml, 150, inner_rel_tol, inner_grad_tol, false);
+      theta.tail(q) = Rcpp::as<vec>(g_opt["par"]);
+    }
+
+    // 2. Beta step holding gamma fixed.
+    b_res = optimize_beta(theta);
+    if (!b_res.valid || !std::isfinite(b_res.nll)) {
+      Rcpp::stop("Non-finite evaluation while updating mean parameters in REML.");
+    }
+    std_nll = b_res.nll;
+
+    // 3. Evaluate exact REML objective and full gradient at updated (beta, gamma).
+    if (!prepare_beta_cache(theta.head(p))) {
+      Rcpp::stop("Non-finite evaluation while assessing REML convergence.");
+    }
+    auto g_cur = eval_gamma_reml(theta.tail(q));
+    if (!g_cur.valid || !std::isfinite(g_cur.nll)) {
+      Rcpp::stop("Non-finite REML objective at updated parameters.");
+    }
+    reml_nll = g_cur.nll;
+    if (p > 0) grad_reml.head(p) = b_res.grad.head(p);
+    if (q > 0) grad_reml.tail(q) = g_cur.grad;
+
+    const double ginf = arma::abs(grad_reml).max();
+    const double step_inf = arma::abs(theta - theta_prev).max();
+    const double scale = 1.0 + arma::abs(theta).max();
+
+    if (trace) {
+      Rcpp::Rcout << "reml_outer=" << iter_done
+                  << std::setprecision(15)
+                  << " reml_nll=" << reml_nll
+                  << " std_nll=" << std_nll
+                  << std::setprecision(6)
+                  << " grad_inf=" << ginf
+                  << " step=" << (step_inf / scale) << '\n';
+    }
+
+    if (ginf <= grad_tol) {
+      convergence = 0;
+      message = "Converged: REML gradient tolerance satisfied.";
+      break;
+    }
+    if (step_inf <= std::max(rel_tol, 1e-9) * scale && ginf <= std::sqrt(grad_tol)) {
+      convergence = 0;
+      message = "Converged: relative parameter tolerance satisfied.";
+      break;
+    }
+  }
+
+  return List::create(
+    Named("par") = theta,
+    Named("value") = std_nll,
+    Named("reml_value") = reml_nll,
+    Named("gradient") = grad_reml,
+    Named("convergence") = convergence,
+    Named("message") = message,
+    Named("iterations") = iter_done,
+    Named("function_evaluations") = fn_evals,
+    Named("gradient_evaluations") = grad_evals,
+    Named("n_saturated") = last_n_sat
+  );
+}
+
+
+// Fast exact damped Newton-Raphson solver for zero-/one-inflated boundary
+// logistic (binary) and 3-class multinomial logistic submodels.
+// [[Rcpp::export]]
+Rcpp::List simplex_boundary_logit_cpp(
+    const arma::ivec& y_cat,
+    const arma::mat& X0,
+    const arma::mat& X1,
+    const bool has_zero,
+    const bool has_one,
+    const int maxit = 100,
+    const double tol = 1e-10,
+    Rcpp::Nullable<Rcpp::NumericVector> off0_ = R_NilValue,
+    Rcpp::Nullable<Rcpp::NumericVector> off1_ = R_NilValue,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue) {
+
+  if (!has_zero && !has_one) {
+    Rcpp::stop("At least one of 'has_zero' or 'has_one' must be TRUE.");
+  }
+
+  const uword n = y_cat.n_elem;
+  const uword p0 = has_zero ? X0.n_cols : 0;
+  const uword p1 = has_one ? X1.n_cols : 0;
+  const uword d = p0 + p1;
+
+  if (has_zero && (X0.n_rows != n || p0 == 0)) {
+    Rcpp::stop("Non-conformable zero-inflation design matrix 'X0'.");
+  }
+  if (has_one && (X1.n_rows != n || p1 == 0)) {
+    Rcpp::stop("Non-conformable one-inflation design matrix 'X1'.");
+  }
+
+  const vec off0 = off0_.isNotNull() ? Rcpp::as<vec>(off0_.get()) : vec();
+  const vec off1 = off1_.isNotNull() ? Rcpp::as<vec>(off1_.get()) : vec();
+  const vec weights = weights_.isNotNull() ? Rcpp::as<vec>(weights_.get()) : vec();
+  if (has_zero && off0.n_elem != 0 && off0.n_elem != n) {
+    Rcpp::stop("Length of 'off0' does not match 'y_cat'.");
+  }
+  if (has_one && off1.n_elem != 0 && off1.n_elem != n) {
+    Rcpp::stop("Length of 'off1' does not match 'y_cat'.");
+  }
+  simplex_fast::validate_weights(weights, n);
+
+  const int* ycp = y_cat.memptr();
+  for (uword i = 0; i < n; ++i) {
+    if (ycp[i] < 0 || ycp[i] > 2) {
+      Rcpp::stop("'y_cat' entries must be 0 (interior), 1 (zero), or 2 (one).");
+    }
+  }
+
+  const bool use_off0 = has_zero && (off0.n_elem == n);
+  const bool use_off1 = has_one && (off1.n_elem == n);
+  const bool use_weights = (weights.n_elem == n);
+  const double* X0p = has_zero ? X0.memptr() : nullptr;
+  const double* X1p = has_one ? X1.memptr() : nullptr;
+  const double* o0p = use_off0 ? off0.memptr() : nullptr;
+  const double* o1p = use_off1 ? off1.memptr() : nullptr;
+  const double* wp = use_weights ? weights.memptr() : nullptr;
+
+  auto log1pexp = [](const double x) noexcept -> double {
+    if (x > 0.0) return x + std::log1p(std::exp(-x));
+    return std::log1p(std::exp(x));
+  };
+
+  struct BoundEval {
+    double nll;
+    vec grad;
+    mat hess;
+    bool valid;
+  };
+
+  auto eval_bound = [&](const vec& th, const bool need_hess) -> BoundEval {
+    BoundEval out;
+    out.nll = 0.0;
+    out.grad.zeros(d);
+    if (need_hess) out.hess.zeros(d, d);
+    out.valid = true;
+
+    double nll_s = 0.0, nll_c = 0.0;
+    const double* a0 = has_zero ? th.memptr() : nullptr;
+    const double* a1 = has_one ? (th.memptr() + p0) : nullptr;
+
+    for (uword i = 0; i < n; ++i) {
+      const double wi = use_weights ? wp[i] : 1.0;
+      const int cat = ycp[i];
+
+      if (has_zero && !has_one) {
+        double e0 = use_off0 ? o0p[i] : 0.0;
+        for (uword j = 0; j < p0; ++j) e0 += X0p[j * n + i] * a0[j];
+        if (!std::isfinite(e0)) { out.valid = false; return out; }
+        const double p0i = simplex_fast::logistic_stable(e0);
+        const double y0 = (cat == 1) ? 1.0 : 0.0;
+        simplex_fast::two_sum_acc(nll_s, nll_c, wi * (log1pexp(e0) - y0 * e0));
+        const double r0 = wi * (p0i - y0);
+        for (uword j = 0; j < p0; ++j) out.grad[j] += r0 * X0p[j * n + i];
+        if (need_hess) {
+          const double w00 = wi * p0i * (1.0 - p0i);
+          for (uword j = 0; j < p0; ++j) {
+            const double wx = w00 * X0p[j * n + i];
+            for (uword k = j; k < p0; ++k) out.hess(j, k) += wx * X0p[k * n + i];
+          }
+        }
+      } else if (!has_zero && has_one) {
+        double e1 = use_off1 ? o1p[i] : 0.0;
+        for (uword j = 0; j < p1; ++j) e1 += X1p[j * n + i] * a1[j];
+        if (!std::isfinite(e1)) { out.valid = false; return out; }
+        const double p1i = simplex_fast::logistic_stable(e1);
+        const double y1 = (cat == 2) ? 1.0 : 0.0;
+        simplex_fast::two_sum_acc(nll_s, nll_c, wi * (log1pexp(e1) - y1 * e1));
+        const double r1 = wi * (p1i - y1);
+        for (uword j = 0; j < p1; ++j) out.grad[j] += r1 * X1p[j * n + i];
+        if (need_hess) {
+          const double w11 = wi * p1i * (1.0 - p1i);
+          for (uword j = 0; j < p1; ++j) {
+            const double wx = w11 * X1p[j * n + i];
+            for (uword k = j; k < p1; ++k) out.hess(j, k) += wx * X1p[k * n + i];
+          }
+        }
+      } else {
+        double e0 = use_off0 ? o0p[i] : 0.0;
+        double e1 = use_off1 ? o1p[i] : 0.0;
+        for (uword j = 0; j < p0; ++j) e0 += X0p[j * n + i] * a0[j];
+        for (uword j = 0; j < p1; ++j) e1 += X1p[j * n + i] * a1[j];
+        if (!std::isfinite(e0) || !std::isfinite(e1)) { out.valid = false; return out; }
+
+        const double m = std::max(0.0, std::max(e0, e1));
+        const double ex_int = std::exp(-m);
+        const double ex0 = std::exp(e0 - m);
+        const double ex1 = std::exp(e1 - m);
+        const double denom = ex_int + ex0 + ex1;
+        const double lse = m + std::log(denom);
+        const double p0i = ex0 / denom;
+        const double p1i = ex1 / denom;
+        const double y0 = (cat == 1) ? 1.0 : 0.0;
+        const double y1 = (cat == 2) ? 1.0 : 0.0;
+
+        simplex_fast::two_sum_acc(nll_s, nll_c, wi * (lse - y0 * e0 - y1 * e1));
+        const double r0 = wi * (p0i - y0);
+        const double r1 = wi * (p1i - y1);
+        for (uword j = 0; j < p0; ++j) out.grad[j] += r0 * X0p[j * n + i];
+        for (uword j = 0; j < p1; ++j) out.grad[p0 + j] += r1 * X1p[j * n + i];
+
+        if (need_hess) {
+          const double w00 = wi * p0i * (1.0 - p0i);
+          const double w11 = wi * p1i * (1.0 - p1i);
+          const double w01 = -wi * p0i * p1i;
+          for (uword j = 0; j < p0; ++j) {
+            const double x0j = X0p[j * n + i];
+            const double wx00 = w00 * x0j;
+            for (uword k = j; k < p0; ++k) out.hess(j, k) += wx00 * X0p[k * n + i];
+            const double wx01 = w01 * x0j;
+            for (uword k = 0; k < p1; ++k) out.hess(j, p0 + k) += wx01 * X1p[k * n + i];
+          }
+          for (uword j = 0; j < p1; ++j) {
+            const double wx11 = w11 * X1p[j * n + i];
+            for (uword k = j; k < p1; ++k) out.hess(p0 + j, p0 + k) += wx11 * X1p[k * n + i];
+          }
+        }
+      }
+    }
+
+    out.nll = nll_s + nll_c;
+    if (need_hess) {
+      for (uword j = 0; j < d; ++j) {
+        for (uword k = j + 1; k < d; ++k) out.hess(k, j) = out.hess(j, k);
+      }
+    }
+    if (!std::isfinite(out.nll) || !out.grad.is_finite() ||
+        (need_hess && !out.hess.is_finite())) {
+      out.valid = false;
+    }
+    return out;
+  };
+
+  vec theta(d, arma::fill::zeros);
+  BoundEval cur = eval_bound(theta, true);
+  if (!cur.valid) {
+    Rcpp::stop("Non-finite initial evaluation in simplex_boundary_logit_cpp().");
+  }
+
+  int convergence = 1;
+  int iter_done = 0;
+  std::string message = "Maximum number of iterations reached.";
+
+  for (int iter = 0; iter < maxit; ++iter) {
+    Rcpp::checkUserInterrupt();
+    iter_done = iter + 1;
+
+    const double ginf = arma::abs(cur.grad).max();
+    if (ginf <= tol) {
+      convergence = 0;
+      message = "Converged: gradient tolerance satisfied.";
+      break;
+    }
+
+    vec dir;
+    double slope = 0.0;
+    bool have_dir = false;
+    const double gnorm = arma::norm(cur.grad, 2);
+
+    auto try_chol = [&](const mat& M) -> bool {
+      mat R;
+      if (!arma::chol(R, M)) return false;
+      vec tmp;
+      if (!arma::solve(tmp, arma::trimatl(R.t()), -cur.grad, arma::solve_opts::no_approx)) return false;
+      if (!arma::solve(dir, arma::trimatu(R), tmp, arma::solve_opts::no_approx)) return false;
+      if (!dir.is_finite()) return false;
+      slope = arma::dot(cur.grad, dir);
+      return std::isfinite(slope) && (slope < -1e-14 * gnorm * arma::norm(dir, 2));
+    };
+
+    have_dir = try_chol(cur.hess);
+    if (!have_dir) {
+      double ridge = 1e-10;
+      for (int rt = 0; rt < 14 && !have_dir; ++rt) {
+        mat Hr = cur.hess;
+        Hr.diag() += ridge;
+        have_dir = try_chol(Hr);
+        ridge *= 10.0;
+      }
+    }
+    if (!have_dir) {
+      dir = -cur.grad;
+      slope = -(gnorm * gnorm);
+    }
+
+    double step = 1.0;
+    if (!have_dir) {
+      const double dmax = arma::abs(dir).max();
+      if (std::isfinite(dmax) && dmax > 1.0) step = 1.0 / dmax;
+    }
+
+    bool accepted = false;
+    BoundEval cand;
+    for (int ls = 0; ls < 40; ++ls) {
+      cand = eval_bound(theta + step * dir, ls == 0);
+      if (cand.valid && cand.nll <= cur.nll + 1e-4 * step * slope) {
+        if (ls > 0) cand = eval_bound(theta + step * dir, true);
+        accepted = cand.valid;
+        break;
+      }
+      step *= 0.5;
+    }
+
+    if (!accepted) {
+      if (ginf <= std::sqrt(tol)) {
+        convergence = 0;
+        message = "Converged: objective stationary (line search reached its floor).";
+      } else {
+        convergence = 2;
+        message = "Line search failed to find a sufficient decrease.";
+      }
+      break;
+    }
+
+    const double rel_ch = std::abs(cur.nll - cand.nll) / (1.0 + std::abs(cur.nll));
+    theta += step * dir;
+    cur = std::move(cand);
+
+    if (arma::abs(cur.grad).max() <= tol) {
+      convergence = 0;
+      message = "Converged: gradient tolerance satisfied.";
+      break;
+    }
+    if (rel_ch <= 1e-13 && arma::abs(cur.grad).max() <= std::sqrt(tol)) {
+      convergence = 0;
+      message = "Converged: relative objective tolerance satisfied.";
+      break;
+    }
+  }
+
+  Rcpp::NumericVector pi0(n, 0.0), pi1(n, 0.0), eta0(n, 0.0), eta1(n, 0.0);
+  double* pi0p = pi0.begin();
+  double* pi1p = pi1.begin();
+  double* e0p = eta0.begin();
+  double* e1p = eta1.begin();
+  const double* a0 = has_zero ? theta.memptr() : nullptr;
+  const double* a1 = has_one ? (theta.memptr() + p0) : nullptr;
+
+  for (uword i = 0; i < n; ++i) {
+    if (has_zero && !has_one) {
+      double e0 = use_off0 ? o0p[i] : 0.0;
+      for (uword j = 0; j < p0; ++j) e0 += X0p[j * n + i] * a0[j];
+      e0p[i] = e0;
+      pi0p[i] = simplex_fast::logistic_stable(e0);
+    } else if (!has_zero && has_one) {
+      double e1 = use_off1 ? o1p[i] : 0.0;
+      for (uword j = 0; j < p1; ++j) e1 += X1p[j * n + i] * a1[j];
+      e1p[i] = e1;
+      pi1p[i] = simplex_fast::logistic_stable(e1);
+    } else {
+      double e0 = use_off0 ? o0p[i] : 0.0;
+      double e1 = use_off1 ? o1p[i] : 0.0;
+      for (uword j = 0; j < p0; ++j) e0 += X0p[j * n + i] * a0[j];
+      for (uword j = 0; j < p1; ++j) e1 += X1p[j * n + i] * a1[j];
+      e0p[i] = e0;
+      e1p[i] = e1;
+      const double m = std::max(0.0, std::max(e0, e1));
+      const double ex_int = std::exp(-m);
+      const double ex0 = std::exp(e0 - m);
+      const double ex1 = std::exp(e1 - m);
+      const double denom = ex_int + ex0 + ex1;
+      pi0p[i] = ex0 / denom;
+      pi1p[i] = ex1 / denom;
+    }
+  }
+
+  return List::create(
+    Named("par") = theta,
+    Named("value") = cur.nll,
+    Named("gradient") = cur.grad,
+    Named("hessian") = cur.hess,
+    Named("pi0") = pi0,
+    Named("pi1") = pi1,
+    Named("eta0") = eta0,
+    Named("eta1") = eta1,
+    Named("convergence") = convergence,
+    Named("message") = message,
+    Named("iterations") = iter_done
+  );
 }

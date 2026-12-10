@@ -55,10 +55,13 @@ test_that("an aliased mean column is dropped and reported as NA", {
   expect_identical(fa$df, fr$df)
   expect_identical(fa$df.residual, fr$df.residual)
   expect_identical(attr(logLik(fa), "df"), sum(est))
-  expect_identical(dim(vcov(fa)), rep(sum(est), 2L))
-  expect_identical(rownames(vcov(fa)), names(fr$par))
+  expect_identical(dim(vcov(fa)), rep(length(coef(fr)), 2L))
+  expect_identical(rownames(vcov(fa)), names(coef(fr)))
   expect_equal(vcov(fa), vcov(fr), tolerance = 1e-5)
-  expect_identical(dimnames(fa$hessian), dimnames(vcov(fa)))
+  expect_identical(dim(vcov(fa, model = "all")), rep(sum(est), 2L))
+  expect_identical(rownames(vcov(fa, model = "all")), names(fr$par))
+  expect_equal(vcov(fa, model = "all"), vcov(fr, model = "all"), tolerance = 1e-5)
+  expect_identical(dimnames(fa$hessian), dimnames(vcov(fa, model = "all")))
 
   # x = TRUE stores the FULL design, aliased column included.
   expect_identical(colnames(fa$x$mean), c("(Intercept)", "x1", "x2"))
@@ -85,7 +88,8 @@ test_that("predict, summary and confint survive an aliased fit", {
                predict(fr, newdata = nd, re.form = NA), tolerance = 1e-6)
   both <- predict(fa, newdata = nd, type = "both")
   expect_false(anyNA(both))
-  expect_equal(both$phi, predict(fr, newdata = nd, type = "dispersion"),
+  expect_identical(rownames(both), rownames(nd))
+  expect_equal(both$phi, unname(predict(fr, newdata = nd, type = "dispersion")),
                tolerance = 1e-6)
 
   # summary(): NA rows for the aliased terms, a note in the printout.
@@ -139,7 +143,8 @@ test_that("an unaliased mixed fit is unchanged and AIC/BIC match the fit", {
   expect_identical(attr(logLik(fr), "df"), length(fr$par))
   expect_equal(AIC(fr), fr$AIC)
   expect_equal(BIC(fr), fr$BIC)
-  expect_identical(dim(vcov(fr)), rep(length(fr$par), 2L))
+  expect_identical(dim(vcov(fr)), rep(length(coef(fr)), 2L))
+  expect_identical(dim(vcov(fr, model = "all")), rep(length(fr$par), 2L))
   expect_identical(summary(fr)$npar, length(fr$par))
 
   fa <- suppressWarnings(fit_mixed(y ~ x1 + x2 | z1, dat_a))

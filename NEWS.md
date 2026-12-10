@@ -1,59 +1,102 @@
 # fastsimplexreg (development version)
 
+## New models
+
+* **Longitudinal simplex GEE (`fastsimplexgee()`).** Score-based generalized
+  estimating equations in C++ with OpenMP for repeated-measures proportions,
+  supporting `"Ind"`, `"Exc"`, `"AR1"` and continuous-time `"CAR1"` working
+  correlations, Liang-Zeger robust and model-based covariance matrices,
+  QIC / QICu, residual autocorrelation plots, and standard extractor and
+  `broom`/`generics` methods.
+* **Zero/one-inflated simplex regression (`fastsimplexzois()`).** Handles
+  continuous proportions on the closed interval `[0, 1]` with point mass at
+  0, at 1, or at both through a multi-part `Formula`
+  (`y ~ mu | phi | zero | one`), exact factorized maximum likelihood,
+  randomized quantile residuals, simulation, and standard extractor methods.
+
+## Extensions to fixed and mixed models
+
+* **Cox-Reid REML (`type = "REML"`).** `fastsimplexreg()` and
+  `fastsimplexreg.fit()` support exact Cox-Reid restricted maximum likelihood
+  for bias-adjusted dispersion estimates in small samples.
+* **Additional links and observation weights.** Added the `"cauchit"` mean link
+  and `"loglog"` alias (matching `"neglog"`), `"sqrt"` and `"identity"`
+  dispersion links (`link.phi`), and case `weights` (plus `weights()`
+  extractors) across fixed, mixed, GEE, and zero/one-inflated models.
+* **Mixed-model inference and prediction.** Added population-marginal
+  predictions `predict(fit, type = "marginal")` via 1D Gauss-Hermite
+  projection, AGHQ posterior means and covariances in `ranef(fit, method = "mean")`,
+  unconditional cluster simulation in `simulate(fit, re.form = NA)`, and
+  profile-likelihood confidence intervals `confint(fit, method = "profile")`
+  for both fixed and mixed fits.
+* **New functions and S3 methods.** Exported `fastsimplexreg.fit()`,
+  `fastsimplexreg.control()`, `simplex_linkfun()`, and `fixef()`. Added
+  `anova()` (with Self-Liang boundary-adjusted likelihood-ratio tests for
+  variance components), `extractAIC()`, `hatvalues()`, `cooks.distance()`,
+  `pseudo.r.squared`, `formula()`, `model.frame()`, and `update()` for mixed
+  fits, `vcov(..., model = ...)` submodel slicing, delayed S3 methods for
+  `sandwich::estfun()`, `sandwich::bread()`, and `generics`/`broom`
+  (`tidy()`, `glance()`, `augment()`), and `stdPerr` (exact-variance Pearson),
+  `stdscor` (standardized score), and `adjvar` residual types.
+* Mixed fits also gain `deviance()`, `model.matrix()`, `terms()`, and
+  `simulate()`. `coef(fit, "all")` prefixes dispersion terms with `(phi)_`,
+  and `vcov()` defaults to `model = "fixed"` so it conforms to `coef()`
+  (pass `model = "all"` for the full covariance matrix including variance
+  components).
+
+## Performance
+
+* **Analytic observed Hessian and hybrid Fisher-scoring/Newton solver.**
+  Fixed-effects fits compute the observed information analytically in a single
+  C++ OpenMP pass rather than by finite differences, and use a hybrid
+  Fisher-scoring to damped Newton-Raphson solver for moderate dimensions
+  (`d <= 32`) with scaled-`H0`, `O(d^2)` BFGS for wider designs.
+* **Zero-allocation mixed engine.** For `q <= 3` random effects, the AGHQ
+  cluster loop runs in stack arithmetic with per-thread scratch buffers and no
+  BLAS/LAPACK calls inside OpenMP, removing thread contention and speeding up
+  large mixed fits substantially.
+* **C++ OpenMP across post-fit methods.** Residuals, deviance, expected Fisher
+  information, starting values, and fixed/mixed predictions all run in C++ with
+  OpenMP; `dsimplex()`/`psimplex()`/`qsimplex()`/`rsimplex()` avoid unnecessary
+  copies on named doubles and use scalar fast paths; `.simplex_aliased()` uses
+  a fast Cholesky rank check before falling back to QR.
+* **Compensated summation.** The objective and score use block-compensated
+  accumulation (TwoSum) so large single-thread fits do not stall near the
+  optimum and match multi-thread runs to rounding.
+
 ## Fixes
 
-* **`psimplex(lower.tail = FALSE)` for a small `mu`.** The upper tail lost
-  accuracy as `mu` shrank (an absolute error of 1e-5 or more at `mu = 1e-8`,
-  up to 0.8 for `mu <= 1e-10`) because two terms of size ~1e8 were subtracted.
-  Both tails are now accurate: lower plus upper tail equals 1 to 2e-16 for `mu`
-  from 1e-12 to `1 - 1e-8`, and `log.p = TRUE` is accurate also when the
-  probability is close to 1. Fits were not affected.
-* **`qsimplex(lower.tail = FALSE)` for a small `p`.** It lost digits below
-  `p` = 1e-10 and returned 1 for `p` = 1e-20 (true value 0.959). Each tail is
-  now solved directly, also with `log.p = TRUE` (`p` down to 1e-300 and
-  log-probabilities down to -1000 round-trip).
-* **`logLik()`, `AIC()` and `BIC()` counted aliased coefficients**, so `AIC(fit)`
-  differed from `fit$AIC` by 2 per aliased column. Only estimable parameters
-  are counted.
-* **`fastsimplexregmixed()` detects aliased columns** in the mean and dispersion
-  designs, as `fastsimplexreg()` does: they are reported as `NA` and the model
-  is fitted on the remaining columns. It used to return an arbitrary split with
-  `NA` standard errors.
-* **A non-finite gradient is rejected.** At extreme parameters the gradient could
-  be `NaN` while the objective was reported valid.
-* **Large single-thread fits no longer stall near the optimum.** The objective
-  and score are now summed with compensated accumulation. The rounding noise of
-  a plain sum of 1e6 terms exceeded the decrease the line search was looking
-  for. In a simulated example with n = 1e6 and one thread the fit takes about
-  100 objective evaluations instead of about 600 (about 4 s instead of 20 s)
-  and matches the 8-thread fit. For n <= 1e5 the objective and score agree to
-  about 1e-14 and the estimates are identical or within the optimizer
-  tolerance (up to 2e-8 observed).
+* **OpenMP thread safety.** Replaced R C API calls (`R::pnorm`, `ISNAN`,
+  `R_FINITE`) inside OpenMP regions with pure C++ math primitives, added
+  `-DARMA_NO_DEBUG`, and added periodic interrupt checks in `rsimplex()`.
+* **Exact `rsimplex()` at extreme dispersion.** Removed catastrophic
+  cancellation in the inverse-Gaussian draw so extreme `phi` values no longer
+  collapse to tiny values or touch the boundary of `(0, 1)`.
+* **Exact tails in `psimplex()`, `qsimplex()`, and quantile residuals.**
+  Both tails of `psimplex()` and `qsimplex()` are evaluated accurately down to
+  tiny `mu` and `p` (including `log.p = TRUE` near 0 and 1), and upper-tail
+  quantile residuals switch to the upper tail rather than overflowing to `Inf`.
+* **Formula prediction and scoping.** Preserved `predvars` and `dataClasses`
+  across submodels and routed `predict(newdata)` through `model.frame()`, so
+  `poly()`, `scale()`, splines, constants (such as `sin(pi * x)`), and
+  external offsets predict accurately. `predict()` also evaluates only the
+  covariates needed by the requested `type` and `re.form`, and
+  `predict.simplex_fast_mixed()` honors `na.action = na.exclude` and preserves
+  row names.
+* **Aliased designs, `subset`, and diagnostics.** Fixed `vcov()`/`hessian`
+  row names on aliased fixed-effects fits; extended rank-deficiency detection
+  to mixed fits; excluded aliased parameters from `logLik()`, `AIC()`, and
+  `BIC()`; forwarded `subset` and `weights` through `model.frame()`; made
+  starting values offset-aware; rejected non-finite gradients; distinguished
+  non-convergence from `inference = FALSE` in summaries; and fixed `ngrps()`
+  coexistence with `lme4`.
 
-## New
+## Documentation and packaging
 
-* Mixed fits gain `deviance()`, `model.matrix()`, `terms()` and `simulate()`
-  (conditional on the estimated random effects). `coef(fit, "all")` now names
-  the dispersion coefficients `(phi)_*`; they repeated `(Intercept)` before.
-
-## Documentation
-
-* Removed claims the data do not support: `information = "expected"` is not
-  twenty times cheaper (the information step is 4 to 6 times cheaper for five
-  parameters, the whole fit under 10%); the fixed-effects linear predictors in
-  the objective and score do not use BLAS; quantile residuals are deterministic,
-  not randomized; the `nAGQ` by `q` values are suggestions, not defaults.
-  `grad_tol` and `rel_tol` are described as implemented.
-* Benchmark figures state the version they were measured with (0.2.1). Identical
-  estimates are claimed for simulated data only; on the real data sets the
-  dispersion intercepts differ by 0.065 to 0.082, which equals log(n/(n - p)):
-  simplexreg appears to rescale the dispersion by n/(n - p).
-* Spelling is en-US throughout (`Language: en-US`).
-
-## Tests
-
-* `rsimplex()` is checked against `psimplex()` (Kolmogorov-Smirnov), and the
-  zero cross term of the expected information is checked with numeric scores.
+* Moved `ggplot2` and `rlang` from `Imports` to `Suggests` to keep the base
+  installation lightweight.
+* Standardized spelling to en-US (`Language: en-US`) and verified all cited
+  references against their DOIs.
 
 # fastsimplexreg 0.2.4
 

@@ -124,7 +124,8 @@ test_that("S3 methods return the expected shapes", {
 
   expect_length(coef(fit, "all"), 4L)
   expect_length(coef(fit, "mean"), 2L)
-  expect_equal(dim(vcov(fit)), c(5L, 5L))
+  expect_equal(dim(vcov(fit)), c(4L, 4L))
+  expect_equal(dim(vcov(fit, model = "all")), c(5L, 5L))
   expect_equal(attr(logLik(fit), "df"), 5L)
   expect_identical(nobs(fit), 800L)
   expect_identical(ngrps(fit), 80L)
@@ -201,9 +202,21 @@ test_that("predict keeps the length of newdata when rows carry NA", {
                              nAGQ = 5L, n_threads = 1L, inference = FALSE)
   nd <- data.frame(g = factor(c("1", "2", "3"), levels = levels(dat$g)),
                    x1 = c(0.5, NA, 0.3), z1 = c(0.1, 0.2, NA))
+  rownames(nd) <- c("a", "b", "c")
   p <- predict(fit, newdata = nd, type = "response")
   expect_length(p, 3L)
-  expect_equal(which(is.na(p)), c(2L, 3L))
+  expect_identical(names(p), rownames(nd))
+  expect_equal(unname(which(is.na(p))), 2L)
+
+  pd <- predict(fit, newdata = nd, type = "dispersion")
+  expect_length(pd, 3L)
+  expect_identical(names(pd), rownames(nd))
+  expect_equal(unname(which(is.na(pd))), 3L)
+
+  both <- predict(fit, newdata = nd, type = "both")
+  expect_equal(nrow(both), 3L)
+  expect_identical(rownames(both), rownames(nd))
+  expect_equal(which(is.na(both$mu)), c(2L, 3L))
 })
 
 test_that("VarCorr refuses a meaningless sigma instead of ignoring it", {

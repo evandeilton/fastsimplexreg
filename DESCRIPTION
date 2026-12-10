@@ -7,19 +7,19 @@ Authors@R:
            family = "Lopes",
            email = "evandeilton@gmail.com",
            role = c("aut", "cre"))
-Description: High-performance maximum-likelihood estimation of simplex
-    regression models for continuous proportions in the open interval (0, 1),
-    following Barndorff-Nielsen and Jorgensen (1991)
-    <doi:10.1016/0047-259X(91)90008-P>. Separate submodels for the mean and the
-    dispersion are specified through a multi-part 'Formula' interface
-    (y ~ x1 + x2 | z1 + z2), with 'logit', 'probit', 'cloglog' and 'neglog'
-    links for the mean and a log link for the dispersion. The numerical hot path
-    -- log-likelihood, analytic score, a native 'BFGS' optimizer, density,
-    distribution and quantile functions, random generation, prediction and link
-    inverses -- is implemented in C++ using 'RcppArmadillo', 'BLAS'/'LAPACK' and
-    optional 'OpenMP' parallelism, so that models scale to large data sets. A
-    complete density, distribution, quantile and random-generation family and a
-    full set of extractor and prediction methods are provided.
+Description: High-performance estimation of simplex regression models for
+    continuous proportions on (0, 1) and [0, 1], following Barndorff-Nielsen
+    and Jorgensen (1991) <doi:10.1016/0047-259X(91)90008-P>. Supports
+    fixed-effects regression (maximum likelihood and Cox-Reid restricted
+    maximum likelihood) with multi-part 'Formula' mean and dispersion
+    submodels, two-level mixed-effects models integrated via adaptive
+    Gauss-Hermite quadrature (AGHQ), longitudinal score-based generalized
+    estimating equations (GEE) with exchangeable, AR(1) and continuous-time
+    AR(1) working correlation structures, and zero-, one- and zero-one-inflated
+    simplex regression models. The numerical hot path is implemented in C++17
+    using 'RcppArmadillo', 'BLAS'/'LAPACK' and optional 'OpenMP' parallelism,
+    paired with a complete distribution family and standard extractor,
+    inference, diagnostic and tidying methods.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Depends:
@@ -28,8 +28,6 @@ Imports:
     Rcpp,
     Formula,
     stats,
-    ggplot2,
-    rlang,
     nlme
 LinkingTo:
     Rcpp,
@@ -38,7 +36,12 @@ Suggests:
     testthat (>= 3.0.0),
     knitr,
     rmarkdown,
+    ggplot2,
+    rlang,
     patchwork,
+    sandwich,
+    lmtest,
+    car,
     numDeriv,
     betareg,
     microbenchmark,
@@ -47,7 +50,9 @@ Suggests:
     MASS,
     scales,
     dplyr,
-    tidyr
+    tidyr,
+    generics,
+    broom
 VignetteBuilder: knitr
 URL: https://github.com/evandeilton/fastsimplexreg, https://evandeilton.github.io/fastsimplexreg/
 BugReports: https://github.com/evandeilton/fastsimplexreg/issues

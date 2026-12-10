@@ -23,8 +23,10 @@ An object of class \code{"summary.simplex_fast"}, a list whose main
 component \code{coefficients} is itself a list with the \code{mean} and \code{dispersion}
 coefficient tables (each with columns \code{Estimate}, \verb{Std. Error}, \verb{z value}
 and \verb{Pr(>|z|)}), together with the quantile residuals, the links, fit
-statistics (log-likelihood, AIC, BIC, deviance) and optimizer diagnostics.
-The \code{print} method returns its argument invisibly.
+statistics (log-likelihood, AIC, BIC, deviance and \code{pseudo.r.squared}, the
+squared correlation between \eqn{g(y)} and \eqn{\hat\eta_\mu} following
+Ferrari and Cribari-Neto, 2004) and optimizer diagnostics. The \code{print}
+method returns its argument invisibly.
 }
 \description{
 Produces a summary of a fitted \code{"simplex_fast"} object, including coefficient

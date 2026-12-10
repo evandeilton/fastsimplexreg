@@ -7,7 +7,7 @@
 \method{plot}{simplex_fast_mixed}(
   x,
   which = 1:4,
-  type = c("quantile", "deviance", "pearson", "response"),
+  type = c("quantile", "deviance", "pearson", "response", "stdPerr", "stdscor", "adjvar"),
   smooth = TRUE,
   ...
 )
@@ -17,9 +17,9 @@
 
 \item{which}{Integer subset of \code{1:4} selecting panels.}
 
-\item{type}{Type of residual used in panels 1-3: \code{"quantile"} (the default;
-quantile residuals), \code{"deviance"}, \code{"pearson"} or
-\code{"response"}. See \code{\link[=residuals.simplex_fast_mixed]{residuals.simplex_fast_mixed()}}.}
+\item{type}{Type of residual used in panels 1-3: \code{"quantile"} (default),
+\code{"deviance"}, \code{"pearson"}, \code{"response"}, \code{"stdPerr"}, \code{"stdscor"} or
+\code{"adjvar"}. See \code{\link[=residuals.simplex_fast_mixed]{residuals.simplex_fast_mixed()}}.}
 
 \item{smooth}{Logical; add a LOESS smoother.}
 
@@ -30,8 +30,7 @@ Invisibly, a \code{ggplot}/\pkg{patchwork} object or a list of \code{ggplot}s.
 }
 \description{
 Diagnostic plots built with \pkg{ggplot2}, sharing the panels of
-\code{\link[=plot.simplex_fast]{plot.simplex_fast()}} but based on the mixed-model fit (residuals are
-conditional on the empirical-Bayes random effects).
+\code{\link[=plot.simplex_fast]{plot.simplex_fast()}} based on conditional residuals.
 }
 \examples{
 set.seed(1)

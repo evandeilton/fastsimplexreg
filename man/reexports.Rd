@@ -3,6 +3,7 @@
 \docType{import}
 \name{reexports}
 \alias{reexports}
+\alias{fixef}
 \alias{ranef}
 \alias{VarCorr}
 \title{Objects exported from other packages}
@@ -12,6 +13,6 @@ These objects are imported from other packages. Follow the links
 below to see their documentation.
 
 \describe{
-  \item{nlme}{\code{\link[nlme:ranef]{ranef()}}, \code{\link[nlme:VarCorr]{VarCorr()}}}
+  \item{nlme}{\code{\link[nlme:fixef]{fixef()}}, \code{\link[nlme:ranef]{ranef()}}, \code{\link[nlme:VarCorr]{VarCorr()}}}
 }}
 

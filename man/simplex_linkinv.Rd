@@ -2,38 +2,67 @@
 % Please edit documentation in R/links.R
 \name{simplex_linkinv}
 \alias{simplex_linkinv}
-\title{Inverse of the Simplex Mean Link}
+\alias{simplex_linkfun}
+\title{Simplex Mean Link Functions and Their Inverses}
 \usage{
-simplex_linkinv(eta, link = c("logit", "probit", "cloglog", "neglog"))
+simplex_linkinv(
+  eta,
+  link = c("logit", "probit", "cloglog", "neglog", "loglog", "cauchit"),
+  n_threads = 1L
+)
+
+simplex_linkfun(
+  mu,
+  link = c("logit", "probit", "cloglog", "neglog", "loglog", "cauchit"),
+  n_threads = 1L
+)
 }
 \arguments{
 \item{eta}{Numeric vector; the linear predictor for the mean.}
 
 \item{link}{Character string selecting the mean link. One of \code{"logit"},
-\code{"probit"}, \code{"cloglog"} or \code{"neglog"}.}
+\code{"probit"}, \code{"cloglog"}, \code{"neglog"}, \code{"loglog"} or \code{"cauchit"}.}
+
+\item{n_threads}{Integer number of OpenMP threads. Use \code{0L} to request all
+threads available to the backend. Defaults to \code{1L} (serial).}
+
+\item{mu}{Numeric vector; means strictly inside \eqn{(0, 1)}.}
 }
 \value{
-A numeric vector of means in \eqn{(0, 1)}, of the same length as
-\code{eta}.
+For \code{simplex_linkinv()}, a numeric vector of means in \eqn{(0, 1)}
+of the same length as \code{eta}. For \code{simplex_linkfun()}, a numeric vector of
+linear predictors of the same length as \code{mu}.
 }
 \description{
-Computes the mean \eqn{\mu = g^{-1}(\eta)} from a linear predictor \code{eta},
-using the same C++ backend employed when fitting a model with
-\code{\link[=fastsimplexreg]{fastsimplexreg()}}. Four links are supported:
+Computes the inverse mean link \eqn{\mu = g^{-1}(\eta)} via
+\code{simplex_linkinv()} and the forward mean link \eqn{\eta = g(\mu)} via
+\code{simplex_linkfun()}, using the same C++ backend employed when fitting a model
+with \code{\link[=fastsimplexreg]{fastsimplexreg()}} or \code{\link[=fastsimplexregmixed]{fastsimplexregmixed()}}. Five distinct links are
+supported (with \code{"loglog"} accepted as an alias for \code{"neglog"}):
 \describe{
-\item{\code{logit}}{\eqn{g^{-1}(\eta) = 1 / (1 + e^{-\eta})}.}
-\item{\code{probit}}{\eqn{g^{-1}(\eta) = \Phi(\eta)}.}
-\item{\code{cloglog}}{\eqn{g^{-1}(\eta) = 1 - \exp(-\exp(\eta))}.}
-\item{\code{neglog}}{\eqn{g^{-1}(\eta) = \exp(-\exp(-\eta))}, following the
-definition in Zhang et al. (2016).}
+\item{\code{logit}}{\eqn{g^{-1}(\eta) = 1 / (1 + e^{-\eta})},
+\eqn{g(\mu) = \log\{\mu / (1 - \mu)\}}.}
+\item{\code{probit}}{\eqn{g^{-1}(\eta) = \Phi(\eta)},
+\eqn{g(\mu) = \Phi^{-1}(\mu)}.}
+\item{\code{cloglog}}{\eqn{g^{-1}(\eta) = 1 - \exp(-\exp(\eta))},
+\eqn{g(\mu) = \log\{-\log(1 - \mu)\}}.}
+\item{\code{neglog}, \code{loglog}}{\eqn{g^{-1}(\eta) = \exp(-\exp(-\eta))},
+\eqn{g(\mu) = -\log\{-\log(\mu)\}}, following the definition in
+Zhang et al. (2016).}
+\item{\code{cauchit}}{\eqn{g^{-1}(\eta) = \frac{1}{2} + \frac{1}{\pi}\arctan(\eta)},
+\eqn{g(\mu) = \tan\{\pi(\mu - \frac{1}{2})\}}.}
 }
 }
 \examples{
 eta <- seq(-3, 3, length.out = 7)
-simplex_linkinv(eta, link = "logit")
+mu <- simplex_linkinv(eta, link = "logit")
+mu
+simplex_linkfun(mu, link = "logit")
+
 simplex_linkinv(eta, link = "probit")
 simplex_linkinv(eta, link = "cloglog")
 simplex_linkinv(eta, link = "neglog")
+simplex_linkinv(eta, link = "cauchit")
 
 }
 \references{
@@ -44,5 +73,5 @@ the Simplex Distribution.
 \doi{10.18637/jss.v071.i11}
 }
 \seealso{
-\code{\link[=fastsimplexreg]{fastsimplexreg()}}
+\code{\link[=fastsimplexreg]{fastsimplexreg()}}, \code{\link[=fastsimplexregmixed]{fastsimplexregmixed()}}
 }

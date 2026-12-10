@@ -2,12 +2,13 @@
 % Please edit documentation in R/simplexreg.R
 \name{fastsimplexreg}
 \alias{fastsimplexreg}
+\alias{fastsimplexreg.fit}
 \title{Fit a Fast Simplex Regression with Variable Dispersion}
 \usage{
 fastsimplexreg(
   formula,
   data,
-  link = c("logit", "probit", "cloglog", "neglog"),
+  link = c("logit", "probit", "cloglog", "neglog", "loglog", "cauchit"),
   start = NULL,
   maxit = 300L,
   rel_tol = 1e-09,
@@ -21,7 +22,32 @@ fastsimplexreg(
   na.action = stats::na.omit,
   model = TRUE,
   x = FALSE,
-  y = TRUE
+  y = TRUE,
+  control = NULL,
+  link.phi = c("log", "sqrt", "identity"),
+  type = c("ML", "REML"),
+  weights = NULL
+)
+
+fastsimplexreg.fit(
+  y,
+  X,
+  Z = NULL,
+  link = c("logit", "probit", "cloglog", "neglog", "loglog", "cauchit"),
+  start = NULL,
+  maxit = 300L,
+  rel_tol = 1e-09,
+  grad_tol = 1e-06,
+  n_threads = 1L,
+  inference = TRUE,
+  information = c("observed", "expected"),
+  offset_mu = NULL,
+  offset_phi = NULL,
+  trace = FALSE,
+  control = NULL,
+  link.phi = c("log", "sqrt", "identity"),
+  type = c("ML", "REML"),
+  weights = NULL
 )
 }
 \arguments{
@@ -29,130 +55,131 @@ fastsimplexreg(
 Each part may carry its own \code{offset()} term: in
 \code{y ~ x1 + offset(a) | z1 + offset(b)}, \code{a} is added to the mean linear
 predictor and \code{b} to the dispersion linear predictor, each on its own link
-scale, and neither is estimated. The two are kept apart -- unlike
-\code{\link[stats:model.offset]{stats::model.offset()}}, which sums the offsets of every part of a
-multi-part formula -- and are rebuilt from \code{newdata} in
-\code{\link[=predict.simplex_fast]{predict.simplex_fast()}}, so \code{newdata} must supply every variable an
-offset uses.}
+scale, and neither is estimated. The two are kept separate and are rebuilt
+from \code{newdata} in \code{\link[=predict.simplex_fast]{predict.simplex_fast()}}.}
 
-\item{data}{A \code{data.frame} containing the response and covariates.}
+\item{data}{A \code{data.frame} (or object coercible to one) containing the
+response and covariates.}
 
 \item{link}{Character string selecting the mean link: \code{"logit"}, \code{"probit"},
-\code{"cloglog"} or \code{"neglog"}.}
+\code{"cloglog"}, \code{"neglog"}, \code{"loglog"} (alias for \code{"neglog"}) or \code{"cauchit"}.}
 
 \item{start}{Optional numeric starting vector \code{c(beta, gamma)}. When \code{NULL},
-fast link-specific starting values are used. \code{beta} and \code{gamma} refer to the
-columns that remain after aliased ones are dropped, so the length is
-\code{ncol(X) + ncol(Z)} of the reduced designs.}
+offset-aware link-specific starting values are computed in C++. \code{beta} and
+\code{gamma} correspond to the non-aliased columns of \code{X} and \code{Z}.}
 
-\item{maxit}{Integer; the maximum number of BFGS iterations.}
+\item{maxit}{Integer; the maximum number of optimizer iterations.}
 
 \item{rel_tol}{Numeric; tolerance on the relative change of the objective
-between two BFGS iterations, \eqn{|f_{k-1} - f_k| / (1 + |f_{k-1}|)}. The
-fit stops when this change is at most \code{rel_tol} and the gradient infinity
-norm is at most \code{sqrt(grad_tol)}. It also stops, reported as converged,
-when the line search can no longer find a sufficient decrease and the last
-relative change was at most \code{sqrt(rel_tol)}.}
+between iterations, \eqn{|f_{k-1} - f_k| / (1 + |f_{k-1}|)}.}
 
 \item{grad_tol}{Numeric; absolute tolerance on the infinity norm of the
-gradient of the NEGATIVE log-likelihood. That gradient is a sum over
-observations and is not scaled by \code{n}, so at large \code{n} this tolerance can
-be unreachable. The fit stops as soon as the norm is at most \code{grad_tol};
-\code{sqrt(grad_tol)} is the gradient bound in the \code{rel_tol} rule above.}
+gradient of the negative log-likelihood.}
 
-\item{n_threads}{Integer number of OpenMP threads; the loop over observations
-is parallelized. Use \code{0} to request all threads available to the backend.
-In the objective and score the linear predictors are accumulated inside
-that loop rather than through BLAS, so the fit time does not depend on how
-your BLAS is configured.
-Measured end-to-end speed-ups on a 24-core machine:
-
-\tabular{lrrrr}{
-\strong{problem} \tab \strong{2 threads} \tab \strong{4} \tab \strong{8} \tab \strong{16} \cr
-n = 1e5, p = 5   \tab 1.4x \tab 2.2x \tab 2.1x \tab 2.2x \cr
-n = 1e6, p = 10  \tab 1.9x \tab 3.2x \tab 5.0x \tab 5.2x \cr
-n = 5e6, p = 10  \tab 1.1x \tab 3.3x \tab 5.1x \tab 5.1x
-}
-
-Threading pays from roughly \code{n = 1e5} upwards and saturates near 5x, at
-which point the loop is memory-bound. The default is \code{1L} so that the
-package never oversubscribes a machine it does not own.
-
-Results are reproducible for a fixed \code{n_threads}. Across DIFFERENT thread
-counts the per-thread accumulators are summed in a different order, which
-perturbs the objective at the rounding level (~1e-14 relative); the line
-search then follows a slightly different path, so coefficients can differ
-by around \code{1e-8} relative. Compare with \code{\link[=all.equal]{all.equal()}}, not \code{\link[=identical]{identical()}}.}
+\item{n_threads}{Integer number of OpenMP threads. Use \code{0L} to request all
+threads available to the backend. Defaults to \code{1L} (serial). Results are
+reproducible for a fixed \code{n_threads}; across different thread counts,
+floating-point reduction order can introduce rounding-level differences.}
 
 \item{inference}{Logical; if \code{TRUE}, computes the information matrix, the
 variance-covariance matrix and the standard errors.}
 
 \item{information}{Character; which information matrix to invert for the
-standard errors. \code{"observed"} (default) uses the observed information, the
-Hessian of the negative log-likelihood obtained by central differences of
-the analytic score. \code{"expected"} uses the exact Fisher information, which
-for the simplex is available in closed form and is block diagonal in
-\eqn{(\beta, \gamma)}: it needs no finite differencing and is positive
-definite by construction. The information step is roughly 4 to 6 times
-cheaper for a model with five parameters (more for larger models), but the
-total fit time changes by under about 10\% because the BFGS iterations
-dominate. The two agree asymptotically and, for a model with one mean and
-one dispersion covariate at \eqn{n = 4000}, to within about 3\%. The default stays \code{"observed"} because
-Efron and Hinkley (1978) argue it is the better variance estimator for
-conditional inference; \code{"expected"} is the more robust choice when the
-observed information is ill-conditioned.}
+standard errors. \code{"observed"} (default) uses the exact analytic observed
+information (negative Hessian of the log-likelihood). \code{"expected"} uses the
+exact closed-form Fisher information, which for the simplex distribution is
+block diagonal in \eqn{(\beta, \gamma)} and positive definite by
+construction.}
 
-\item{hessian_rel_step}{Numeric; the initial relative step for the Hessian,
-obtained by central differences of the analytic gradient.}
+\item{hessian_rel_step}{Numeric; positive scalar retained for interface
+compatibility. Observed information for fixed-effects models is evaluated
+analytically.}
 
 \item{trace}{Logical; if \code{TRUE}, prints optimizer progress.}
 
 \item{subset}{Optional expression selecting a subset of observations,
 evaluated inside \code{data} as in \code{\link[stats:lm]{stats::lm()}} -- for example
-\code{subset = x1 > 0}. A plain index, logical or row-name vector also
-works. An \code{NA} in a logical subset drops that row.}
+\code{subset = x1 > 0}. A plain index, logical or row-name vector also works.
+An \code{NA} in a logical subset drops that row.}
 
-\item{na.action}{A function indicating how to handle missing values.}
+\item{na.action}{A function indicating how to handle missing values (such as
+\code{\link[stats:na.omit]{stats::na.omit()}} or \code{\link[stats:na.exclude]{stats::na.exclude()}}).}
 
 \item{model}{Logical; if \code{TRUE}, stores the model frame in the fitted object.}
 
 \item{x}{Logical; if \code{TRUE}, stores the design matrices \code{X} and \code{Z}.}
 
-\item{y}{Logical; if \code{TRUE}, stores the response in the fitted object.}
+\item{y}{Logical; if \code{TRUE}, stores the response in the fitted object. For
+\code{fastsimplexreg.fit()}, a numeric response vector strictly inside
+\eqn{(0, 1)}.}
+
+\item{control}{Optional control list created by \code{\link[=fastsimplexreg.control]{fastsimplexreg.control()}}.
+When supplied, its entries supply defaults for \code{maxit}, \code{rel_tol},
+\code{grad_tol}, \code{n_threads}, \code{inference}, \code{information}, \code{hessian_rel_step}
+and \code{trace} unless overridden by explicit arguments in the call.}
+
+\item{link.phi}{Character string selecting the dispersion link: \code{"log"}
+(default), \code{"sqrt"} or \code{"identity"}.}
+
+\item{type}{Character string selecting the estimation criterion: \code{"ML"}
+(default, maximum likelihood) or \code{"REML"} (restricted maximum likelihood,
+adjusting dispersion estimation for the degrees of freedom used by the mean
+submodel).}
+
+\item{weights}{Optional non-negative finite prior observation weights with
+strictly positive sum. In \code{fastsimplexreg()}, evaluated inside \code{data} first
+and then in the calling frame (matching \code{\link[stats:lm]{stats::lm()}} and \code{\link[stats:glm]{stats::glm()}})
+and aligned with \code{subset} and \code{na.action}. In \code{fastsimplexreg.fit()}, a
+numeric vector of length \code{length(y)}.}
+
+\item{X}{For \code{fastsimplexreg.fit()}, numeric design matrix for the mean
+submodel.}
+
+\item{Z}{For \code{fastsimplexreg.fit()}, optional numeric design matrix for the
+dispersion submodel. When \code{NULL}, a constant intercept column is used.}
+
+\item{offset_mu, offset_phi}{For \code{fastsimplexreg.fit()}, optional numeric
+offset vectors for the mean and dispersion linear predictors.}
 }
 \value{
-An object of S3 class \code{"simplex_fast"}: a list whose main components
-are \code{coefficients} (a list with \code{mean} and \code{dispersion} estimates), \code{par}
-(the full coefficient vector), \code{standard_errors}, \code{vcov}, \code{fitted.values}
-(fitted means), \code{dispersion.values} (fitted dispersions),
-\code{linear.predictors}, \code{residuals} (response residuals), \code{logLik}, \code{AIC},
-\code{BIC}, \code{nobs}, \code{df.residual}, \code{convergence}, \code{message}, \code{iterations} and
-the stored \code{terms}/\code{design} metadata used for prediction. Inference
-diagnostics are also stored: \code{vcov_rank} (rank of the observed information
-matrix), \code{vcov_pseudo} (\code{TRUE} when a Moore-Penrose pseudo-inverse was
-required because the matrix was rank deficient or indefinite),
-\code{vcov_eigenvalues}, and \code{n_saturated} (observations whose fitted mean hit
-the numerical boundary of the likelihood path). Standard errors of
-parameters that the data do not identify are \code{NA}, never \code{0}.
+For \code{fastsimplexreg()}, an object of S3 class \code{"simplex_fast"}: a
+list whose main components are \code{coefficients} (a list with \code{mean} and
+\code{dispersion} estimates), \code{par} (the full coefficient vector, with \code{NA} for
+aliased columns), \code{aliased}, \code{standard_errors}, \code{vcov}, \code{hessian},
+\code{inference}, \code{information}, \code{fitted.values} (fitted means),
+\code{dispersion.values} (fitted dispersions), \code{linear.predictors}, \code{residuals}
+(response residuals), \code{pseudo.r.squared} (squared correlation between
+\eqn{g(y)} and \eqn{\hat\eta_\mu}, following Ferrari and Cribari-Neto,
+2004; \code{0} for intercept-only fits), \code{logLik}, \code{AIC}, \code{BIC}, \code{nobs},
+\code{df.residual}, \code{convergence}, \code{message}, \code{iterations}, \code{gradient} and the
+stored \code{terms}/\code{design} metadata used for prediction. Inference
+diagnostics are also stored: \code{vcov_rank}, \code{vcov_pseudo},
+\code{vcov_eigenvalues}, \code{vcov_condition} and \code{n_saturated}. Standard errors of
+unidentified parameters are \code{NA}, never \code{0}.
+
+For \code{fastsimplexreg.fit()}, a plain list containing the estimation and
+inference components without formula/model-frame metadata.
 }
 \description{
 Fits, by maximum likelihood, a simplex regression model with separate
-submodels for the mean and the dispersion. The interface uses the multi-part
-formulas of the \pkg{Formula} package:
+submodels for the mean and the dispersion. The formula interface uses the
+multi-part formulas of the \pkg{Formula} package:
 
 \code{y ~ x1 + x2 | z1 + z2}
 
 The first right-hand side component models the mean \eqn{\mu}; the second
 component models the dispersion \eqn{\phi}. When the second component is
 omitted, as in \code{y ~ x1 + x2}, the dispersion is constant (equivalent to
-\verb{| 1}).
+\verb{| 1}). A low-level matrix interface, \code{fastsimplexreg.fit()}, is also
+provided for direct calls without formula parsing.
 
-The mean supports the \code{logit}, \code{probit}, \code{cloglog} and \code{neglog} links; the
-dispersion uses a log link. The log-likelihood, the analytic score, the link
-inverses and the BFGS optimizer run entirely in C++. In the objective and
-score the linear predictors are accumulated inside the per-observation loop,
-which may use OpenMP (see \code{n_threads}), not through BLAS; fitted values and
-\code{\link[=predict.simplex_fast]{predict.simplex_fast()}} use Armadillo matrix products.
+The mean supports the \code{logit}, \code{probit}, \code{cloglog}, \code{neglog} (\code{loglog}) and
+\code{cauchit} links; the dispersion supports the \code{log} (default), \code{sqrt} and
+\code{identity} links. Estimation defaults to maximum likelihood (\code{type = "ML"})
+with optional restricted maximum likelihood (\code{type = "REML"}) for
+small-sample dispersion bias reduction. The log-likelihood, analytic score,
+analytic observed and expected information matrices, link transformations and
+native optimizer run entirely in C++ with optional OpenMP parallelism.
 }
 \examples{
 # Simulated data with variable dispersion.
@@ -164,10 +191,16 @@ phi <- exp(-1 + 0.6 * dat$z1)
 dat$y <- rsimplex(n, mu, phi)
 
 fit <- fastsimplexreg(y ~ x1 + x2 | z1, data = dat, link = "logit",
-                   n_threads = 1L)
+                      n_threads = 1L)
 summary(fit)
 coef(fit)
 head(predict(fit, type = "both"))
+
+# Low-level matrix interface.
+X <- model.matrix(~ x1 + x2, data = dat)
+Z <- model.matrix(~ z1, data = dat)
+raw_fit <- fastsimplexreg.fit(dat$y, X, Z, link = "logit")
+raw_fit$coefficients
 
 # Real data: reading accuracy from the 'betareg' package.
 if (requireNamespace("betareg", quietly = TRUE)) {
@@ -184,6 +217,17 @@ Some parametric models on the simplex.
 \emph{Journal of Multivariate Analysis}, \strong{39}(1), 106--116.
 \doi{10.1016/0047-259X(91)90008-P}
 
+Cox, D. R. and Reid, N. (1987).
+Parameter orthogonality and approximate conditional inference.
+\emph{Journal of the Royal Statistical Society: Series B (Methodological)},
+\strong{49}(1), 1--39.
+\doi{10.1111/j.2517-6161.1987.tb01422.x}
+
+Ferrari, S. L. P. and Cribari-Neto, F. (2004).
+Beta regression for modelling rates and proportions.
+\emph{Journal of Applied Statistics}, \strong{31}(7), 799--815.
+\doi{10.1080/0266476042000214501}
+
 Zhang, P., Qiu, Z. and Shi, C. (2016).
 simplexreg: An R Package for Regression Analysis of Proportional Data Using
 the Simplex Distribution.
@@ -197,6 +241,6 @@ expected Fisher information.
 \doi{10.1093/biomet/65.3.457}
 }
 \seealso{
-\code{\link[=dsimplex]{dsimplex()}}, \code{\link[=rsimplex]{rsimplex()}}, \code{\link[=simplex_linkinv]{simplex_linkinv()}},
-\code{\link[=predict.simplex_fast]{predict.simplex_fast()}}, \code{\link[=summary.simplex_fast]{summary.simplex_fast()}}
+\code{\link[=fastsimplexreg.control]{fastsimplexreg.control()}}, \code{\link[=dsimplex]{dsimplex()}}, \code{\link[=rsimplex]{rsimplex()}},
+\code{\link[=simplex_linkinv]{simplex_linkinv()}}, \code{\link[=predict.simplex_fast]{predict.simplex_fast()}}, \code{\link[=summary.simplex_fast]{summary.simplex_fast()}}
 }

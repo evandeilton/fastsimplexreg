@@ -200,7 +200,9 @@ if (has_viz) {
 The dispersion intercepts are on the log scale. The gap equals
 $\log\{n/(n-p)\}$, with $p$ the number of mean coefficients, so `simplexreg`
 appears to rescale the maximum-likelihood dispersion by $n/(n-p)$ (deviance over
-residual degrees of freedom). `simplexreg` is archived on CRAN and is not
+residual degrees of freedom). `fastsimplexreg()` now also provides exact
+Cox-Reid REML via `type = "REML"` for bias-adjusted dispersion estimation in
+small samples. `simplexreg` is archived on CRAN and is not
 installed here, so its code was not read and it was not re-run for this article.
 Identical estimates are therefore shown only on the simulated data of Section 1,
 where the dispersion depends on a covariate and the estimates agree.

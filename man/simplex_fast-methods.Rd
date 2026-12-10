@@ -9,17 +9,24 @@
 \alias{fitted.simplex_fast}
 \alias{residuals.simplex_fast}
 \alias{deviance.simplex_fast}
+\alias{anova.simplex_fast}
+\alias{extractAIC.simplex_fast}
+\alias{hatvalues.simplex_fast}
+\alias{cooks.distance.simplex_fast}
+\alias{estfun.simplex_fast}
+\alias{bread.simplex_fast}
 \alias{model.matrix.simplex_fast}
 \alias{terms.simplex_fast}
 \alias{formula.simplex_fast}
 \alias{model.frame.simplex_fast}
 \alias{update.simplex_fast}
+\alias{weights.simplex_fast}
 \alias{confint.simplex_fast}
 \title{Extractor Methods for Simplex Regression Fits}
 \usage{
 \method{coef}{simplex_fast}(object, model = c("all", "mean", "dispersion"), ...)
 
-\method{vcov}{simplex_fast}(object, ...)
+\method{vcov}{simplex_fast}(object, model = c("all", "mean", "dispersion"), ...)
 
 \method{logLik}{simplex_fast}(object, ...)
 
@@ -27,9 +34,25 @@
 
 \method{fitted}{simplex_fast}(object, model = c("mean", "dispersion"), ...)
 
-\method{residuals}{simplex_fast}(object, type = c("quantile", "response", "pearson", "deviance"), ...)
+\method{residuals}{simplex_fast}(
+  object,
+  type = c("quantile", "response", "pearson", "deviance", "stdPerr", "stdscor", "adjvar"),
+  ...
+)
 
 \method{deviance}{simplex_fast}(object, type = c("unscaled", "scaled"), ...)
+
+\method{anova}{simplex_fast}(object, ..., test = c("Chisq", "none"), boundary = TRUE)
+
+\method{extractAIC}{simplex_fast}(fit, scale = 0, k = 2, ...)
+
+\method{hatvalues}{simplex_fast}(model, ...)
+
+\method{cooks.distance}{simplex_fast}(model, ...)
+
+\method{estfun}{simplex_fast}(x, ...)
+
+\method{bread}{simplex_fast}(x, ...)
 
 \method{model.matrix}{simplex_fast}(object, model = c("mean", "dispersion"), ...)
 
@@ -41,97 +64,133 @@
 
 \method{update}{simplex_fast}(object, formula., ..., evaluate = TRUE)
 
-\method{confint}{simplex_fast}(object, parm, level = 0.95, ...)
+\method{weights}{simplex_fast}(object, ...)
+
+\method{confint}{simplex_fast}(object, parm, level = 0.95, method = c("wald", "profile"), ...)
 }
 \arguments{
-\item{object, x, formula}{An object of class \code{"simplex_fast"} (the argument is
-named \code{object}, \code{x} or \code{formula} to match the corresponding generic).}
+\item{object, x, formula, fit}{An object of class \code{"simplex_fast"} (the
+argument name matches the corresponding generic).}
 
-\item{model}{For \code{coef}, one of \code{"all"}, \code{"mean"} or \code{"dispersion"}; for
-\code{fitted}, \code{model.matrix} and \code{terms}, one of \code{"mean"} or \code{"dispersion"}.}
+\item{model}{For \code{hatvalues} and \code{cooks.distance}, an object of class
+\code{"simplex_fast"}. For \code{coef} and \code{vcov}, one of \code{"all"}, \code{"mean"} or
+\code{"dispersion"}; for \code{fitted}, \code{model.matrix} and \code{terms}, one of \code{"mean"}
+or \code{"dispersion"}.}
 
-\item{...}{Additional arguments, currently ignored.}
+\item{...}{Additional arguments passed to methods (for \code{anova}, additional
+fitted \code{"simplex_fast"} or \code{"simplex_fast_mixed"} models to compare).}
 
-\item{type}{For \code{residuals}, one of \code{"quantile"} (the default; the quantile
-residuals of Dunn and Smyth, 1996, which are approximately standard normal
-under a correct model), \code{"response"}, \code{"pearson"} or \code{"deviance"}. For
-\code{deviance}, \code{"unscaled"} (default) or \code{"scaled"}.}
+\item{type}{For \code{residuals}, one of \code{"quantile"}, \code{"response"}, \code{"pearson"},
+\code{"deviance"}, \code{"stdPerr"}, \code{"stdscor"} or \code{"adjvar"}. For \code{deviance},
+\code{"unscaled"} (default) or \code{"scaled"}.}
+
+\item{test}{For \code{anova}, character string specifying the test statistic:
+\code{"Chisq"} (default) or \code{"none"}.}
+
+\item{boundary}{For \code{anova}, logical; when \code{TRUE} (default), applies the
+exact 50:50 chi-bar-squared mixture p-value (\eqn{\frac{1}{2}\chi^2_0 +
+\frac{1}{2}\chi^2_1} when comparing fixed vs. one random effect, or
+\eqn{\frac{1}{2}\chi^2_{q_0} + \frac{1}{2}\chi^2_{q_0+1}} when comparing
+\eqn{q_0} vs. \eqn{q_0 + 1} random effects with identical fixed-effect
+degrees of freedom) instead of the standard \eqn{\chi^2} reference
+distribution.}
+
+\item{scale}{For \code{extractAIC}, unused scale parameter retained for generic
+compatibility.}
+
+\item{k}{For \code{extractAIC}, numeric penalty per parameter (defaults to \code{2}).}
 
 \item{formula.}{For \code{update}, a change to the model formula, following the
-conventions of \code{\link[stats:update.formula]{stats::update.formula()}}; the two-part mean/dispersion
-structure is handled via the \pkg{Formula} package.}
+conventions of \code{\link[stats:update.formula]{stats::update.formula()}}.}
 
 \item{evaluate}{For \code{update}, logical; if \code{TRUE} (default) the updated call
 is evaluated and the refitted model returned, otherwise the updated call is
 returned unevaluated.}
 
 \item{parm}{For \code{confint}, a specification of which parameters to report,
-either a vector of numeric indices or of names. Defaults to all.}
+either numeric indices (including negative indices) or parameter names.
+Defaults to all.}
 
 \item{level}{For \code{confint}, the confidence level.}
+
+\item{method}{For \code{confint}, \code{"wald"} (default) for Wald intervals or
+\code{"profile"} for profile-likelihood intervals.}
 }
 \value{
-\code{coef}, \code{fitted}, \code{residuals} and \code{nobs} return numeric vectors;
-\code{vcov}, \code{confint} and \code{model.matrix} return matrices; \code{logLik} returns a
-\code{"logLik"} object; \code{deviance} returns a single number; \code{terms}, \code{formula}
-and \code{model.frame} return the corresponding model-description objects;
-\code{update} returns a refitted \code{"simplex_fast"} object, or the unevaluated
-call when \code{evaluate = FALSE}.
+\code{coef}, \code{fitted}, \code{residuals}, \code{hatvalues}, \code{cooks.distance} and
+\code{nobs} return numeric vectors; \code{vcov}, \code{confint}, \code{model.matrix}, \code{estfun}
+and \code{bread} return matrices; \code{logLik} returns a \code{"logLik"} object;
+\code{deviance} returns a single number; \code{extractAIC} returns a length-2 numeric
+vector; \code{anova} returns an \code{"anova"} data frame; \code{terms}, \code{formula} and
+\code{model.frame} return the corresponding model-description objects; \code{update}
+returns a refitted \code{"simplex_fast"} object or an unevaluated call.
 }
 \description{
-Standard extractor methods for objects of class \code{"simplex_fast"} produced by
-\code{\link[=fastsimplexreg]{fastsimplexreg()}}. They mirror the conventions of the corresponding generics
-for linear and generalized linear models.
+Standard extractor, inference and diagnostic methods for objects of class
+\code{"simplex_fast"} produced by \code{\link[=fastsimplexreg]{fastsimplexreg()}}. They mirror the conventions
+of the corresponding generics for linear and generalized linear models.
 
 \describe{
 \item{\code{coef}}{Returns the estimated coefficients. \code{model = "all"} returns
 the full vector, \code{"mean"} the mean submodel and \code{"dispersion"} the
 dispersion submodel.}
-\item{\code{vcov}}{Returns the variance-covariance matrix of the estimates.
-Errors if the model was fitted with \code{inference = FALSE}.}
+\item{\code{vcov}}{Returns the variance-covariance matrix of the estimable
+parameters for \code{"all"} (default), \code{"mean"} or \code{"dispersion"}.}
 \item{\code{logLik}}{Returns the maximized log-likelihood, with attributes \code{df}
-(number of estimated parameters; aliased coefficients are not counted)
+(number of estimable parameters; aliased coefficients are not counted)
 and \code{nobs}, and class \code{"logLik"}.}
 \item{\code{nobs}}{Returns the number of observations used in the fit.}
 \item{\code{fitted}}{Returns the fitted means (\code{model = "mean"}) or fitted
 dispersions (\code{model = "dispersion"}).}
-\item{\code{residuals}}{Returns residuals. \code{type = "quantile"} (the default)
-gives the quantile residuals of Dunn and Smyth (1996),
-\eqn{\Phi^{-1}\{F(y_i;\hat\mu_i,\hat\phi_i)\}}. Dunn and Smyth
-randomize only for discrete responses, so for the simplex these residuals
-are deterministic. They are approximately standard normal under a
-correctly specified model (exactly so at the true parameters), which the
-other three types are not, so they are the ones to read for diagnostics.
-\code{type = "response"} gives
-\eqn{y - \hat\mu}; \code{type = "pearson"} gives
-\eqn{(y - \hat\mu) / \sqrt{\hat\phi\, V(\hat\mu)}} with the simplex unit
-variance function \eqn{V(\mu) = \{\mu(1-\mu)\}^3}, i.e. the first-order
-dispersion-model approximation \eqn{\mathrm{Var}(Y) \approx \phi\,V(\mu)};
-\code{type = "deviance"} gives the signed deviance residual
-\eqn{\mathrm{sign}(y-\hat\mu)\sqrt{d(y;\hat\mu)/\hat\phi}} based on the
-simplex unit deviance
-\eqn{d(y;\mu) = (y-\mu)^2 / \{y(1-y)\mu^2(1-\mu)^2\}}.}
+\item{\code{residuals}}{Returns residuals:
+\code{"quantile"} (the default; Dunn and Smyth, 1996,
+\eqn{\Phi^{-1}\{F(y_i;\hat\mu_i,\hat\phi_i)\}}, deterministic for the
+continuous simplex distribution),
+\code{"response"} (\eqn{y - \hat\mu}),
+\code{"pearson"} (\eqn{(y - \hat\mu)/\sqrt{\hat\phi\,V(\hat\mu)}} with
+\eqn{V(\mu) = \{\mu(1-\mu)\}^3}),
+\code{"deviance"} (\eqn{\mathrm{sign}(y-\hat\mu)\sqrt{d(y;\hat\mu)/\hat\phi}}),
+\code{"stdPerr"} (standardized Pearson residuals using the exact simplex
+variance),
+\code{"stdscor"} (standardized score residuals), and
+\code{"adjvar"} (adjusted dependent variable on the mean link scale).}
 \item{\code{confint}}{Returns Wald confidence intervals
-\eqn{\hat\theta \pm z_{1-\alpha/2}\,\mathrm{SE}(\hat\theta)}, using the
-covariance matrix from \code{vcov}.}
+\eqn{\hat\theta \pm z_{1-\alpha/2}\,\mathrm{SE}(\hat\theta)}
+(\code{method = "wald"}, default) or profile-likelihood confidence intervals
+(\code{method = "profile"}).}
+\item{\code{weights}}{Returns the prior observation weights (padded under
+\code{na.exclude}), or \code{NULL} for unweighted fits.}
 \item{\code{deviance}}{Returns the unscaled deviance
-\eqn{\sum_i d(y_i;\hat\mu_i)}. \code{type = "scaled"} gives
-\eqn{\sum_i d(y_i;\hat\mu_i)/\hat\phi_i}, the sum of squared deviance
-residuals -- but note that this is identically \code{nobs(object)} whenever
-the dispersion submodel contains an intercept, since that is what the
-score equation for \eqn{\gamma} forces, so it cannot distinguish two
-models.}
+\eqn{\sum_i d(y_i;\hat\mu_i)}, or \code{type = "scaled"} for
+\eqn{\sum_i d(y_i;\hat\mu_i)/\hat\phi_i}.}
+\item{\code{anova}}{Compares two or more nested \code{"simplex_fast"} and/or
+\code{"simplex_fast_mixed"} fits via likelihood-ratio tests. When
+\code{boundary = TRUE} (default) and a consecutive pair differs solely by
+adding one random effect (unchanged fixed-effect degrees of freedom),
+computes the boundary-adjusted chi-bar-squared p-value of Self and Liang
+(1987) and Stram and Lee (1994).}
+\item{\code{extractAIC}}{Returns \code{c(edf, AIC)} with penalty \code{k} (default \code{2}),
+enabling compatibility with stepwise selection utilities.}
+\item{\code{hatvalues}}{Returns diagonal leverage values
+\eqn{h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i} from the
+expected Fisher information weights of the mean submodel.}
+\item{\code{cooks.distance}}{Returns approximate Cook's distances
+\eqn{D_i = r_{S,i}^2 \, h_{ii} / \{p_{\mathrm{est}} (1 - h_{ii})^2\}}
+combining standardized score residuals and leverages.}
+\item{\code{estfun}, \code{bread}}{\pkg{sandwich} methods returning the per-observation
+score matrix \eqn{\partial \ell_i / \partial \theta} and the inverse
+average information matrix \eqn{n\,\widehat{\mathrm{Var}}(\hat\theta)}
+for robust sandwich covariance estimation.}
 \item{\code{model.matrix}}{Returns the mean (\code{model = "mean"}) or dispersion
-(\code{model = "dispersion"}) design matrix. Requires the fit to have stored
-the design (\code{x = TRUE}) or the model frame (\code{model = TRUE}).}
+(\code{model = "dispersion"}) design matrix. Requires \code{x = TRUE} or
+\code{model = TRUE} at fitting time.}
 \item{\code{terms}}{Returns the \code{"terms"} object for the mean or dispersion
 submodel.}
 \item{\code{formula}}{Returns the (multi-part) model formula.}
 \item{\code{model.frame}}{Returns the stored model frame (requires
 \code{model = TRUE} at fitting time).}
-\item{\code{update}}{Refits the model with a modified formula and/or arguments.
-The multi-part (\code{|}) structure is updated correctly through the
-\pkg{Formula} package.}
+\item{\code{update}}{Refits the model with a modified formula and/or arguments,
+preserving the multi-part (\code{|}) \pkg{Formula} structure.}
 }
 }
 \examples{
@@ -140,16 +199,20 @@ n <- 300
 dat <- data.frame(x1 = rnorm(n), z1 = rnorm(n))
 mu <- simplex_linkinv(0.2 + 0.7 * dat$x1, link = "logit")
 dat$y <- rsimplex(n, mu, exp(-0.5 + 0.4 * dat$z1))
+fit0 <- fastsimplexreg(y ~ 1 | z1, data = dat, n_threads = 1L)
 fit <- fastsimplexreg(y ~ x1 | z1, data = dat, n_threads = 1L, x = TRUE)
 coef(fit)
 coef(fit, model = "mean")
-vcov(fit)
+vcov(fit, model = "mean")
 logLik(fit)
 AIC(fit)
+anova(fit0, fit)
 nobs(fit)
 deviance(fit)
 head(fitted(fit))
-head(residuals(fit, type = "deviance"))
+head(residuals(fit, type = "stdscor"))
+head(hatvalues(fit))
+head(cooks.distance(fit))
 confint(fit)
 head(model.matrix(fit, model = "mean"))
 formula(fit)
@@ -159,6 +222,24 @@ formula(fit)
 Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
 \emph{Journal of Computational and Graphical Statistics}, \strong{5}(3), 236--244.
 \doi{10.1080/10618600.1996.10474708}
+
+Jorgensen, B. (1997). \emph{The Theory of Dispersion Models}.
+Chapman & Hall, London.
+
+Self, S. G. and Liang, K.-Y. (1987). Asymptotic properties of maximum
+likelihood estimators and likelihood ratio tests under nonstandard
+conditions. \emph{Journal of the American Statistical Association}, \strong{82}(398),
+605--610. \doi{10.1080/01621459.1987.10478472}
+
+Stram, D. O. and Lee, J. W. (1994). Variance components testing in the
+longitudinal mixed effects model. \emph{Biometrics}, \strong{50}(4), 1171--1177.
+\doi{10.2307/2533455}
+
+Zhang, P., Qiu, Z. and Shi, C. (2016).
+simplexreg: An R Package for Regression Analysis of Proportional Data Using
+the Simplex Distribution.
+\emph{Journal of Statistical Software}, \strong{71}(11), 1--21.
+\doi{10.18637/jss.v071.i11}
 }
 \seealso{
 \code{\link[=fastsimplexreg]{fastsimplexreg()}}, \code{\link[=summary.simplex_fast]{summary.simplex_fast()}}, \code{\link[=predict.simplex_fast]{predict.simplex_fast()}},

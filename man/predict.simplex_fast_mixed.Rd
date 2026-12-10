@@ -7,8 +7,9 @@
 \method{predict}{simplex_fast_mixed}(
   object,
   newdata = NULL,
-  type = c("response", "mean", "dispersion", "link", "both"),
+  type = c("response", "mean", "marginal", "dispersion", "link", "both"),
   re.form = NULL,
+  nGH = 21L,
   ...
 )
 }
@@ -18,12 +19,17 @@
 \item{newdata}{Optional new data. When \code{NULL}, in-sample predictions are
 returned.}
 
-\item{type}{Type of prediction: \code{"response"}/\code{"mean"}, \code{"dispersion"},
-\code{"link"} or \code{"both"}.}
+\item{type}{Type of prediction: \code{"response"}/\code{"mean"}, \code{"marginal"}
+(population marginal expectation integrating out the random effects),
+\code{"dispersion"}, \code{"link"} or \code{"both"}.}
 
 \item{re.form}{Controls the random effects. \code{NULL} (default) includes the
-estimated random effects for groups seen in the fit; \code{NA} (or \code{~0}) gives
-population-level predictions (random effects set to zero).}
+estimated random effects for groups seen in the fit; \code{NA}, \code{~0} or \code{~-1}
+gives population-level predictions (random effects set to zero). Any other
+value raises an error. Ignored when \code{type = "marginal"}.}
+
+\item{nGH}{Integer number of Gauss-Hermite quadrature nodes used when
+\code{type = "marginal"} (default \code{21L}).}
 
 \item{...}{Additional arguments, currently ignored.}
 }
@@ -34,9 +40,12 @@ A numeric vector, list or \code{data.frame}, depending on \code{type}.
 Computes predictions from a fitted \code{"simplex_fast_mixed"} model, either on
 the data used for fitting or on new data. Predictions are conditional on
 the estimated random effects by default; \code{re.form} requests
-population-level predictions instead. When \code{newdata} is supplied, the
-stored \code{terms}, \code{xlevels} and \code{contrasts} are reused so that the design
-matrices are built consistently with the fit.
+population-level predictions (random effects set to zero), and
+\code{type = "marginal"} computes the population marginal expectation
+\eqn{E_b\{g^{-1}(x_i^\top \beta + z_i^\top b)\}} by Gauss-Hermite
+quadrature over \eqn{b \sim N_q(0, \hat\Sigma)}. When \code{newdata} is supplied,
+the stored \code{terms} (including \code{predvars}), \code{xlevels} and \code{contrasts} are
+reused so that design matrices are built consistently with the fit.
 }
 \examples{
 set.seed(1)
@@ -48,6 +57,7 @@ fit <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat,
                            nAGQ = 7, n_threads = 1)
 head(predict(fit))
 head(predict(fit, re.form = NA))
+head(predict(fit, type = "marginal"))
 }
 \seealso{
 \code{\link[=fastsimplexregmixed]{fastsimplexregmixed()}}

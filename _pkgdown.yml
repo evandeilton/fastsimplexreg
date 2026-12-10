@@ -59,24 +59,30 @@ articles:
 
 reference:
   - title: "Model fitting"
-    desc: "Fit fixed- and mixed-effects simplex regression models."
+    desc: "Fit fixed-effects, mixed-effects, longitudinal GEE, and zero/one-inflated simplex models."
     contents:
       - fastsimplexreg
+      - fastsimplexreg.fit
+      - fastsimplexreg.control
       - fastsimplexregmixed
+      - fastsimplexgee
+      - fastsimplexzois
   - title: "The simplex distribution"
     desc: >
-      Density, distribution and quantile functions, random generation, and the
-      mean link inverse.
+      Density, distribution and quantile functions, random generation, and
+      mean link transformations.
     contents:
       - dsimplex
       - psimplex
       - qsimplex
       - rsimplex
       - simplex_linkinv
+      - simplex_linkfun
   - title: "S3 methods: fixed-effects fits"
     desc: "Methods for objects of class simplex_fast."
     contents:
       - simplex_fast-methods
+      - simplex_fast-tidiers
       - summary.simplex_fast
       - print.simplex_fast
       - predict.simplex_fast
@@ -93,6 +99,25 @@ reference:
       - plot.simplex_fast_mixed
       - ngrps
       - reexports
+  - title: "S3 methods: longitudinal GEE fits"
+    desc: "Methods for objects of class simplex_gee."
+    contents:
+      - simplex_gee-methods
+      - simplex_gee-tidiers
+      - summary.simplex_gee
+      - print.simplex_gee
+      - predict.simplex_gee
+      - plot.simplex_gee
+  - title: "S3 methods: zero/one-inflated fits"
+    desc: "Methods for objects of class simplex_zois."
+    contents:
+      - simplex_zois-methods
+      - simplex_zois-tidiers
+      - summary.simplex_zois
+      - print.simplex_zois
+      - predict.simplex_zois
+      - residuals.simplex_zois
+      - simulate.simplex_zois
   - title: "Package"
     contents:
       - fastsimplexreg-package

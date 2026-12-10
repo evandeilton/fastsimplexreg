@@ -30,8 +30,10 @@ A numeric vector, a list or a \code{data.frame}, depending on \code{type}.
 \description{
 Computes predictions from a fitted \code{"simplex_fast"} model, either on the
 data used for fitting or on new data. When \code{newdata} is supplied, the stored
-\code{terms}, \code{xlevels} and \code{contrasts} are reused so that the design matrices are
-built consistently with the fit.
+\code{terms} (including \code{predvars} for data-dependent bases such as \code{poly()},
+\code{scale()} and \code{splines::ns()}), \code{xlevels} and \code{contrasts} are reused so that
+design matrices are built consistently with the fit. Only the submodel
+required by \code{type} is evaluated on \code{newdata}.
 }
 \examples{
 set.seed(2)

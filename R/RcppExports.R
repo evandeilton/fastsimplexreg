@@ -17,44 +17,100 @@ rsimplex_cpp <- function(n, mu, phi) {
     .Call(`_fastsimplexreg_rsimplex_cpp`, n, mu, phi)
 }
 
-simplex_eval_cpp <- function(theta, y, X, Z, mean_link = 1L, n_threads = 1L, off_mu_ = NULL, off_phi_ = NULL) {
-    .Call(`_fastsimplexreg_simplex_eval_cpp`, theta, y, X, Z, mean_link, n_threads, off_mu_, off_phi_)
+simplex_eval_cpp <- function(theta, y, X, Z, mean_link = 1L, n_threads = 1L, off_mu_ = NULL, off_phi_ = NULL, disp_link = 1L, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_eval_cpp`, theta, y, X, Z, mean_link, n_threads, off_mu_, off_phi_, disp_link, weights_)
 }
 
-simplex_bfgs_cpp <- function(start, y, X, Z, mean_link = 1L, maxit = 300L, rel_tol = 1e-9, grad_tol = 1e-6, n_threads = 1L, trace = FALSE, off_mu_ = NULL, off_phi_ = NULL) {
-    .Call(`_fastsimplexreg_simplex_bfgs_cpp`, start, y, X, Z, mean_link, maxit, rel_tol, grad_tol, n_threads, trace, off_mu_, off_phi_)
+simplex_hessian_cpp <- function(theta, y, X, Z, mean_link = 1L, n_threads = 1L, off_mu_ = NULL, off_phi_ = NULL, disp_link = 1L, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_hessian_cpp`, theta, y, X, Z, mean_link, n_threads, off_mu_, off_phi_, disp_link, weights_)
 }
 
-simplex_hessian_fd_cpp <- function(theta, y, X, Z, mean_link = 1L, rel_step = 1e-5, n_threads = 1L, off_mu_ = NULL, off_phi_ = NULL) {
-    .Call(`_fastsimplexreg_simplex_hessian_fd_cpp`, theta, y, X, Z, mean_link, rel_step, n_threads, off_mu_, off_phi_)
+simplex_expected_info_cpp <- function(eta_mu, eta_phi, X, Z, mean_link = 1L, n_threads = 1L, disp_link = 1L, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_expected_info_cpp`, eta_mu, eta_phi, X, Z, mean_link, n_threads, disp_link, weights_)
 }
 
-simplex_predict_cpp <- function(theta, X, Z, mean_link = 1L, off_mu_ = NULL, off_phi_ = NULL) {
-    .Call(`_fastsimplexreg_simplex_predict_cpp`, theta, X, Z, mean_link, off_mu_, off_phi_)
+simplex_bfgs_cpp <- function(start, y, X, Z, mean_link = 1L, maxit = 300L, rel_tol = 1e-9, grad_tol = 1e-6, n_threads = 1L, trace = FALSE, off_mu_ = NULL, off_phi_ = NULL, disp_link = 1L, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_bfgs_cpp`, start, y, X, Z, mean_link, maxit, rel_tol, grad_tol, n_threads, trace, off_mu_, off_phi_, disp_link, weights_)
 }
 
-simplex_linkinv_cpp <- function(eta, mean_link = 1L) {
-    .Call(`_fastsimplexreg_simplex_linkinv_cpp`, eta, mean_link)
+simplex_hessian_fd_cpp <- function(theta, y, X, Z, mean_link = 1L, rel_step = 1e-5, n_threads = 1L, off_mu_ = NULL, off_phi_ = NULL, disp_link = 1L, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_hessian_fd_cpp`, theta, y, X, Z, mean_link, rel_step, n_threads, off_mu_, off_phi_, disp_link, weights_)
 }
 
-simplex_mixed_eval_cpp <- function(theta, y, X, Z, W, starts, q, mean_link = 1L, nAGQ = 11L, n_threads = 1L, inner_maxit = 50L, inner_tol = 1e-8, off_mu_ = NULL, off_phi_ = NULL) {
-    .Call(`_fastsimplexreg_simplex_mixed_eval_cpp`, theta, y, X, Z, W, starts, q, mean_link, nAGQ, n_threads, inner_maxit, inner_tol, off_mu_, off_phi_)
+simplex_residuals_cpp <- function(y, mu, phi, type_id, n_threads = 1L, eta_mu_ = NULL, mean_link = 1L) {
+    .Call(`_fastsimplexreg_simplex_residuals_cpp`, y, mu, phi, type_id, n_threads, eta_mu_, mean_link)
 }
 
-simplex_mixed_bfgs_cpp <- function(start, y, X, Z, W, starts, q, mean_link = 1L, nAGQ = 11L, maxit = 300L, rel_tol = 1e-9, grad_tol = 1e-6, n_threads = 1L, inner_maxit = 50L, inner_tol = 1e-8, trace = FALSE, off_mu_ = NULL, off_phi_ = NULL) {
-    .Call(`_fastsimplexreg_simplex_mixed_bfgs_cpp`, start, y, X, Z, W, starts, q, mean_link, nAGQ, maxit, rel_tol, grad_tol, n_threads, inner_maxit, inner_tol, trace, off_mu_, off_phi_)
+simplex_deviance_cpp <- function(y, mu, phi, scaled = FALSE, n_threads = 1L, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_deviance_cpp`, y, mu, phi, scaled, n_threads, weights_)
 }
 
-simplex_mixed_hessian_fd_cpp <- function(theta, y, X, Z, W, starts, q, mean_link = 1L, nAGQ = 11L, rel_step = 1e-5, n_threads = 1L, inner_maxit = 50L, inner_tol = 1e-8, off_mu_ = NULL, off_phi_ = NULL) {
-    .Call(`_fastsimplexreg_simplex_mixed_hessian_fd_cpp`, theta, y, X, Z, W, starts, q, mean_link, nAGQ, rel_step, n_threads, inner_maxit, inner_tol, off_mu_, off_phi_)
+simplex_start_cpp <- function(y, X, Z, mean_link = 1L, off_mu_ = NULL, off_phi_ = NULL, n_threads = 1L, disp_link = 1L, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_start_cpp`, y, X, Z, mean_link, off_mu_, off_phi_, n_threads, disp_link, weights_)
 }
 
-simplex_mixed_ranef_cpp <- function(theta, y, X, Z, W, starts, q, mean_link = 1L, n_threads = 1L, inner_maxit = 50L, inner_tol = 1e-8, off_mu_ = NULL, off_phi_ = NULL) {
-    .Call(`_fastsimplexreg_simplex_mixed_ranef_cpp`, theta, y, X, Z, W, starts, q, mean_link, n_threads, inner_maxit, inner_tol, off_mu_, off_phi_)
+simplex_predict_cpp <- function(theta, X, Z, mean_link = 1L, off_mu_ = NULL, off_phi_ = NULL, n_threads = 1L, disp_link = 1L) {
+    .Call(`_fastsimplexreg_simplex_predict_cpp`, theta, X, Z, mean_link, off_mu_, off_phi_, n_threads, disp_link)
 }
 
-simplex_mixed_predict_cpp <- function(theta, X, Z, W, starts, q, b, mean_link = 1L, include_re = TRUE, off_mu_ = NULL, off_phi_ = NULL) {
-    .Call(`_fastsimplexreg_simplex_mixed_predict_cpp`, theta, X, Z, W, starts, q, b, mean_link, include_re, off_mu_, off_phi_)
+simplex_linkinv_cpp <- function(eta, mean_link = 1L, n_threads = 1L) {
+    .Call(`_fastsimplexreg_simplex_linkinv_cpp`, eta, mean_link, n_threads)
+}
+
+simplex_linkfun_cpp <- function(mu, mean_link = 1L, n_threads = 1L) {
+    .Call(`_fastsimplexreg_simplex_linkfun_cpp`, mu, mean_link, n_threads)
+}
+
+simplex_score_obs_cpp <- function(theta, y, X, Z, mean_link = 1L, n_threads = 1L, off_mu_ = NULL, off_phi_ = NULL, disp_link = 1L, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_score_obs_cpp`, theta, y, X, Z, mean_link, n_threads, off_mu_, off_phi_, disp_link, weights_)
+}
+
+simplex_hatvalues_cpp <- function(eta_mu, eta_phi, X, mean_link = 1L, n_threads = 1L, disp_link = 1L, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_hatvalues_cpp`, eta_mu, eta_phi, X, mean_link, n_threads, disp_link, weights_)
+}
+
+simplex_reml_cpp <- function(start, y, X, Z, mean_link = 1L, maxit = 300L, rel_tol = 1e-9, grad_tol = 1e-6, n_threads = 1L, trace = FALSE, off_mu_ = NULL, off_phi_ = NULL, disp_link = 1L, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_reml_cpp`, start, y, X, Z, mean_link, maxit, rel_tol, grad_tol, n_threads, trace, off_mu_, off_phi_, disp_link, weights_)
+}
+
+simplex_boundary_logit_cpp <- function(y_cat, X0, X1, has_zero, has_one, maxit = 100L, tol = 1e-10, off0_ = NULL, off1_ = NULL, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_boundary_logit_cpp`, y_cat, X0, X1, has_zero, has_one, maxit, tol, off0_, off1_, weights_)
+}
+
+simplex_gee_fit_cpp <- function(start, y, X, Z, starts, time, corr_id = 1L, mean_link = 1L, disp_link = 1L, maxit = 100L, tol = 1e-7, n_threads = 1L, trace = FALSE, off_mu_ = NULL, off_phi_ = NULL, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_gee_fit_cpp`, start, y, X, Z, starts, time, corr_id, mean_link, disp_link, maxit, tol, n_threads, trace, off_mu_, off_phi_, weights_)
+}
+
+simplex_mixed_eval_cpp <- function(theta, y, X, Z, W, starts, q, mean_link = 1L, nAGQ = 11L, n_threads = 1L, inner_maxit = 50L, inner_tol = 1e-8, off_mu_ = NULL, off_phi_ = NULL, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_mixed_eval_cpp`, theta, y, X, Z, W, starts, q, mean_link, nAGQ, n_threads, inner_maxit, inner_tol, off_mu_, off_phi_, weights_)
+}
+
+simplex_mixed_bfgs_cpp <- function(start, y, X, Z, W, starts, q, mean_link = 1L, nAGQ = 11L, maxit = 300L, rel_tol = 1e-9, grad_tol = 1e-6, n_threads = 1L, inner_maxit = 50L, inner_tol = 1e-8, trace = FALSE, off_mu_ = NULL, off_phi_ = NULL, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_mixed_bfgs_cpp`, start, y, X, Z, W, starts, q, mean_link, nAGQ, maxit, rel_tol, grad_tol, n_threads, inner_maxit, inner_tol, trace, off_mu_, off_phi_, weights_)
+}
+
+simplex_mixed_hessian_fd_cpp <- function(theta, y, X, Z, W, starts, q, mean_link = 1L, nAGQ = 11L, rel_step = 1e-5, n_threads = 1L, inner_maxit = 50L, inner_tol = 1e-8, off_mu_ = NULL, off_phi_ = NULL, b_init_ = NULL, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_mixed_hessian_fd_cpp`, theta, y, X, Z, W, starts, q, mean_link, nAGQ, rel_step, n_threads, inner_maxit, inner_tol, off_mu_, off_phi_, b_init_, weights_)
+}
+
+simplex_mixed_ranef_cpp <- function(theta, y, X, Z, W, starts, q, mean_link = 1L, n_threads = 1L, inner_maxit = 50L, inner_tol = 1e-8, off_mu_ = NULL, off_phi_ = NULL, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_mixed_ranef_cpp`, theta, y, X, Z, W, starts, q, mean_link, n_threads, inner_maxit, inner_tol, off_mu_, off_phi_, weights_)
+}
+
+simplex_mixed_ranef_aghq_cpp <- function(theta, y, X, Z, W, starts, q, mean_link = 1L, nAGQ = 11L, n_threads = 1L, inner_maxit = 50L, inner_tol = 1e-8, off_mu_ = NULL, off_phi_ = NULL, weights_ = NULL) {
+    .Call(`_fastsimplexreg_simplex_mixed_ranef_aghq_cpp`, theta, y, X, Z, W, starts, q, mean_link, nAGQ, n_threads, inner_maxit, inner_tol, off_mu_, off_phi_, weights_)
+}
+
+simplex_mixed_marginal_predict_cpp <- function(beta, X, Z, D, mean_link = 1L, nGH = 21L, off_mu_ = NULL, n_threads = 1L) {
+    .Call(`_fastsimplexreg_simplex_mixed_marginal_predict_cpp`, beta, X, Z, D, mean_link, nGH, off_mu_, n_threads)
+}
+
+simplex_mixed_predict_cpp <- function(theta, X, Z, W, starts, q, b, mean_link = 1L, include_re = TRUE, off_mu_ = NULL, off_phi_ = NULL, n_threads = 1L) {
+    .Call(`_fastsimplexreg_simplex_mixed_predict_cpp`, theta, X, Z, W, starts, q, b, mean_link, include_re, off_mu_, off_phi_, n_threads)
+}
+
+simplex_mixed_predict_new_cpp <- function(theta, X, Z, W, b, grp_idx, mean_link = 1L, include_re = TRUE, off_mu_ = NULL, off_phi_ = NULL, n_threads = 1L, which = 0L) {
+    .Call(`_fastsimplexreg_simplex_mixed_predict_new_cpp`, theta, X, Z, W, b, grp_idx, mean_link, include_re, off_mu_, off_phi_, n_threads, which)
 }
 
 simplex_mixed_D_from_omega_cpp <- function(omega, q) {
