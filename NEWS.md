@@ -1,4 +1,4 @@
-# fastsimplexreg (development version)
+# fastsimplexreg 0.3.0
 
 ## New models
 
