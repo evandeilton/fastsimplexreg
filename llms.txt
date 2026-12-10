@@ -531,6 +531,8 @@ Methods for objects of class simplex_zois.
   : Print a Zero/One-Inflated Simplex Fit
 - [`predict(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/predict.simplex_zois.md)
   : Predictions from a Zero/One-Inflated Simplex Fit
+- [`plot(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/plot.simplex_zois.md)
+  : Diagnostic Plots for a Zero/One-Inflated Simplex Fit
 - [`residuals(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/residuals.simplex_zois.md)
   : Residuals for a Zero/One-Inflated Simplex Fit
 - [`simulate(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simulate.simplex_zois.md)

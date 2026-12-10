@@ -207,7 +207,8 @@ Analysis*, **56**(6), 1609–1623.
 [`summary.simplex_zois()`](https://evandeilton.github.io/fastsimplexreg/reference/summary.simplex_zois.md),
 [`predict.simplex_zois()`](https://evandeilton.github.io/fastsimplexreg/reference/predict.simplex_zois.md),
 [`residuals.simplex_zois()`](https://evandeilton.github.io/fastsimplexreg/reference/residuals.simplex_zois.md),
-[`simulate.simplex_zois()`](https://evandeilton.github.io/fastsimplexreg/reference/simulate.simplex_zois.md)
+[`simulate.simplex_zois()`](https://evandeilton.github.io/fastsimplexreg/reference/simulate.simplex_zois.md),
+[`plot.simplex_zois()`](https://evandeilton.github.io/fastsimplexreg/reference/plot.simplex_zois.md)
 
 ## Examples
 

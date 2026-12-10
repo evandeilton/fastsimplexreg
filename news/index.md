@@ -1,5 +1,25 @@
 # Changelog
 
+## fastsimplexreg 0.3.1
+
+### New features
+
+- **Diagnostic plots for zero/one-inflated models
+  ([`plot.simplex_zois()`](https://evandeilton.github.io/fastsimplexreg/reference/plot.simplex_zois.md)).**
+  Added an S3 [`plot()`](https://rdrr.io/r/graphics/plot.default.html)
+  method for `simplex_zois` fits from
+  [`fastsimplexzois()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexzois.md)
+  matching the `ggplot2` / `patchwork` diagnostic style of
+  [`plot.simplex_fast()`](https://evandeilton.github.io/fastsimplexreg/reference/plot.simplex_fast.md),
+  [`plot.simplex_fast_mixed()`](https://evandeilton.github.io/fastsimplexreg/reference/plot.simplex_fast_mixed.md),
+  and
+  [`plot.simplex_gee()`](https://evandeilton.github.io/fastsimplexreg/reference/plot.simplex_gee.md).
+  Supports up to five panels: residuals vs. overall fitted mean, Normal
+  Q-Q of randomized quantile residuals, scale-location, residuals
+  vs. conditional interior mean, and boundary probability calibration
+  for the active `y = 0` and/or `y = 1` components, with reproducible
+  `seed` control and `"quantile"` or `"response"` residual types.
+
 ## fastsimplexreg 0.3.0
 
 ### New models

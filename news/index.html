@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -43,6 +43,14 @@
       <small>Source: <a href="https://github.com/evandeilton/fastsimplexreg/blob/main/NEWS.md" class="external-link"><code>NEWS.md</code></a></small>
     </div>
 
+    <div class="section level2">
+<h2 class="pkg-version" data-toc-text="0.3.1" id="fastsimplexreg-031">fastsimplexreg 0.3.1<a class="anchor" aria-label="anchor" href="#fastsimplexreg-031"></a></h2>
+<div class="section level3">
+<h3 id="new-features-0-3-1">New features<a class="anchor" aria-label="anchor" href="#new-features-0-3-1"></a></h3>
+<ul><li>
+<strong>Diagnostic plots for zero/one-inflated models (<code><a href="../reference/plot.simplex_zois.html">plot.simplex_zois()</a></code>).</strong> Added an S3 <code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> method for <code>simplex_zois</code> fits from <code><a href="../reference/fastsimplexzois.html">fastsimplexzois()</a></code> matching the <code>ggplot2</code> / <code>patchwork</code> diagnostic style of <code><a href="../reference/plot.simplex_fast.html">plot.simplex_fast()</a></code>, <code><a href="../reference/plot.simplex_fast_mixed.html">plot.simplex_fast_mixed()</a></code>, and <code><a href="../reference/plot.simplex_gee.html">plot.simplex_gee()</a></code>. Supports up to five panels: residuals vs. overall fitted mean, Normal Q-Q of randomized quantile residuals, scale-location, residuals vs. conditional interior mean, and boundary probability calibration for the active <code>y = 0</code> and/or <code>y = 1</code> components, with reproducible <code>seed</code> control and <code>"quantile"</code> or <code>"response"</code> residual types.</li>
+</ul></div>
+</div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.3.0" id="fastsimplexreg-030">fastsimplexreg 0.3.0<a class="anchor" aria-label="anchor" href="#fastsimplexreg-030"></a></h2>
 <div class="section level3">
