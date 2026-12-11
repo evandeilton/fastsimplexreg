@@ -1,6 +1,7 @@
 ## Test environments
 
 * local Linux (Ubuntu 26.04, GCC 15.2.0), R 4.6.1
+* win-builder: Windows Server 2022, R-devel (r91045) and R-release (4.6.2)
 * GitHub Actions: macOS (release), Windows (release), Ubuntu (devel, release, oldrel-1)
 
 ## R CMD check results
@@ -8,6 +9,9 @@
 0 errors | 0 warnings | 1 note
 
 * This is a new submission.
+* The words flagged as possibly misspelled in DESCRIPTION (`Barndorff`,
+  `Jorgensen`, `AGHQ`) are author surnames (Barndorff-Nielsen and Jorgensen,
+  1991) and the standard abbreviation for adaptive Gauss-Hermite quadrature.
 
 ## Notes
 
@@ -16,10 +20,12 @@
   and no R C API or RNG calls run inside OpenMP regions.
 * Examples, vignettes, and unit tests default to `n_threads = 1` (with at most
   2 threads in dedicated thread-invariance tests) and modest sample sizes
-  so check times remain short (~20 s for the test suite).
-* The installed size (~15 Mb, mostly `libs/`) is the usual footprint of a
-  compiled 'RcppArmadillo' package; R >= 4.5 reports it as INFO rather than a
-  NOTE.
+  so check times remain short (~20 s for the test suite on Linux).
+* Checked locally with `_R_CHECK_DEPENDS_ONLY_=true` as well; all `Suggests`
+  packages are used conditionally.
+* The installed size (~16 Mb on Linux, mostly `libs/`) is the usual footprint
+  of a compiled 'RcppArmadillo' package; R >= 4.5 reports it as INFO rather
+  than a NOTE.
 
 ## Downstream dependencies
 
