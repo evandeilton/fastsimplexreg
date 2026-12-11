@@ -7,7 +7,7 @@
 ## Citation
 
 Source:
-[`inst/CITATION`](https://github.com/evandeilton/fastsimplexreg/blob/v0.3.1/inst/CITATION)
+[`inst/CITATION`](https://github.com/evandeilton/fastsimplexreg/blob/main/inst/CITATION)
 
 Lopes J (2026). *fastsimplexreg: Fast Simplex Regression with Variable
 Dispersion*. R package version 0.3.1,

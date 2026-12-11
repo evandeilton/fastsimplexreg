@@ -371,5 +371,5 @@ head(model.matrix(fit, model = "mean"))
 #> 6           1 -0.8204684
 formula(fit)
 #> y ~ x1 | z1
-#> <environment: 0x63fcbc1b0c28>
+#> <environment: 0x5d2d252d74d0>
 ```
