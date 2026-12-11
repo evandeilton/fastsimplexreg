@@ -2322,8 +2322,9 @@ Rcpp::NumericVector simplex_hatvalues_cpp(
 }
 
 
-// Exact Cox-Reid (1987) restricted maximum likelihood (REML) estimator for
-// simplex regression, exploiting mean-dispersion orthogonality.
+// Cox-Reid (1987) restricted maximum likelihood (REML) for simplex regression:
+// maximizes l(beta_hat(gamma), gamma) - 0.5 log det I_bb over gamma by BFGS on
+// the exact profile gradient, with beta_hat(gamma) solved by damped Newton.
 // [[Rcpp::export]]
 Rcpp::List simplex_reml_cpp(
     const arma::vec& start,
@@ -2556,6 +2557,12 @@ Rcpp::List simplex_reml_cpp(
   std::vector<double> a1_cache(static_cast<std::size_t>(n), 0.0);
   std::vector<double> a2_cache(static_cast<std::size_t>(n), 0.0);
   std::vector<double> w1_dpop(static_cast<std::size_t>(n), 0.0);
+  // d(I_bb weight)/d eta_mu split as b1 / phi + b2, and 1 / phi per row, for
+  // the beta-derivative of log det I_bb used by the profile gradient.
+  std::vector<double> b1_cache(static_cast<std::size_t>(n), 0.0);
+  std::vector<double> b2_cache(static_cast<std::size_t>(n), 0.0);
+  std::vector<double> inv_phi_cache(static_cast<std::size_t>(n), 0.0);
+  vec dlogdet_dbeta(p, arma::fill::zeros);
   double cst_sum = 0.0;
 
   auto prepare_beta_cache = [&](const vec& beta_cur) -> bool {
@@ -2576,9 +2583,10 @@ Rcpp::List simplex_reml_cpp(
       double em = 0.0;
       for (uword j = 0; j < p; ++j) em += Xp[j * n + i] * bp[j];
       if (use_off_mu) em += omu[i];
-      double mu = 0.0, dmu = 0.0;
+      double mu = 0.0, dmu = 0.0, d2mu = 0.0;
       bool sat = false;
-      if (!std::isfinite(em) || !simplex_fast::mean_from_eta(em, mean_link, mu, dmu, &sat)) {
+      if (!std::isfinite(em) ||
+          !simplex_fast::mean_deriv2_from_eta(em, mean_link, mu, dmu, d2mu, &sat)) {
         invalid = 1;
         continue;
       }
@@ -2593,6 +2601,12 @@ Rcpp::List simplex_reml_cpp(
       dev_cache[static_cast<std::size_t>(i)] = dev_i;
       a1_cache[static_cast<std::size_t>(i)] = wi * (dmu_over_u * dmu_over_u) * inv_u;
       a2_cache[static_cast<std::size_t>(i)] = wi * 3.0 * dmu * dmu_over_u;
+      // d/d eta_mu of a1 = w dmu^2 / u^3 and a2 = 3 w dmu^2 / u (du/dmu = 1 - 2 mu).
+      const double dmu3_du = dmu * dmu * dmu * (1.0 - 2.0 * mu);
+      b1_cache[static_cast<std::size_t>(i)] =
+          wi * (2.0 * dmu * d2mu * inv_u2 * inv_u - 3.0 * dmu3_du * inv_u2 * inv_u2);
+      b2_cache[static_cast<std::size_t>(i)] =
+          wi * 3.0 * (2.0 * dmu * d2mu * inv_u - dmu3_du * inv_u2);
       cst += wi * (-0.5 * simplex_fast::LOG_2PI - 1.5 * lyp[i]);
     }
     cst_sum = cst;
@@ -2658,6 +2672,7 @@ Rcpp::List simplex_reml_cpp(
         const double ws = wi * score_phi;
         for (uword k = 0; k < q; ++k) gl[k] -= ws * Zp[k * n + i];
 
+        inv_phi_cache[static_cast<std::size_t>(i)] = inv_phi;
         const double w1_i = a1_cache[static_cast<std::size_t>(i)] * inv_phi;
         const double w_tot_i = w1_i + a2_cache[static_cast<std::size_t>(i)];
         w1_dpop[static_cast<std::size_t>(i)] = w1_i * dphi_over_phi;
@@ -2713,6 +2728,7 @@ Rcpp::List simplex_reml_cpp(
       const double* Ip = Iinv.memptr();
 
       std::vector<std::vector<double>> gpen_local(static_cast<std::size_t>(threads));
+      std::vector<std::vector<double>> gbeta_local(static_cast<std::size_t>(threads));
 #ifdef _OPENMP
       #pragma omp parallel num_threads(threads) if(threads > 1)
 #endif
@@ -2722,6 +2738,7 @@ Rcpp::List simplex_reml_cpp(
         tid = omp_get_thread_num();
 #endif
         std::vector<double> gpen(q, 0.0);
+        std::vector<double> gbeta(p, 0.0);
 #ifdef _OPENMP
         #pragma omp for schedule(static)
 #endif
@@ -2735,16 +2752,27 @@ Rcpp::List simplex_reml_cpp(
             }
             quad += xij * s;
           }
-          const double coeff = -0.5 * w1_dpop[static_cast<std::size_t>(i)] * quad;
+          const std::size_t ii = static_cast<std::size_t>(i);
+          const double coeff = -0.5 * w1_dpop[ii] * quad;
           for (uword k = 0; k < q; ++k) gpen[k] += coeff * Zp[k * n + i];
+          // d log det I_bb / d beta = sum_i (d c_i / d eta_mu) h_i x_i.
+          const double cb = (b1_cache[ii] * inv_phi_cache[ii] + b2_cache[ii]) * quad;
+          for (uword j = 0; j < p; ++j) gbeta[j] += cb * Xp[j * n + i];
         }
         gpen_local[static_cast<std::size_t>(tid)] = std::move(gpen);
+        gbeta_local[static_cast<std::size_t>(tid)] = std::move(gbeta);
       }
 
       for (std::size_t t = 0; t < gpen_local.size(); ++t) {
         if (gpen_local[t].empty()) continue;
         for (uword k = 0; k < q; ++k) grad_g[k] += gpen_local[t][k];
       }
+      dlogdet_dbeta.zeros();
+      for (std::size_t t = 0; t < gbeta_local.size(); ++t) {
+        if (gbeta_local[t].empty()) continue;
+        for (uword j = 0; j < p; ++j) dlogdet_dbeta[j] += gbeta_local[t][j];
+      }
+      if (!dlogdet_dbeta.is_finite()) return fail_g();
     }
 
     const double reml_nll = -cst_sum + nll_part + 0.5 * logdet_Ibb;
@@ -2758,70 +2786,151 @@ Rcpp::List simplex_reml_cpp(
     Rcpp::stop("Failed to optimize mean parameters during REML initialization.");
   }
 
-  int convergence = 1;
+  int convergence = 0;
   int iter_done = 0;
-  std::string message = "Maximum number of iterations reached.";
+  std::string message = "Converged: no dispersion parameters to estimate.";
   double std_nll = b_res.nll;
   double reml_nll = std::numeric_limits<double>::infinity();
   vec grad_reml(d, arma::fill::zeros);
+  if (p > 0) grad_reml.head(p) = b_res.grad.head(p);
 
-  for (int outer = 0; outer < maxit; ++outer) {
-    Rcpp::checkUserInterrupt();
-    iter_done = outer + 1;
-    const vec theta_prev = theta;
+  // Profiled REML objective in gamma: -l(beta_hat(gamma), gamma) +
+  // 0.5 log det I_bb(beta_hat(gamma), gamma), with beta_hat(gamma) the ML
+  // solution at fixed gamma. Its total derivative adds the beta-path term
+  // (d/d beta) * d beta_hat / d gamma, with d beta_hat / d gamma =
+  // -K_bb^{-1} K_bg from the observed Hessian K of -l.
+  vec beta_warm = theta.head(p);
+  double best_val = std::numeric_limits<double>::infinity();
+  auto eval_profile = [&](const vec& gam, vec* beta_out,
+                          double* std_out, vec* score_out) -> simplex_fast::EvalResult {
+    auto fail_p = [&]() {
+      return simplex_fast::EvalResult{
+        std::numeric_limits<double>::infinity(), vec(q, arma::fill::zeros), false, last_n_sat
+      };
+    };
+    vec th(d);
+    if (p > 0) th.head(p) = beta_warm;
+    th.tail(q) = gam;
+    const auto br = optimize_beta(th);
+    if (!br.valid || !std::isfinite(br.nll)) return fail_p();
+    if (!prepare_beta_cache(th.head(p))) return fail_p();
+    auto gr = eval_gamma_reml(gam);
+    if (!gr.valid || !std::isfinite(gr.nll)) return fail_p();
+    vec grad_tot = gr.grad;
+    if (p > 0) {
+      const auto hk = simplex_fast::eval_fast(
+          th, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+          mean_link, n_threads, true, true, false, disp_link, weights);
+      ++fn_evals;
+      ++grad_evals;
+      if (!hk.valid) return fail_p();
+      const mat Kbb = hk.hess.submat(0, 0, p - 1, p - 1);
+      const mat Kbg = hk.hess.submat(0, p, p - 1, d - 1);
+      mat dbdg;
+      if (!arma::solve(dbdg, Kbb, -Kbg, arma::solve_opts::no_approx) ||
+          !dbdg.is_finite()) {
+        return fail_p();
+      }
+      const vec dbeta = hk.grad.head(p) + 0.5 * dlogdet_dbeta;
+      grad_tot += dbdg.t() * dbeta;
+      if (score_out) *score_out = hk.grad.head(p);
+    }
+    if (!grad_tot.is_finite()) return fail_p();
+    if (gr.nll < best_val) {
+      best_val = gr.nll;
+      if (p > 0) beta_warm = th.head(p);
+    }
+    if (beta_out) *beta_out = th.head(p);
+    if (std_out) *std_out = br.nll;
+    return simplex_fast::EvalResult{gr.nll, std::move(grad_tot), true, last_n_sat};
+  };
 
-    // 1. Gamma step holding beta fixed.
-    if (!prepare_beta_cache(theta.head(p))) {
-      Rcpp::stop("Non-finite evaluation while updating dispersion parameters in REML.");
-    }
-    if (q > 0) {
-      Rcpp::List g_opt = simplex_fast::bfgs_minimize(
-          theta.tail(q), eval_gamma_reml, 150, inner_rel_tol, inner_grad_tol, false);
-      theta.tail(q) = Rcpp::as<vec>(g_opt["par"]);
+  vec gamma_hat = theta.tail(q);
+  if (q > 0) {
+    auto objective = [&](const vec& gam) {
+      return eval_profile(gam, nullptr, nullptr, nullptr);
+    };
+    Rcpp::List g_opt = simplex_fast::bfgs_minimize(
+        gamma_hat, objective, maxit, rel_tol, grad_tol, trace);
+    gamma_hat = Rcpp::as<vec>(g_opt["par"]);
+    convergence = Rcpp::as<int>(g_opt["convergence"]);
+    message = Rcpp::as<std::string>(g_opt["message"]);
+    iter_done = Rcpp::as<int>(g_opt["iterations"]);
+
+    // Newton refinement on the exact profile gradient: the BFGS stopping rule
+    // accepts |gradient| up to sqrt(grad_tol); q is small, so a
+    // finite-difference Hessian of the analytic profile gradient is cheap.
+    // Skipped when maxit = 0 so that no iteration is taken.
+    if (maxit > 0) {
+      auto cur = eval_profile(gamma_hat, nullptr, nullptr, nullptr);
+      for (int it = 0; it < 10 && cur.valid; ++it) {
+        Rcpp::checkUserInterrupt();
+        const double g_inf = arma::abs(cur.grad).max();
+        if (g_inf <= 1e-10) break;
+        mat Hg(q, q);
+        bool ok = true;
+        for (uword j = 0; j < q && ok; ++j) {
+          const double h = 1e-5 * std::max(1.0, std::abs(gamma_hat[j]));
+          vec gp = gamma_hat, gm = gamma_hat;
+          gp[j] += h;
+          gm[j] -= h;
+          const auto rp = eval_profile(gp, nullptr, nullptr, nullptr);
+          const auto rm = eval_profile(gm, nullptr, nullptr, nullptr);
+          ok = rp.valid && rm.valid;
+          if (ok) Hg.col(j) = (rp.grad - rm.grad) / (2.0 * h);
+        }
+        if (!ok) break;
+        Hg = 0.5 * (Hg + Hg.t());
+        mat R;
+        if (!arma::chol(R, Hg)) break;
+        const vec dir = -arma::solve(arma::trimatu(R),
+                                     arma::solve(arma::trimatl(R.t()), cur.grad));
+        if (!dir.is_finite()) break;
+        // Accept the (possibly halved) step only if the gradient norm decreases.
+        bool accepted = false;
+        double step = 1.0;
+        for (int ls = 0; ls < 10; ++ls) {
+          const vec g_try = gamma_hat + step * dir;
+          auto cand = eval_profile(g_try, nullptr, nullptr, nullptr);
+          if (cand.valid && arma::abs(cand.grad).max() < g_inf) {
+            gamma_hat = g_try;
+            cur = std::move(cand);
+            accepted = true;
+            break;
+          }
+          step *= 0.5;
+        }
+        if (!accepted) break;
+      }
+      if (cur.valid && convergence != 0 && arma::abs(cur.grad).max() <= grad_tol) {
+        convergence = 0;
+        message = "Converged: gradient tolerance satisfied after Newton refinement.";
+      }
     }
 
-    // 2. Beta step holding gamma fixed.
-    b_res = optimize_beta(theta);
-    if (!b_res.valid || !std::isfinite(b_res.nll)) {
-      Rcpp::stop("Non-finite evaluation while updating mean parameters in REML.");
+    // Final evaluation at gamma_hat for beta_hat(gamma_hat) and reporting.
+    vec beta_fin;
+    vec score_fin;
+    double std_fin = std::numeric_limits<double>::infinity();
+    const auto fin = eval_profile(gamma_hat, &beta_fin, &std_fin, &score_fin);
+    if (!fin.valid || !std::isfinite(fin.nll)) {
+      Rcpp::stop("Non-finite REML objective at the final dispersion estimate.");
     }
-    std_nll = b_res.nll;
-
-    // 3. Evaluate exact REML objective and full gradient at updated (beta, gamma).
-    if (!prepare_beta_cache(theta.head(p))) {
-      Rcpp::stop("Non-finite evaluation while assessing REML convergence.");
-    }
-    auto g_cur = eval_gamma_reml(theta.tail(q));
-    if (!g_cur.valid || !std::isfinite(g_cur.nll)) {
-      Rcpp::stop("Non-finite REML objective at updated parameters.");
-    }
-    reml_nll = g_cur.nll;
-    if (p > 0) grad_reml.head(p) = b_res.grad.head(p);
-    if (q > 0) grad_reml.tail(q) = g_cur.grad;
-
-    const double ginf = arma::abs(grad_reml).max();
-    const double step_inf = arma::abs(theta - theta_prev).max();
-    const double scale = 1.0 + arma::abs(theta).max();
-
-    if (trace) {
-      Rcpp::Rcout << "reml_outer=" << iter_done
-                  << std::setprecision(15)
-                  << " reml_nll=" << reml_nll
-                  << " std_nll=" << std_nll
-                  << std::setprecision(6)
-                  << " grad_inf=" << ginf
-                  << " step=" << (step_inf / scale) << '\n';
-    }
-
-    if (ginf <= grad_tol) {
-      convergence = 0;
-      message = "Converged: REML gradient tolerance satisfied.";
-      break;
-    }
-    if (step_inf <= std::max(rel_tol, 1e-9) * scale && ginf <= std::sqrt(grad_tol)) {
-      convergence = 0;
-      message = "Converged: relative parameter tolerance satisfied.";
-      break;
+    if (p > 0) theta.head(p) = beta_fin;
+    theta.tail(q) = gamma_hat;
+    reml_nll = fin.nll;
+    std_nll = std_fin;
+    if (p > 0) grad_reml.head(p) = score_fin;
+    grad_reml.tail(q) = fin.grad;
+  } else {
+    reml_nll = b_res.nll;
+    if (p > 0) {
+      if (!prepare_beta_cache(theta.head(p))) {
+        Rcpp::stop("Non-finite evaluation while assessing the REML objective.");
+      }
+      const auto gr = eval_gamma_reml(vec());
+      if (!gr.valid) Rcpp::stop("Non-finite REML objective at the mean estimate.");
+      reml_nll = gr.nll;
     }
   }
 

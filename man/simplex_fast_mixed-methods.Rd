@@ -159,9 +159,10 @@ conventions. Random effects are obtained with \code{ranef()}.}
 \code{coef()}; \code{model = "all"} returns the full matrix including the packed
 log-Cholesky variance components \code{omega}; \code{"mean"} and \code{"dispersion"}
 return the respective submodel blocks.}
-\item{\code{logLik}}{Maximized marginal log-likelihood, with \code{df} the number of
-estimable parameters (aliased coefficients excluded, variance components
-included) and \code{nobs}.}
+\item{\code{logLik}}{Marginal log-likelihood at the estimates (maximized for
+\code{type = "ML"}; evaluated at the REML estimates for \code{type = "REML"}),
+with \code{df} the number of estimable parameters (aliased coefficients
+excluded, variance components included) and \code{nobs}.}
 \item{\code{nobs}}{Number of observations.}
 \item{\code{ngrps}}{Number of groups.}
 \item{\code{fitted}}{Fitted means (conditional on the empirical-Bayes random
@@ -178,7 +179,8 @@ covariances are attached as the \code{"postVar"} attribute.}
 \item{\code{confint}}{Wald (\code{method = "wald"}, default) or profile-likelihood
 (\code{method = "profile"}) confidence intervals over the full parameter
 vector \code{c(beta, gamma, omega)} (with variance components on the
-unconstrained log-Cholesky scale).}
+unconstrained log-Cholesky scale). For \code{type = "REML"} fits the profile
+intervals use the marginal (ML) log-likelihood, with a warning.}
 \item{\code{weights}}{Prior observation weights (padded under \code{na.exclude}),
 or \code{NULL} for unweighted fits.}
 \item{\code{deviance}}{The unscaled deviance \eqn{\sum_i d(y_i;\hat\mu_i)}
@@ -189,7 +191,12 @@ evaluated at the conditional fitted means.}
 \code{boundary = TRUE} (default) and a consecutive pair differs solely by
 adding one random effect (unchanged fixed-effect degrees of freedom),
 computes the boundary-adjusted chi-bar-squared p-value of Self and Liang
-(1987) and Stram and Lee (1994).}
+(1987) and Stram and Lee (1994). \code{type = "REML"} fits can be compared
+only with other \code{type = "REML"} mixed fits that share the response, the
+weights, the mean link, \code{nAGQ} and the fixed-effect mean design
+(including its offset); the
+REML log-likelihoods are then used. Any other comparison involving a
+REML mixed fit stops with a request to refit with \code{type = "ML"}.}
 \item{\code{extractAIC}}{Returns \code{c(edf, AIC)} with penalty \code{k} (default \code{2}).}
 \item{\code{model.matrix}}{The mean (\code{model = "mean"}), dispersion
 (\code{"dispersion"}) or random-effects (\code{"random"}) design matrix. Requires

@@ -72,9 +72,10 @@ ngrps.simplex_fast_mixed <- function(object, ...) object$ngrps
 #'     `coef()`; `model = "all"` returns the full matrix including the packed
 #'     log-Cholesky variance components `omega`; `"mean"` and `"dispersion"`
 #'     return the respective submodel blocks.}
-#'   \item{`logLik`}{Maximized marginal log-likelihood, with `df` the number of
-#'     estimable parameters (aliased coefficients excluded, variance components
-#'     included) and `nobs`.}
+#'   \item{`logLik`}{Marginal log-likelihood at the estimates (maximized for
+#'     `type = "ML"`; evaluated at the REML estimates for `type = "REML"`),
+#'     with `df` the number of estimable parameters (aliased coefficients
+#'     excluded, variance components included) and `nobs`.}
 #'   \item{`nobs`}{Number of observations.}
 #'   \item{`ngrps`}{Number of groups.}
 #'   \item{`fitted`}{Fitted means (conditional on the empirical-Bayes random
@@ -91,7 +92,8 @@ ngrps.simplex_fast_mixed <- function(object, ...) object$ngrps
 #'   \item{`confint`}{Wald (`method = "wald"`, default) or profile-likelihood
 #'     (`method = "profile"`) confidence intervals over the full parameter
 #'     vector `c(beta, gamma, omega)` (with variance components on the
-#'     unconstrained log-Cholesky scale).}
+#'     unconstrained log-Cholesky scale). For `type = "REML"` fits the profile
+#'     intervals use the marginal (ML) log-likelihood, with a warning.}
 #'   \item{`weights`}{Prior observation weights (padded under `na.exclude`),
 #'     or `NULL` for unweighted fits.}
 #'   \item{`deviance`}{The unscaled deviance \eqn{\sum_i d(y_i;\hat\mu_i)}
@@ -102,7 +104,12 @@ ngrps.simplex_fast_mixed <- function(object, ...) object$ngrps
 #'     `boundary = TRUE` (default) and a consecutive pair differs solely by
 #'     adding one random effect (unchanged fixed-effect degrees of freedom),
 #'     computes the boundary-adjusted chi-bar-squared p-value of Self and Liang
-#'     (1987) and Stram and Lee (1994).}
+#'     (1987) and Stram and Lee (1994). `type = "REML"` fits can be compared
+#'     only with other `type = "REML"` mixed fits that share the response, the
+#'     weights, the mean link, `nAGQ` and the fixed-effect mean design
+#'     (including its offset); the
+#'     REML log-likelihoods are then used. Any other comparison involving a
+#'     REML mixed fit stops with a request to refit with `type = "ML"`.}
 #'   \item{`extractAIC`}{Returns `c(edf, AIC)` with penalty `k` (default `2`).}
 #'   \item{`model.matrix`}{The mean (`model = "mean"`), dispersion
 #'     (`"dispersion"`) or random-effects (`"random"`) design matrix. Requires
@@ -995,10 +1002,16 @@ print.simplex_fast_mixed <- function(x, digits = max(3L, getOption("digits") - 3
   cat("Formula: "); print(stats::formula(x$formula), showEnv = FALSE)
   cat("Random:  "); print(x$random, showEnv = FALSE)
   cat("Mean link:", x$link$mean, "| Dispersion link:", x$link$dispersion, "\n")
+  if (identical(x$estimation_type, "REML")) {
+    cat("Estimation: REML\n")
+  }
   cat("Observations:", x$nobs, "| Groups:", x$ngrps, "| nAGQ:", x$nAGQ, "\n")
   cat("Log-likelihood:", formatC(x$logLik, digits = digits, format = "fg"),
       "| AIC:", formatC(x$AIC, digits = digits, format = "fg"),
       "| BIC:", formatC(x$BIC, digits = digits, format = "fg"), "\n")
+  if (identical(x$estimation_type, "REML") && !is.null(x$reml_logLik)) {
+    cat("REML log-likelihood:", formatC(x$reml_logLik, digits = digits, format = "fg"), "\n")
+  }
   cat("Convergence:", x$convergence, "-", x$message, "\n\n")
 
   cat("Mean coefficients [", x$link$mean, " link]:\n", sep = "")
@@ -1027,8 +1040,9 @@ print.simplex_fast_mixed <- function(x, digits = max(3L, getOption("digits") - 3
 #'   random-effect variance-covariance summary (`varcorr`), quantile residuals,
 #'   fit statistics (`logLik`, `AIC`, `BIC` and `pseudo.r.squared`, the squared
 #'   correlation between \eqn{g(y)} and the conditional linear predictor
-#'   \eqn{\hat\eta_\mu} following Ferrari and Cribari-Neto, 2004), and
-#'   optimizer diagnostics. The `print` method returns its argument invisibly.
+#'   \eqn{\hat\eta_\mu} following Ferrari and Cribari-Neto, 2004), the
+#'   `estimation_type` and, for REML fits, `reml_logLik`, and optimizer
+#'   diagnostics. The `print` method returns its argument invisibly.
 #' @seealso [fastsimplexregmixed()]
 #'
 #' @examples
@@ -1064,6 +1078,8 @@ summary.simplex_fast_mixed <- function(object, ...) {
       quantile.residuals = .simplex_resid_raw(object, "quantile"),
       pseudo.r.squared = object$pseudo.r.squared,
       logLik = object$logLik, AIC = object$AIC, BIC = object$BIC,
+      estimation_type = object$estimation_type,
+      reml_logLik = object$reml_logLik,
       nobs = object$nobs, ngrps = object$ngrps, nAGQ = object$nAGQ,
       vcov_rank = object$vcov_rank,
       vcov_pseudo = object$vcov_pseudo,
@@ -1108,6 +1124,10 @@ print.summary.simplex_fast_mixed <- function(x, digits = max(3L, getOption("digi
   cat("\nLog-likelihood:", formatC(x$logLik, digits = digits, format = "fg"),
       "| AIC:", formatC(x$AIC, digits = digits, format = "fg"),
       "| BIC:", formatC(x$BIC, digits = digits, format = "fg"), "\n")
+  if (identical(x$estimation_type, "REML") && !is.null(x$reml_logLik)) {
+    cat("Estimation: REML | REML log-likelihood:",
+        formatC(x$reml_logLik, digits = digits, format = "fg"), "\n")
+  }
   cat("Pseudo R-squared:", formatC(x$pseudo.r.squared, digits = digits, format = "fg"),
       "| Observations:", x$nobs, "| Groups:", x$ngrps, "| nAGQ:", x$nAGQ,
       "| Iterations:", x$iterations, "\n")

@@ -185,8 +185,9 @@
 #'
 #' @description
 #' Fits a two-level (nested) simplex mixed model for continuous proportions in
-#' the open interval \eqn{(0, 1)} by maximum marginal likelihood, using adaptive
-#' Gauss-Hermite quadrature (AGHQ). Conditional on a cluster random effect
+#' the open interval \eqn{(0, 1)} by maximum marginal likelihood (ML) or
+#' restricted maximum likelihood (REML), using adaptive Gauss-Hermite
+#' quadrature (AGHQ). Conditional on a cluster random effect
 #' \eqn{b_j \sim N_q(0, \Sigma)},
 #' \deqn{y_{ij} \mid b_j \sim \mathrm{Simplex}(\mu_{ij}, \phi_{ij}), \quad
 #'       g(\mu_{ij}) = x_{ij}^\top\beta + z_{ij}^\top b_j, \quad
@@ -207,6 +208,42 @@
 #' covariance \eqn{\Sigma = D D^\top} is estimated on an unconstrained
 #' log-Cholesky scale, guaranteeing a positive-definite estimate.
 #'
+#' With `type = "REML"`, the dispersion coefficients and the variance
+#' components, \eqn{\psi = (\gamma, \omega)}, maximize the restricted
+#' log-likelihood
+#' \deqn{\ell_R(\psi) = \ell_m\{\hat\beta(\psi), \psi\} -
+#'       \frac{1}{2} \log \det H_{\beta\beta}\{\hat\beta(\psi), \psi\},}
+#' where \eqn{\ell_m} is the AGHQ marginal log-likelihood,
+#' \eqn{\hat\beta(\psi)} maximizes \eqn{\ell_m(\beta, \psi)} over
+#' \eqn{\beta}, and \eqn{H_{\beta\beta} = -\partial^2 \ell_m / \partial\beta
+#' \partial\beta^\top} is the observed fixed-effect information, obtained by
+#' central differences of the analytic score. \eqn{\ell_R} is the Laplace
+#' approximation, under a flat prior on \eqn{\beta}, of
+#' \eqn{\log \int L_m(\beta, \psi)\, d\beta}: the Cox and Reid (1987)
+#' adjusted profile likelihood, which reduces to the REML criterion of Patterson
+#' and Thompson (1971) in the linear mixed model. The constant
+#' \eqn{(p/2) \log(2\pi)} is omitted, as in [fastsimplexreg()]. The random
+#' effects remain integrated by AGHQ; only \eqn{\beta} is integrated by the
+#' Laplace approximation. \eqn{\ell_R} is maximized by BFGS over \eqn{\psi},
+#' solving for \eqn{\hat\beta(\psi)} by Newton iterations at each step. Its
+#' gradient is the total derivative of \eqn{\ell_R} along
+#' \eqn{\hat\beta(\psi)}, combining the analytic marginal score with central
+#' differences. The reported \eqn{\hat\beta} is \eqn{\hat\beta(\hat\psi)}.
+#' The covariance of \eqn{\hat\psi}, \eqn{V_\psi}, is the inverse of a
+#' finite-difference Hessian of \eqn{-\ell_R}. With
+#' \eqn{J = \partial\hat\beta / \partial\psi^\top =
+#' -H_{\beta\beta}^{-1} H_{\beta\psi}} at \eqn{\hat\psi}, where
+#' \eqn{H_{\beta\psi} = -\partial^2 \ell_m / \partial\beta \partial\psi^\top}
+#' is obtained by central differences of the analytic score, the delta method gives
+#' \eqn{\mathrm{Var}(\hat\beta) = H_{\beta\beta}^{-1} + J V_\psi J^\top} and
+#' \eqn{\mathrm{Cov}(\hat\beta, \hat\psi) = J V_\psi}, which account for
+#' the estimation of \eqn{\psi}. ML estimates of the variance components can
+#' be biased in small samples (Bonat et al., 2018), and REML adjusts for the
+#' estimation of \eqn{\beta}. `logLik`, `AIC` and `BIC` use the marginal
+#' log-likelihood at the REML estimates, and the value of \eqn{\ell_R} is
+#' stored as `reml_logLik`.
+#' A REML fit takes markedly longer than an ML fit of the same model.
+#'
 #' This function supports a single grouping factor (two-level nesting), Gaussian
 #' random effects in the mean submodel, and fixed-effect (variable) dispersion.
 #'
@@ -214,7 +251,9 @@
 #' earlier columns (aliased) are detected using pivoted QR as in [stats::lm()],
 #' reported in a warning and omitted from the numerical optimization. Their
 #' coefficients and standard errors are reported as `NA`, while `vcov` and
-#' `hessian` cover the estimable parameters only.
+#' `hessian` cover the estimable parameters only. For REML fits `hessian` is
+#' the information matrix whose inverse is the delta-method covariance
+#' described above.
 #'
 #' @param formula A multi-part formula `y ~ mean_terms | dispersion_terms`. When
 #'   the dispersion part is omitted the dispersion is constant. Each part may
@@ -251,7 +290,8 @@
 #' @param inference Logical; compute the Hessian, covariance matrix and standard
 #'   errors.
 #' @param hessian_rel_step Relative step for the finite-difference Hessian of
-#'   the marginal score.
+#'   the marginal score (for `type = "REML"`, of its \eqn{\beta} block
+#'   \eqn{H_{\beta\beta}}).
 #' @param inner_maxit Maximum iterations of the per-cluster inner solver.
 #'   Must be at least `10L` so the inner solver reaches the posterior mode.
 #' @param inner_tol Convergence tolerance of the inner solver.
@@ -273,6 +313,9 @@
 #'   strictly positive sum, evaluated inside `data` first and then in the
 #'   calling frame (matching [stats::lm()] and [stats::glm()]) and aligned with
 #'   `subset` and `na.action`.
+#' @param type Character string selecting the estimation criterion: `"ML"`
+#'   (default, maximum marginal likelihood) or `"REML"` (restricted maximum
+#'   likelihood; see Details).
 #'
 #' @return An object of S3 class `"simplex_fast_mixed"`: a list whose main
 #'   components are `coefficients` (a list with the `mean` and `dispersion`
@@ -289,9 +332,13 @@
 #'   between \eqn{g(y)} and the conditional mean linear predictor
 #'   \eqn{\hat\eta_\mu}, following Ferrari and Cribari-Neto, 2004; `0` when
 #'   \eqn{\hat\eta_\mu} is constant), `logLik` (the marginal log-likelihood),
-#'   `AIC`, `BIC`, `nobs`, `ngrps`, `groups`, `nAGQ`, `q`, `df` (the number of
-#'   estimable parameters), `df.residual`, `convergence`, `message`,
-#'   `iterations`, `gradient`, the `offset` applied to each submodel and the
+#'   `estimation_type` (`"ML"` or `"REML"`), `reml_logLik` (the maximized
+#'   \eqn{\ell_R} for REML fits, `NULL` otherwise), `AIC`, `BIC`, `nobs`,
+#'   `ngrps`, `groups`, `nAGQ`, `q`, `df` (the number of estimable parameters),
+#'   `df.residual`, `convergence`, `message`, `iterations`, `gradient` (of the
+#'   negative marginal log-likelihood; for REML fits, its \eqn{\beta} block
+#'   followed by the gradient of \eqn{-\ell_R} in \eqn{\psi}), the `offset`
+#'   applied to each submodel and the
 #'   stored `terms`/`design` metadata used for prediction. The same inference
 #'   diagnostics as [fastsimplexreg()] are stored: `vcov_rank`, `vcov_pseudo`,
 #'   `vcov_eigenvalues`, `vcov_condition` and `n_saturated`.
@@ -301,10 +348,24 @@
 #' the simplex. *Journal of Multivariate Analysis*, **39**(1), 106--116.
 #' \doi{10.1016/0047-259X(91)90008-P}
 #'
+#' Bonat, W. H., Lopes, J. E., Shimakura, S. E. and Ribeiro Jr., P. J. (2018).
+#' Likelihood analysis for a class of simplex mixed models.
+#' *Chilean Journal of Statistics*, **9**(2), 3--17.
+#'
+#' Cox, D. R. and Reid, N. (1987).
+#' Parameter orthogonality and approximate conditional inference.
+#' *Journal of the Royal Statistical Society: Series B (Methodological)*,
+#' **49**(1), 1--39.
+#' \doi{10.1111/j.2517-6161.1987.tb01422.x}
+#'
 #' Ferrari, S. L. P. and Cribari-Neto, F. (2004).
 #' Beta regression for modelling rates and proportions.
 #' *Journal of Applied Statistics*, **31**(7), 799--815.
 #' \doi{10.1080/0266476042000214501}
+#'
+#' Patterson, H. D. and Thompson, R. (1971). Recovery of inter-block
+#' information when block sizes are unequal. *Biometrika*, **58**(3),
+#' 545--554. \doi{10.1093/biomet/58.3.545}
 #'
 #' Pinheiro, J. C. and Bates, D. M. (1995). Approximations to the log-likelihood
 #' function in the nonlinear mixed-effects model. *Journal of Computational and
@@ -329,6 +390,11 @@
 #'                            nAGQ = 7, n_threads = 1)
 #' summary(fit)
 #' VarCorr(fit)
+#'
+#' # Restricted maximum likelihood for the dispersion and variance components.
+#' fit_reml <- fastsimplexregmixed(y ~ x1 | z1, random = ~ 1 | g, data = dat,
+#'                                 nAGQ = 7, n_threads = 1, type = "REML")
+#' VarCorr(fit_reml)
 #'
 #' # Real data: gasoline yield with a random intercept per crude-oil batch.
 #' if (requireNamespace("betareg", quietly = TRUE)) {
@@ -361,7 +427,8 @@ fastsimplexregmixed <- function(
     x = FALSE,
     y = TRUE,
     control = NULL,
-    weights = NULL) {
+    weights = NULL,
+    type = c("ML", "REML")) {
 
   if (missing(random)) {
     stop("'random' must be supplied, e.g. random = ~ 1 | group.", call. = FALSE)
@@ -380,6 +447,7 @@ fastsimplexregmixed <- function(
     if (missing(trace)) trace <- control$trace
   }
 
+  type <- match.arg(type)
   n_threads <- .simplex_check_threads(n_threads)
   ctrl <- .simplex_check_control(
     maxit = maxit,
@@ -539,15 +607,31 @@ fastsimplexregmixed <- function(
     }
   }
 
-  opt <- simplex_mixed_bfgs_cpp(
-    start = start, y = y_ord, X = X_ord, Z = Z_ord, W = W_ord,
-    starts = starts, q = as.integer(q), mean_link = link_spec$id,
-    nAGQ = nAGQ, maxit = ctrl$maxit, rel_tol = ctrl$rel_tol,
-    grad_tol = ctrl$grad_tol, n_threads = n_threads,
-    inner_maxit = inner_maxit, inner_tol = ctrl$inner_tol,
-    trace = isTRUE(trace), off_mu_ = off_mu_ord, off_phi_ = off_phi_ord,
-    weights_ = w_ord
-  )
+  if (type == "REML") {
+    # REML: BFGS over (gamma, omega) on l_R, with beta profiled out at each step.
+    opt <- simplex_mixed_reml_cpp(
+      start = start, y = y_ord, X = X_ord, Z = Z_ord, W = W_ord,
+      starts = starts, q = as.integer(q), mean_link = link_spec$id,
+      nAGQ = nAGQ, maxit = ctrl$maxit, rel_tol = ctrl$rel_tol,
+      grad_tol = ctrl$grad_tol, n_threads = n_threads,
+      inner_maxit = inner_maxit, inner_tol = ctrl$inner_tol,
+      trace = isTRUE(trace), off_mu_ = off_mu_ord, off_phi_ = off_phi_ord,
+      weights_ = w_ord, rel_step = ctrl$hessian_rel_step,
+      hessian = isTRUE(inference)
+    )
+    reml_logLik <- -as.numeric(opt$reml_value)
+  } else {
+    opt <- simplex_mixed_bfgs_cpp(
+      start = start, y = y_ord, X = X_ord, Z = Z_ord, W = W_ord,
+      starts = starts, q = as.integer(q), mean_link = link_spec$id,
+      nAGQ = nAGQ, maxit = ctrl$maxit, rel_tol = ctrl$rel_tol,
+      grad_tol = ctrl$grad_tol, n_threads = n_threads,
+      inner_maxit = inner_maxit, inner_tol = ctrl$inner_tol,
+      trace = isTRUE(trace), off_mu_ = off_mu_ord, off_phi_ = off_phi_ord,
+      weights_ = w_ord
+    )
+    reml_logLik <- NULL
+  }
 
   theta <- as.numeric(opt$par)
   omega <- theta[p + r + seq_len(m)]
@@ -623,7 +707,34 @@ fastsimplexregmixed <- function(
   vcov_eigenvalues <- NULL
   vcov_condition <- NA_real_
 
-  if (isTRUE(inference) && converged) {
+  if (isTRUE(inference) && converged && type == "REML") {
+    # Information whose inverse is the delta-method covariance of
+    # (beta_hat(psi_hat), psi_hat): with J = d beta_hat / d psi,
+    # Var(beta) = H_bb^{-1} + J V_psi J', Cov(beta, psi) = J V_psi.
+    k_psi <- k - p
+    ib <- seq_len(p)
+    ip <- p + seq_len(k_psi)
+    hessian <- matrix(0, k, k)
+    hessian[ip, ip] <- opt$hessian_psi
+    if (p > 0L) {
+      Hbb <- opt$H_bb
+      Jb <- opt$dbeta_dpsi
+      HJ <- Hbb %*% Jb
+      hessian[ib, ib] <- Hbb
+      hessian[ib, ip] <- -HJ
+      hessian[ip, ib] <- -t(HJ)
+      hessian[ip, ip] <- hessian[ip, ip] + t(Jb) %*% HJ
+    }
+    dimnames(hessian) <- list(par_names, par_names)
+
+    inf <- .simplex_vcov(hessian, par_names, what = "fastsimplexregmixed()")
+    vc <- inf$vcov
+    se <- inf$se
+    vcov_rank <- inf$rank
+    vcov_pseudo <- inf$pseudo
+    vcov_eigenvalues <- inf$eigenvalues
+    vcov_condition <- inf$condition
+  } else if (isTRUE(inference) && converged) {
     hessian <- simplex_mixed_hessian_fd_cpp(
       theta = theta, y = y_ord, X = X_ord, Z = Z_ord, W = W_ord,
       starts = starts, q = as.integer(q), mean_link = link_spec$id, nAGQ = nAGQ,
@@ -670,6 +781,8 @@ fastsimplexregmixed <- function(
     formula = design$formula,
     random = random,
     link = list(mean = link_spec$name, dispersion = "log"),
+    estimation_type = type,
+    reml_logLik = reml_logLik,
     prior.weights = prior_weights,
     coefficients = list(
       mean = stats::setNames(theta_full[seq_len(p_full)], colnames(X_full)),

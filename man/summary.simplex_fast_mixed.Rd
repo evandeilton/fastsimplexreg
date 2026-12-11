@@ -24,8 +24,9 @@ fixed-effect coefficient tables (\code{mean} and \code{dispersion}), the
 random-effect variance-covariance summary (\code{varcorr}), quantile residuals,
 fit statistics (\code{logLik}, \code{AIC}, \code{BIC} and \code{pseudo.r.squared}, the squared
 correlation between \eqn{g(y)} and the conditional linear predictor
-\eqn{\hat\eta_\mu} following Ferrari and Cribari-Neto, 2004), and
-optimizer diagnostics. The \code{print} method returns its argument invisibly.
+\eqn{\hat\eta_\mu} following Ferrari and Cribari-Neto, 2004), the
+\code{estimation_type} and, for REML fits, \code{reml_logLik}, and optimizer
+diagnostics. The \code{print} method returns its argument invisibly.
 }
 \description{
 Produces a summary of a fitted \code{"simplex_fast_mixed"} object, including

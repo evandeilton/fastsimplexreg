@@ -19,6 +19,7 @@
 #include <limits>
 #include <algorithm>
 #include <vector>
+#include <string>
 #ifdef _OPENMP
   #include <omp.h>
 #endif
@@ -2046,4 +2047,542 @@ arma::mat simplex_mixed_D_from_omega_cpp(const arma::vec& omega, const int q) {
 // [[Rcpp::export]]
 arma::vec simplex_mixed_omega_from_D_cpp(const arma::mat& D) {
   return simplex_fast::pack_omega(D, static_cast<int>(D.n_rows));
+}
+
+
+// ---------------------------------------------------------------------------
+// Restricted maximum likelihood (REML) for the simplex mixed model.
+//
+// With psi = (gamma, omega) and the AGHQ marginal log-likelihood l_m(beta, psi),
+//   l_R(psi) = l_m(beta_hat(psi), psi) - 0.5 log det H_bb(beta_hat(psi), psi),
+// where beta_hat(psi) maximizes l_m over beta and H_bb = -d2 l_m / d beta^2.
+// This is the Laplace approximation (flat prior) of the integral of L_m over
+// beta, i.e. the Cox-Reid adjusted profile likelihood, without (p/2) log(2 pi).
+// ---------------------------------------------------------------------------
+namespace simplex_fast {
+
+// Beta solve at a fixed psi: beta_hat, -l_m, the full score of -l_m, H_bb and
+// its log-determinant, and the cluster modes at the solution.
+struct RemlBetaSol {
+  vec beta;
+  double nll = std::numeric_limits<double>::infinity();
+  vec grad;
+  mat H;
+  double logdet = 0.0;
+  mat B;
+  int n_saturated = 0;
+};
+
+// Profiled REML objective -l_R at psi and, optionally, its total gradient.
+struct RemlProfile {
+  RemlBetaSol sol;
+  double value = std::numeric_limits<double>::infinity();
+  vec grad;
+};
+
+class MixedRemlProblem {
+ public:
+  MixedRemlProblem(const vec& y, const mat& X, const mat& Z, const mat& W,
+                   const uvec& starts, const int q, const int mean_link,
+                   const int nAGQ, const int n_threads, const int inner_maxit,
+                   const double inner_tol, const vec& off_mu, const vec& off_phi,
+                   const vec& weights, const double rel_step, const double psi_step)
+      : B_ref(starts.n_elem - 1, q, arma::fill::zeros),
+        y_(y), X_(X), Z_(Z), W_(W), starts_(starts), q_(q), link_(mean_link),
+        n_threads_(n_threads), inner_maxit_(inner_maxit),
+        // Tight mode tolerance keeps l_R smooth enough for finite differences.
+        inner_tol_(std::min(inner_tol, 1e-10)),
+        off_mu_(off_mu), off_phi_(off_phi), weights_(weights),
+        rel_step_(rel_step), psi_step_(psi_step),
+        mc_(build_mixed_cache(y, X, Z, W, starts, q, nAGQ, n_threads)),
+        p_(X.n_cols), J_(starts.n_elem - 1),
+        B_tmp_(starts.n_elem - 1, q, arma::fill::zeros) {}
+
+  uword p() const { return p_; }
+  uword J() const { return J_; }
+  int evaluations() const { return n_evals_; }
+  const std::string& error() const { return err_; }
+
+  // Read-only warm start for the cluster modes in every evaluation.
+  mat B_ref;
+
+  // -l_m (and optionally its score) at theta = c(beta, psi).
+  bool eval(const vec& th, const bool need_grad, EvalResult& out, mat* B_out,
+            arma::cube* postvar = nullptr) {
+    mat& Bo = B_out ? *B_out : B_tmp_;
+    if (Bo.n_rows != J_ || Bo.n_cols != static_cast<uword>(q_)) Bo = B_ref;
+    out = mixed_core_dispatch(th, y_, X_, Z_, W_, mc_, starts_, q_, link_,
+                              n_threads_, inner_maxit_, inner_tol_, need_grad,
+                              B_ref, Bo, off_mu_, off_phi_, postvar, weights_);
+    ++n_evals_;
+    return out.valid && std::isfinite(out.nll) &&
+           (!need_grad || out.grad.is_finite());
+  }
+
+  // H_bb by central differences of the analytic beta-score (symmetrized).
+  bool hess_bb(const vec& th, mat& H) {
+    H.set_size(p_, p_);
+    for (uword j = 0; j < p_; ++j) {
+      double h = rel_step_ * std::max(1.0, std::abs(th[j]));
+      bool done = false;
+      for (int attempt = 0; attempt < 12 && !done; ++attempt) {
+        vec tp = th, tm = th;
+        tp[j] += h;
+        tm[j] -= h;
+        EvalResult rp, rm;
+        if (eval(tp, true, rp, nullptr) && eval(tm, true, rm, nullptr)) {
+          H.col(j) = (rp.grad.head(p_) - rm.grad.head(p_)) / (2.0 * h);
+          done = true;
+        } else {
+          h *= 0.25;
+        }
+      }
+      if (!done) {
+        err_ = "non-finite marginal score while forming H_bb";
+        return false;
+      }
+    }
+    H = 0.5 * (H + H.t());
+    return H.is_finite();
+  }
+
+  // K_b,psi = d2(-l_m) / d beta d psi' by central differences of the analytic
+  // beta-score in psi (p x k).
+  bool cross_bpsi(const vec& th, mat& K) {
+    const uword k = th.n_elem - p_;
+    K.set_size(p_, k);
+    for (uword j = 0; j < k; ++j) {
+      const uword c = p_ + j;
+      double h = rel_step_ * std::max(1.0, std::abs(th[c]));
+      bool done = false;
+      for (int attempt = 0; attempt < 12 && !done; ++attempt) {
+        vec tp = th, tm = th;
+        tp[c] += h;
+        tm[c] -= h;
+        EvalResult rp, rm;
+        if (eval(tp, true, rp, nullptr) && eval(tm, true, rm, nullptr)) {
+          K.col(j) = (rp.grad.head(p_) - rm.grad.head(p_)) / (2.0 * h);
+          done = true;
+        } else {
+          h *= 0.25;
+        }
+      }
+      if (!done) {
+        err_ = "non-finite marginal score while forming the beta-psi cross derivative";
+        return false;
+      }
+    }
+    return K.is_finite();
+  }
+
+  // Warm-started damped (quasi-)Newton solve of the beta block at fixed psi.
+  // H_guess (when given) is used as a chord matrix until progress stalls.
+  bool solve_beta(const vec& psi, const vec& beta0, const mat* H_guess,
+                  RemlBetaSol& s) {
+    vec th = arma::join_cols(beta0, psi);
+    EvalResult ev;
+    if (p_ == 0) {
+      if (!eval(th, true, ev, &s.B)) return fail("non-finite marginal likelihood");
+      s.beta.reset();
+      s.nll = ev.nll;
+      s.grad = ev.grad;
+      s.H.reset();
+      s.logdet = 0.0;
+      s.n_saturated = ev.n_saturated;
+      return true;
+    }
+
+    mat Hc;
+    bool have_H = false;
+    bool fresh = false;
+    if (H_guess && H_guess->n_rows == p_ && H_guess->n_cols == p_) {
+      Hc = *H_guess;
+      have_H = true;
+    }
+    bool final_point = false;
+    double prev_dir = std::numeric_limits<double>::infinity();
+    if (!eval(th, true, ev, &s.B)) return fail("non-finite marginal likelihood in the beta solve");
+
+    for (int it = 0; it < 100; ++it) {
+      const vec g = ev.grad.head(p_);
+      const double scale = 1.0 + arma::abs(th.head(p_)).max();
+
+      if (final_point) {
+        if (!hess_bb(th, s.H)) return false;
+        mat R;
+        if (!arma::chol(R, s.H)) {
+          return fail("H_bb = -d2 l_m / d beta d beta' is not positive definite");
+        }
+        double ld = 0.0;
+        for (uword j = 0; j < p_; ++j) ld += 2.0 * std::log(R(j, j));
+        if (!std::isfinite(ld)) return fail("non-finite log det H_bb");
+        s.beta = th.head(p_);
+        s.nll = ev.nll;
+        s.grad = ev.grad;
+        s.logdet = ld;
+        s.n_saturated = ev.n_saturated;
+        return true;
+      }
+
+      if (!have_H) {
+        if (!hess_bb(th, Hc)) return false;
+        have_H = true;
+        fresh = true;
+      }
+      vec dir;
+      if (!newton_dir(Hc, g, dir)) {
+        if (fresh) return fail("no Newton direction in the beta solve");
+        have_H = false;
+        continue;
+      }
+      const double dir_inf = arma::abs(dir).max();
+      const double slope = arma::dot(g, dir);
+      const double gnorm = arma::norm(g, 2);
+
+      // Backtracking that accepts a sufficient decrease of either -l_m or the
+      // beta-score norm: the root of the analytic score is the target.
+      double step = 1.0;
+      bool accepted = false;
+      EvalResult cand;
+      mat Bc;
+      for (int ls = 0; ls < 30; ++ls) {
+        vec tt = th;
+        tt.head(p_) += step * dir;
+        if (eval(tt, true, cand, &Bc) &&
+            (cand.nll <= ev.nll + 1e-4 * step * slope ||
+             arma::norm(cand.grad.head(p_), 2) <= (1.0 - 1e-4 * step) * gnorm)) {
+          accepted = true;
+          break;
+        }
+        step *= 0.5;
+      }
+      if (!accepted) {
+        // At the noise floor the current point is final; otherwise retry once
+        // with a freshly computed curvature.
+        if (dir_inf <= 1e-6 * scale) {
+          final_point = true;
+          continue;
+        }
+        if (fresh) return fail("line search failed in the beta solve");
+        have_H = false;
+        continue;
+      }
+      th.head(p_) += step * dir;
+      ev = std::move(cand);
+      s.B = std::move(Bc);
+      fresh = false;
+      // Converged after a full small step, or when steps stagnate at the noise floor.
+      final_point = (step == 1.0 && dir_inf <= 1e-8 * scale) ||
+                    (dir_inf <= 1e-6 * scale && dir_inf > 0.5 * prev_dir);
+      // Recompute the curvature after damped or slowly contracting steps.
+      if (step < 1.0 || dir_inf > 0.1 * prev_dir) have_H = false;
+      prev_dir = dir_inf;
+    }
+    return fail("the beta solve did not converge");
+  }
+
+  // -l_R at psi and, if requested, its total derivative: the analytic psi-score
+  // of -l_m at beta_hat (envelope theorem) plus central differences of
+  // 0.5 log det H_bb and of beta_hat along the profile path.
+  bool profile(const vec& psi, const vec& beta0, const mat* H_guess,
+               const bool need_grad, RemlProfile& out) {
+    if (!solve_beta(psi, beta0, H_guess, out.sol)) return false;
+    out.value = out.sol.nll + 0.5 * out.sol.logdet;
+    if (!std::isfinite(out.value)) return fail("non-finite REML objective");
+    if (!need_grad) return true;
+
+    const uword k = psi.n_elem;
+    vec dlogdet(k, arma::fill::zeros);
+    mat dbeta(p_, k, arma::fill::zeros);
+    const mat* Hg = (p_ > 0) ? &out.sol.H : nullptr;
+    for (uword j = 0; j < k; ++j) {
+      double h = psi_step_ * std::max(1.0, std::abs(psi[j]));
+      bool done = false;
+      for (int attempt = 0; attempt < 6 && !done; ++attempt) {
+        vec pp = psi, pm = psi;
+        pp[j] += h;
+        pm[j] -= h;
+        RemlBetaSol sp, sm;
+        if (solve_beta(pp, out.sol.beta, Hg, sp) &&
+            solve_beta(pm, out.sol.beta, Hg, sm)) {
+          dlogdet[j] = (sp.logdet - sm.logdet) / (2.0 * h);
+          if (p_ > 0) dbeta.col(j) = (sp.beta - sm.beta) / (2.0 * h);
+          done = true;
+        } else {
+          h *= 0.25;
+        }
+      }
+      if (!done) return fail("REML gradient could not be formed");
+    }
+    out.grad = out.sol.grad.tail(k) + 0.5 * dlogdet;
+    if (p_ > 0) out.grad += dbeta.t() * out.sol.grad.head(p_);
+    if (!out.grad.is_finite()) return fail("non-finite REML gradient");
+    return true;
+  }
+
+ private:
+  bool fail(const char* msg) {
+    err_ = msg;
+    return false;
+  }
+
+  // Newton direction -H^{-1} g, shifting H by tau I when it is not PD.
+  bool newton_dir(const mat& H, const vec& g, vec& dir) const {
+    mat R;
+    double tau = 0.0;
+    const double base = std::max(1e-8, 1e-8 * arma::abs(H.diag()).max());
+    for (int attempt = 0; attempt < 12; ++attempt) {
+      mat Hs = H;
+      if (tau > 0.0) Hs.diag() += tau;
+      if (arma::chol(R, Hs)) {
+        const vec tmp = arma::solve(arma::trimatl(R.t()), -g);
+        dir = arma::solve(arma::trimatu(R), tmp);
+        return dir.is_finite();
+      }
+      tau = (tau == 0.0) ? base : 10.0 * tau;
+    }
+    return false;
+  }
+
+  const vec& y_;
+  const mat& X_;
+  const mat& Z_;
+  const mat& W_;
+  const uvec& starts_;
+  const int q_;
+  const int link_;
+  const int n_threads_;
+  const int inner_maxit_;
+  const double inner_tol_;
+  const vec& off_mu_;
+  const vec& off_phi_;
+  const vec& weights_;
+  const double rel_step_;
+  const double psi_step_;
+  const MixedCache mc_;
+  const uword p_;
+  const uword J_;
+  mat B_tmp_;
+  int n_evals_ = 0;
+  std::string err_;
+};
+
+} // namespace simplex_fast
+
+
+// REML fit of the simplex mixed model: BFGS over psi = c(gamma, omega) on the
+// profiled objective -l_R(psi), with beta = beta_hat(psi) solved at each psi.
+// [[Rcpp::export]]
+Rcpp::List simplex_mixed_reml_cpp(
+    const arma::vec& start, const arma::vec& y,
+    const arma::mat& X, const arma::mat& Z, const arma::mat& W,
+    const arma::uvec& starts, const int q,
+    const int mean_link = 1, const int nAGQ = 11,
+    const int maxit = 300, const double rel_tol = 1e-9,
+    const double grad_tol = 1e-6, const int n_threads = 1,
+    const int inner_maxit = 50, const double inner_tol = 1e-8,
+    const bool trace = false,
+    Rcpp::Nullable<Rcpp::NumericVector> off_mu_ = R_NilValue,
+    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue,
+    const double rel_step = 1e-5, const double psi_step = 1e-4,
+    const bool hessian = true, const double psi_hess_step = 1e-3) {
+
+  const vec off_mu = off_mu_.isNotNull() ? Rcpp::as<vec>(off_mu_.get()) : vec();
+  const vec off_phi = off_phi_.isNotNull() ? Rcpp::as<vec>(off_phi_.get()) : vec();
+  const vec weights = weights_.isNotNull() ? Rcpp::as<vec>(weights_.get()) : vec();
+  simplex_fast::validate_weights(weights, y.n_elem);
+  simplex_fast::check_starts(starts, y.n_elem);
+
+  const uword p = X.n_cols;
+  const uword k = W.n_cols + static_cast<uword>(q * (q + 1) / 2);
+  if (start.n_elem != p + k) {
+    Rcpp::stop("'start' must have length ncol(X) + ncol(W) + q(q+1)/2.");
+  }
+  if (!(rel_step > 0.0) || !(psi_step > 0.0) || !(psi_hess_step > 0.0)) {
+    Rcpp::stop("Finite-difference steps must be positive.");
+  }
+
+  simplex_fast::MixedRemlProblem prob(
+      y, X, Z, W, starts, q, mean_link, nAGQ, n_threads, inner_maxit,
+      inner_tol, off_mu, off_phi, weights, rel_step, psi_step);
+
+  // Cluster modes at the starting values seed the read-only warm start.
+  {
+    mat B0(prob.J(), q, arma::fill::zeros);
+    simplex_fast::EvalResult e0;
+    if (prob.eval(start, false, e0, &B0)) prob.B_ref = B0;
+  }
+
+  vec beta_ref = start.head(p);
+  mat H_ref;
+  {
+    simplex_fast::RemlProfile pr0;
+    if (!prob.profile(start.tail(k), beta_ref, nullptr, false, pr0)) {
+      Rcpp::stop("REML evaluation failed at the starting values: %s.", prob.error());
+    }
+    beta_ref = pr0.sol.beta;
+    H_ref = pr0.sol.H;
+    prob.B_ref = pr0.sol.B;
+  }
+
+  // Warm starts move only when the objective improves, so the line search
+  // never corrupts them.
+  double best = std::numeric_limits<double>::infinity();
+  auto objective = [&](const vec& psi) {
+    simplex_fast::RemlProfile pr;
+    if (!prob.profile(psi, beta_ref, &H_ref, true, pr)) {
+      return simplex_fast::EvalResult{std::numeric_limits<double>::infinity(),
+                                      vec(k, arma::fill::zeros), false, 0};
+    }
+    if (pr.value <= best) {
+      best = pr.value;
+      beta_ref = pr.sol.beta;
+      H_ref = pr.sol.H;
+      prob.B_ref = pr.sol.B;
+    }
+    return simplex_fast::EvalResult{pr.value, pr.grad, true, pr.sol.n_saturated};
+  };
+
+  Rcpp::List opt = simplex_fast::bfgs_minimize(
+      start.tail(k), objective, maxit, rel_tol, grad_tol, trace);
+  const vec psi_hat = Rcpp::as<vec>(opt["par"]);
+
+  simplex_fast::RemlProfile fin;
+  if (!prob.profile(psi_hat, beta_ref, &H_ref, true, fin)) {
+    Rcpp::stop("REML evaluation failed at the final estimate: %s.", prob.error());
+  }
+  prob.B_ref = fin.sol.B;
+  vec theta = arma::join_cols(fin.sol.beta, psi_hat);
+
+  // Cluster modes and posterior covariances at the REML estimate.
+  mat B_fin(prob.J(), q, arma::fill::zeros);
+  arma::cube postvar(q, q, prob.J(), arma::fill::zeros);
+  simplex_fast::EvalResult ef;
+  if (!prob.eval(theta, false, ef, &B_fin, &postvar)) {
+    Rcpp::stop("Non-finite marginal likelihood at the REML estimate.");
+  }
+
+  vec gradient(p + k);
+  if (p > 0) gradient.head(p) = fin.sol.grad.head(p);
+  gradient.tail(k) = fin.grad;
+
+  // Hessian of -l_R in psi by central differences of its total gradient, and
+  // the profile Jacobian d beta_hat / d psi = -H_bb^{-1} K_b,psi.
+  SEXP hess_psi = R_NilValue;
+  SEXP dbeta_dpsi = R_NilValue;
+  if (hessian && p > 0) {
+    mat K, Jb;
+    if (prob.cross_bpsi(theta, K) &&
+        arma::solve(Jb, fin.sol.H, -K, arma::solve_opts::no_approx) &&
+        Jb.is_finite()) {
+      dbeta_dpsi = Rcpp::wrap(Jb);
+    } else {
+      mat Jn(p, k);
+      Jn.fill(arma::datum::nan);
+      dbeta_dpsi = Rcpp::wrap(Jn);
+    }
+  }
+  if (hessian) {
+    mat Hp(k, k, arma::fill::zeros);
+    bool ok = true;
+    for (uword j = 0; j < k && ok; ++j) {
+      Rcpp::checkUserInterrupt();
+      double h = psi_hess_step * std::max(1.0, std::abs(psi_hat[j]));
+      bool done = false;
+      for (int attempt = 0; attempt < 6 && !done; ++attempt) {
+        vec pp = psi_hat, pm = psi_hat;
+        pp[j] += h;
+        pm[j] -= h;
+        simplex_fast::RemlProfile rp, rm;
+        if (prob.profile(pp, fin.sol.beta, &fin.sol.H, true, rp) &&
+            prob.profile(pm, fin.sol.beta, &fin.sol.H, true, rm)) {
+          Hp.col(j) = (rp.grad - rm.grad) / (2.0 * h);
+          done = true;
+        } else {
+          h *= 0.25;
+        }
+      }
+      ok = done;
+    }
+    if (ok) {
+      Hp = 0.5 * (Hp + Hp.t());
+      hess_psi = Rcpp::wrap(Hp);
+    } else {
+      mat Hn(k, k);
+      Hn.fill(arma::datum::nan);
+      hess_psi = Rcpp::wrap(Hn);
+    }
+  }
+
+  return List::create(
+      Named("par") = theta,
+      Named("value") = fin.sol.nll,
+      Named("reml_value") = fin.value,
+      Named("gradient") = gradient,
+      Named("H_bb") = fin.sol.H,
+      Named("logdet_H_bb") = fin.sol.logdet,
+      Named("hessian_psi") = hess_psi,
+      Named("dbeta_dpsi") = dbeta_dpsi,
+      Named("convergence") = opt["convergence"],
+      Named("message") = opt["message"],
+      Named("iterations") = opt["iterations"],
+      Named("function_evaluations") = opt["function_evaluations"],
+      Named("gradient_evaluations") = opt["gradient_evaluations"],
+      Named("marginal_evaluations") = prob.evaluations(),
+      Named("b") = B_fin,
+      Named("postvar") = postvar,
+      Named("n_saturated") = ef.n_saturated);
+}
+
+
+// REML objective at psi = theta[-(1:p)]: -l_R(psi), beta_hat(psi), H_bb, -l_m
+// and (optionally) the total gradient of -l_R in psi. theta[1:p] warm-starts
+// the beta solve.
+// [[Rcpp::export]]
+Rcpp::List simplex_mixed_reml_eval_cpp(
+    const arma::vec& theta, const arma::vec& y,
+    const arma::mat& X, const arma::mat& Z, const arma::mat& W,
+    const arma::uvec& starts, const int q,
+    const int mean_link = 1, const int nAGQ = 11,
+    const int n_threads = 1, const int inner_maxit = 50,
+    const double inner_tol = 1e-8,
+    Rcpp::Nullable<Rcpp::NumericVector> off_mu_ = R_NilValue,
+    Rcpp::Nullable<Rcpp::NumericVector> off_phi_ = R_NilValue,
+    Rcpp::Nullable<Rcpp::NumericVector> weights_ = R_NilValue,
+    const double rel_step = 1e-5, const double psi_step = 1e-4,
+    const bool need_grad = true) {
+
+  const vec off_mu = off_mu_.isNotNull() ? Rcpp::as<vec>(off_mu_.get()) : vec();
+  const vec off_phi = off_phi_.isNotNull() ? Rcpp::as<vec>(off_phi_.get()) : vec();
+  const vec weights = weights_.isNotNull() ? Rcpp::as<vec>(weights_.get()) : vec();
+  simplex_fast::validate_weights(weights, y.n_elem);
+  simplex_fast::check_starts(starts, y.n_elem);
+
+  const uword p = X.n_cols;
+  const uword k = W.n_cols + static_cast<uword>(q * (q + 1) / 2);
+  if (theta.n_elem != p + k) {
+    Rcpp::stop("'theta' must have length ncol(X) + ncol(W) + q(q+1)/2.");
+  }
+
+  simplex_fast::MixedRemlProblem prob(
+      y, X, Z, W, starts, q, mean_link, nAGQ, n_threads, inner_maxit,
+      inner_tol, off_mu, off_phi, weights, rel_step, psi_step);
+  {
+    mat B0(prob.J(), q, arma::fill::zeros);
+    simplex_fast::EvalResult e0;
+    if (prob.eval(theta, false, e0, &B0)) prob.B_ref = B0;
+  }
+
+  simplex_fast::RemlProfile pr;
+  const bool ok = prob.profile(theta.tail(k), theta.head(p), nullptr, need_grad, pr);
+  return List::create(
+      Named("value") = ok ? pr.value : NA_REAL,
+      Named("valid") = ok,
+      Named("message") = ok ? std::string("ok") : prob.error(),
+      Named("beta") = pr.sol.beta,
+      Named("marginal_value") = ok ? pr.sol.nll : NA_REAL,
+      Named("H_bb") = pr.sol.H,
+      Named("logdet_H_bb") = ok ? pr.sol.logdet : NA_REAL,
+      Named("gradient") = (ok && need_grad) ? Rcpp::wrap(pr.grad) : R_NilValue);
 }

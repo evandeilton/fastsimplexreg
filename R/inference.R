@@ -484,10 +484,14 @@
       n_threads = nt, trace = FALSE, off_mu_ = off_mu, off_phi_ = off_phi,
       disp_link = disp_id, weights_ = w
     )
-    if (as.integer(opt_ml$convergence) == 0L && is.finite(opt_ml$value)) {
-      theta_hat <- as.numeric(opt_ml$par)
-      nll_hat <- as.numeric(opt_ml$value)
+    if (!isTRUE(as.integer(opt_ml$convergence) == 0L) ||
+        !is.finite(opt_ml$value) || !all(is.finite(opt_ml$par))) {
+      stop("The ML refit needed for profile confidence intervals of a REML ",
+           "fit did not converge; use method = \"wald\" or refit with ",
+           "type = \"ML\".", call. = FALSE)
     }
+    theta_hat <- as.numeric(opt_ml$par)
+    nll_hat <- as.numeric(opt_ml$value)
   }
 
   eval_fn <- function(th) {
@@ -603,6 +607,26 @@
   est_mask <- c(keep$x, keep$w, rep(TRUE, m))
   theta_hat <- as.numeric(object$par[est_mask])
 
+  # REML fits: profile the marginal (ML) likelihood from its own maximum.
+  if (identical(object$estimation_type, "REML")) {
+    warning("Profile likelihood confidence intervals are computed from the ML ",
+            "marginal log-likelihood rather than the REML objective.",
+            call. = FALSE)
+    opt_ml <- simplex_mixed_bfgs_cpp(
+      start = theta_hat, y = y_ord, X = X_ord, Z = Z_ord, W = W_ord,
+      starts = starts, q = q, mean_link = link_id, nAGQ = nAGQ,
+      n_threads = nt, inner_maxit = inner_maxit, inner_tol = inner_tol,
+      off_mu_ = off_mu_ord, off_phi_ = off_phi_ord, weights_ = w_ord
+    )
+    if (!isTRUE(as.integer(opt_ml$convergence) == 0L) ||
+        !is.finite(opt_ml$value) || !all(is.finite(opt_ml$par))) {
+      stop("The ML refit needed for profile confidence intervals of a REML ",
+           "fit did not converge; use method = \"wald\" or refit with ",
+           "type = \"ML\".", call. = FALSE)
+    }
+    theta_hat <- as.numeric(opt_ml$par)
+  }
+
   eval_fn <- function(th) {
     simplex_mixed_eval_cpp(
       theta = .as_double_fast(th),
@@ -705,6 +729,58 @@
 }
 
 
+# Internal: TRUE when every model is a REML mixed fit sharing the mean link,
+# nAGQ, response, weights, estimable mean design and mean offset; FALSE when
+# none is a REML mixed fit; an error otherwise.
+.simplex_anova_reml_check <- function(objects) {
+  is_reml <- vapply(objects, function(o) {
+    inherits(o, "simplex_fast_mixed") && identical(o$estimation_type, "REML")
+  }, logical(1))
+  if (!any(is_reml)) return(FALSE)
+  refit_msg <- paste0(
+    "REML log-likelihoods are comparable only between REML mixed fits with ",
+    "the same fixed-effect mean design. Refit all models with type = \"ML\" ",
+    "to compare them by likelihood-ratio tests."
+  )
+  if (!all(is_reml)) stop(refit_msg, call. = FALSE)
+
+  mean_design <- function(o) {
+    X <- tryCatch(stats::model.matrix(o, model = "mean"),
+                  error = function(e) NULL)
+    if (is.null(X)) {
+      stop("The mean design of a REML fit is not stored; refit with ",
+           "model = TRUE or x = TRUE.", call. = FALSE)
+    }
+    X <- X[, .simplex_mixed_keep(o)$x, drop = FALSE]
+    attributes(X) <- list(dim = dim(X))
+    X
+  }
+  same <- function(a, b) {
+    if (is.null(a) || is.null(b)) return(is.null(a) && is.null(b))
+    isTRUE(all.equal(unname(a), unname(b), tolerance = 1e-10))
+  }
+  ref <- objects[[1L]]
+  for (o in objects[-1L]) {
+    if (!identical(o$link$mean, ref$link$mean) ||
+        !identical(as.integer(o$nAGQ), as.integer(ref$nAGQ))) {
+      stop("REML fits can be compared only when they share the mean link and ",
+           "nAGQ. ", refit_msg, call. = FALSE)
+    }
+  }
+  X_ref <- mean_design(ref)
+  y_ref <- .simplex_response(ref)
+  for (o in objects[-1L]) {
+    if (!same(mean_design(o), X_ref) ||
+        !same(.simplex_response(o), y_ref) ||
+        !same(o$offset$mean, ref$offset$mean) ||
+        !same(o$prior.weights, ref$prior.weights)) {
+      stop(refit_msg, call. = FALSE)
+    }
+  }
+  TRUE
+}
+
+
 # Internal: shared likelihood-ratio test table for nested simplex regression
 # models (fixed-effects, mixed-effects, or fixed vs mixed). When `boundary` is
 # TRUE and a consecutive pair differs solely by adding one random effect
@@ -736,6 +812,13 @@
   ll_objs <- lapply(objects, stats::logLik)
   df <- vapply(ll_objs, function(l) as.integer(attr(l, "df")), integer(1))
   ll <- vapply(ll_objs, as.numeric, numeric(1))
+
+  # REML mixed fits are comparable only among themselves with a common
+  # fixed-effect mean design; their REML log-likelihoods are then used.
+  use_reml <- .simplex_anova_reml_check(objects)
+  if (use_reml) {
+    ll <- vapply(objects, function(o) as.numeric(o$reml_logLik), numeric(1))
+  }
   q_re <- vapply(objects, function(o) {
     if (inherits(o, "simplex_fast_mixed")) as.integer(o$q) else 0L
   }, integer(1))
@@ -803,7 +886,11 @@
     }
   }, character(1))
 
-  title <- "Likelihood Ratio Test Table\n"
+  title <- if (use_reml) {
+    "Likelihood Ratio Test Table (REML log-likelihoods)\n"
+  } else {
+    "Likelihood Ratio Test Table\n"
+  }
   heading <- c(title, paste(model_desc, collapse = "\n"))
   if (any(boundary_adj)) {
     heading <- c(

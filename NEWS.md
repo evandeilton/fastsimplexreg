@@ -1,3 +1,23 @@
+# fastsimplexreg (development version)
+
+## New features
+
+* `fastsimplexregmixed()` gains `type = c("ML", "REML")`. `type = "REML"`
+  estimates the dispersion coefficients and variance components by restricted
+  maximum likelihood (Cox-Reid adjusted profile likelihood with the
+  fixed-effect mean coefficients integrated by the Laplace approximation) to
+  reduce the small-sample bias of the ML variance-component estimates.
+  `print()` and `summary()` report the REML log-likelihood, `anova()` compares
+  REML fits that share the fixed-effect mean design, mean link and `nAGQ`, and
+  `confint(method = "profile")` uses the ML likelihood with a warning.
+
+## Bug fixes
+
+* `fastsimplexreg(type = "REML")` with covariate-dependent dispersion now
+  maximizes the exact Cox-Reid adjusted profile likelihood over the dispersion
+  coefficients, with the mean coefficients re-estimated at each step. Estimates
+  of the dispersion coefficients can change slightly.
+
 # fastsimplexreg 0.3.1
 
 ## New features

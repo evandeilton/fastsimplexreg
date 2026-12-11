@@ -352,6 +352,31 @@ test_that("weighted fastsimplexregmixed() matches integer-replicated rows and ex
 # 4. Cox-Reid REML
 # ---------------------------------------------------------------------------
 
+# Negative Cox-Reid adjusted profile log-likelihood in gamma: beta is re-solved
+# by Newton at each gamma, and I_bb is the expected information.
+cox_reid_profile <- function(y, X, Z, beta0, disp_id, w = NULL) {
+  p <- ncol(X)
+  function(gam) {
+    b <- beta0
+    for (it in 1:100) {
+      H <- fastsimplexreg:::simplex_hessian_cpp(
+        c(b, gam), y, X, Z, disp_link = disp_id, weights_ = w)[1:p, 1:p]
+      g <- fastsimplexreg:::simplex_eval_cpp(
+        c(b, gam), y, X, Z, disp_link = disp_id, weights_ = w)$gradient[1:p]
+      st <- solve(H, g)
+      b <- b - st
+      if (max(abs(st)) < 1e-13) break
+    }
+    ev <- fastsimplexreg:::simplex_eval_cpp(
+      c(b, gam), y, X, Z, disp_link = disp_id, weights_ = w)
+    info <- fastsimplexreg:::simplex_expected_info_cpp(
+      as.numeric(X %*% b), as.numeric(Z %*% gam), X, Z,
+      disp_link = disp_id, weights_ = w)
+    Ibb <- info[seq_len(p), seq_len(p), drop = FALSE]
+    as.numeric(ev$value) + 0.5 * as.numeric(determinant(Ibb, logarithm = TRUE)$modulus)
+  }
+}
+
 test_that("Cox-Reid REML matches D/(n-p) under small constant dispersion and exact REML gradient", {
   skip_if_not_installed("numDeriv")
   set.seed(406)
@@ -405,21 +430,7 @@ test_that("Cox-Reid REML matches D/(n-p) under small constant dispersion and exa
 
     beta_hat <- unname(coef(fr, model = "mean"))
     gamma_hat <- unname(coef(fr, model = "dispersion"))
-    p <- ncol(X2)
-
-    reml_nll_gamma <- function(gam) {
-      th <- c(beta_hat, gam)
-      ev <- fastsimplexreg:::simplex_eval_cpp(
-        th, dat2$y, X2, Z2, mean_link = 1L, disp_link = dlk_id, n_threads = 1L
-      )
-      eta_m <- as.numeric(X2 %*% beta_hat)
-      eta_p <- as.numeric(Z2 %*% gam)
-      info <- fastsimplexreg:::simplex_expected_info_cpp(
-        eta_m, eta_p, X2, Z2, mean_link = 1L, disp_link = dlk_id, n_threads = 1L
-      )
-      Ibb <- info[seq_len(p), seq_len(p), drop = FALSE]
-      as.numeric(ev$value) + 0.5 * as.numeric(determinant(Ibb, logarithm = TRUE)$modulus)
-    }
+    reml_nll_gamma <- cox_reid_profile(dat2$y, X2, Z2, beta_hat, dlk_id)
 
     expect_equal(-reml_nll_gamma(gamma_hat), fr$reml_logLik, tolerance = 1e-8)
     g_num <- numDeriv::grad(reml_nll_gamma, gamma_hat)
@@ -432,19 +443,7 @@ test_that("Cox-Reid REML matches D/(n-p) under small constant dispersion and exa
   expect_equal(fr_w$convergence, 0L)
   bw <- unname(coef(fr_w, model = "mean"))
   gw <- unname(coef(fr_w, model = "dispersion"))
-  reml_nll_w <- function(gam) {
-    th <- c(bw, gam)
-    ev <- fastsimplexreg:::simplex_eval_cpp(
-      th, dat2$y, X2, Z2, mean_link = 1L, disp_link = 1L,
-      weights_ = as.numeric(dat2$w), n_threads = 1L
-    )
-    info <- fastsimplexreg:::simplex_expected_info_cpp(
-      as.numeric(X2 %*% bw), as.numeric(Z2 %*% gam), X2, Z2,
-      mean_link = 1L, disp_link = 1L, weights_ = as.numeric(dat2$w), n_threads = 1L
-    )
-    Ibb <- info[seq_len(ncol(X2)), seq_len(ncol(X2)), drop = FALSE]
-    as.numeric(ev$value) + 0.5 * as.numeric(determinant(Ibb, logarithm = TRUE)$modulus)
-  }
+  reml_nll_w <- cox_reid_profile(dat2$y, X2, Z2, bw, 1L, as.numeric(dat2$w))
   expect_equal(-reml_nll_w(gw), fr_w$reml_logLik, tolerance = 1e-8)
   expect_lt(max(abs(numDeriv::grad(reml_nll_w, gw))), 1e-4)
 })

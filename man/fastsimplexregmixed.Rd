@@ -26,7 +26,8 @@ fastsimplexregmixed(
   x = FALSE,
   y = TRUE,
   control = NULL,
-  weights = NULL
+  weights = NULL,
+  type = c("ML", "REML")
 )
 }
 \arguments{
@@ -76,7 +77,8 @@ to one thread during optimization to prevent oversubscription.}
 errors.}
 
 \item{hessian_rel_step}{Relative step for the finite-difference Hessian of
-the marginal score.}
+the marginal score (for \code{type = "REML"}, of its \eqn{\beta} block
+\eqn{H_{\beta\beta}}).}
 
 \item{inner_maxit}{Maximum iterations of the per-cluster inner solver.
 Must be at least \code{10L} so the inner solver reaches the posterior mode.}
@@ -106,6 +108,10 @@ call.}
 strictly positive sum, evaluated inside \code{data} first and then in the
 calling frame (matching \code{\link[stats:lm]{stats::lm()}} and \code{\link[stats:glm]{stats::glm()}}) and aligned with
 \code{subset} and \code{na.action}.}
+
+\item{type}{Character string selecting the estimation criterion: \code{"ML"}
+(default, maximum marginal likelihood) or \code{"REML"} (restricted maximum
+likelihood; see Details).}
 }
 \value{
 An object of S3 class \code{"simplex_fast_mixed"}: a list whose main
@@ -123,17 +129,22 @@ random-effect modes), \code{dispersion.values}, \code{linear.predictors},
 between \eqn{g(y)} and the conditional mean linear predictor
 \eqn{\hat\eta_\mu}, following Ferrari and Cribari-Neto, 2004; \code{0} when
 \eqn{\hat\eta_\mu} is constant), \code{logLik} (the marginal log-likelihood),
-\code{AIC}, \code{BIC}, \code{nobs}, \code{ngrps}, \code{groups}, \code{nAGQ}, \code{q}, \code{df} (the number of
-estimable parameters), \code{df.residual}, \code{convergence}, \code{message},
-\code{iterations}, \code{gradient}, the \code{offset} applied to each submodel and the
+\code{estimation_type} (\code{"ML"} or \code{"REML"}), \code{reml_logLik} (the maximized
+\eqn{\ell_R} for REML fits, \code{NULL} otherwise), \code{AIC}, \code{BIC}, \code{nobs},
+\code{ngrps}, \code{groups}, \code{nAGQ}, \code{q}, \code{df} (the number of estimable parameters),
+\code{df.residual}, \code{convergence}, \code{message}, \code{iterations}, \code{gradient} (of the
+negative marginal log-likelihood; for REML fits, its \eqn{\beta} block
+followed by the gradient of \eqn{-\ell_R} in \eqn{\psi}), the \code{offset}
+applied to each submodel and the
 stored \code{terms}/\code{design} metadata used for prediction. The same inference
 diagnostics as \code{\link[=fastsimplexreg]{fastsimplexreg()}} are stored: \code{vcov_rank}, \code{vcov_pseudo},
 \code{vcov_eigenvalues}, \code{vcov_condition} and \code{n_saturated}.
 }
 \description{
 Fits a two-level (nested) simplex mixed model for continuous proportions in
-the open interval \eqn{(0, 1)} by maximum marginal likelihood, using adaptive
-Gauss-Hermite quadrature (AGHQ). Conditional on a cluster random effect
+the open interval \eqn{(0, 1)} by maximum marginal likelihood (ML) or
+restricted maximum likelihood (REML), using adaptive Gauss-Hermite
+quadrature (AGHQ). Conditional on a cluster random effect
 \eqn{b_j \sim N_q(0, \Sigma)},
 \deqn{y_{ij} \mid b_j \sim \mathrm{Simplex}(\mu_{ij}, \phi_{ij}), \quad
       g(\mu_{ij}) = x_{ij}^\top\beta + z_{ij}^\top b_j, \quad
@@ -154,6 +165,42 @@ with OpenMP, so the fit scales to large nested data sets. The random-effect
 covariance \eqn{\Sigma = D D^\top} is estimated on an unconstrained
 log-Cholesky scale, guaranteeing a positive-definite estimate.
 
+With \code{type = "REML"}, the dispersion coefficients and the variance
+components, \eqn{\psi = (\gamma, \omega)}, maximize the restricted
+log-likelihood
+\deqn{\ell_R(\psi) = \ell_m\{\hat\beta(\psi), \psi\} -
+      \frac{1}{2} \log \det H_{\beta\beta}\{\hat\beta(\psi), \psi\},}
+where \eqn{\ell_m} is the AGHQ marginal log-likelihood,
+\eqn{\hat\beta(\psi)} maximizes \eqn{\ell_m(\beta, \psi)} over
+\eqn{\beta}, and \eqn{H_{\beta\beta} = -\partial^2 \ell_m / \partial\beta
+\partial\beta^\top} is the observed fixed-effect information, obtained by
+central differences of the analytic score. \eqn{\ell_R} is the Laplace
+approximation, under a flat prior on \eqn{\beta}, of
+\eqn{\log \int L_m(\beta, \psi)\, d\beta}: the Cox and Reid (1987)
+adjusted profile likelihood, which reduces to the REML criterion of Patterson
+and Thompson (1971) in the linear mixed model. The constant
+\eqn{(p/2) \log(2\pi)} is omitted, as in \code{\link[=fastsimplexreg]{fastsimplexreg()}}. The random
+effects remain integrated by AGHQ; only \eqn{\beta} is integrated by the
+Laplace approximation. \eqn{\ell_R} is maximized by BFGS over \eqn{\psi},
+solving for \eqn{\hat\beta(\psi)} by Newton iterations at each step. Its
+gradient is the total derivative of \eqn{\ell_R} along
+\eqn{\hat\beta(\psi)}, combining the analytic marginal score with central
+differences. The reported \eqn{\hat\beta} is \eqn{\hat\beta(\hat\psi)}.
+The covariance of \eqn{\hat\psi}, \eqn{V_\psi}, is the inverse of a
+finite-difference Hessian of \eqn{-\ell_R}. With
+\eqn{J = \partial\hat\beta / \partial\psi^\top =
+-H_{\beta\beta}^{-1} H_{\beta\psi}} at \eqn{\hat\psi}, where
+\eqn{H_{\beta\psi} = -\partial^2 \ell_m / \partial\beta \partial\psi^\top}
+is obtained by central differences of the analytic score, the delta method gives
+\eqn{\mathrm{Var}(\hat\beta) = H_{\beta\beta}^{-1} + J V_\psi J^\top} and
+\eqn{\mathrm{Cov}(\hat\beta, \hat\psi) = J V_\psi}, which account for
+the estimation of \eqn{\psi}. ML estimates of the variance components can
+be biased in small samples (Bonat et al., 2018), and REML adjusts for the
+estimation of \eqn{\beta}. \code{logLik}, \code{AIC} and \code{BIC} use the marginal
+log-likelihood at the REML estimates, and the value of \eqn{\ell_R} is
+stored as \code{reml_logLik}.
+A REML fit takes markedly longer than an ML fit of the same model.
+
 This function supports a single grouping factor (two-level nesting), Gaussian
 random effects in the mean submodel, and fixed-effect (variable) dispersion.
 
@@ -161,7 +208,9 @@ Columns of the mean or dispersion design that are linear combinations of
 earlier columns (aliased) are detected using pivoted QR as in \code{\link[stats:lm]{stats::lm()}},
 reported in a warning and omitted from the numerical optimization. Their
 coefficients and standard errors are reported as \code{NA}, while \code{vcov} and
-\code{hessian} cover the estimable parameters only.
+\code{hessian} cover the estimable parameters only. For REML fits \code{hessian} is
+the information matrix whose inverse is the delta-method covariance
+described above.
 }
 \examples{
 set.seed(1)
@@ -179,6 +228,11 @@ fit <- fastsimplexregmixed(y ~ x1 | z1, random = ~ 1 | g, data = dat,
 summary(fit)
 VarCorr(fit)
 
+# Restricted maximum likelihood for the dispersion and variance components.
+fit_reml <- fastsimplexregmixed(y ~ x1 | z1, random = ~ 1 | g, data = dat,
+                                nAGQ = 7, n_threads = 1, type = "REML")
+VarCorr(fit_reml)
+
 # Real data: gasoline yield with a random intercept per crude-oil batch.
 if (requireNamespace("betareg", quietly = TRUE)) {
   data("GasolineYield", package = "betareg")
@@ -193,10 +247,24 @@ Barndorff-Nielsen, O. E. and Jorgensen, B. (1991). Some parametric models on
 the simplex. \emph{Journal of Multivariate Analysis}, \strong{39}(1), 106--116.
 \doi{10.1016/0047-259X(91)90008-P}
 
+Bonat, W. H., Lopes, J. E., Shimakura, S. E. and Ribeiro Jr., P. J. (2018).
+Likelihood analysis for a class of simplex mixed models.
+\emph{Chilean Journal of Statistics}, \strong{9}(2), 3--17.
+
+Cox, D. R. and Reid, N. (1987).
+Parameter orthogonality and approximate conditional inference.
+\emph{Journal of the Royal Statistical Society: Series B (Methodological)},
+\strong{49}(1), 1--39.
+\doi{10.1111/j.2517-6161.1987.tb01422.x}
+
 Ferrari, S. L. P. and Cribari-Neto, F. (2004).
 Beta regression for modelling rates and proportions.
 \emph{Journal of Applied Statistics}, \strong{31}(7), 799--815.
 \doi{10.1080/0266476042000214501}
+
+Patterson, H. D. and Thompson, R. (1971). Recovery of inter-block
+information when block sizes are unequal. \emph{Biometrika}, \strong{58}(3),
+545--554. \doi{10.1093/biomet/58.3.545}
 
 Pinheiro, J. C. and Bates, D. M. (1995). Approximations to the log-likelihood
 function in the nonlinear mixed-effects model. \emph{Journal of Computational and
