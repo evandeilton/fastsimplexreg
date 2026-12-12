@@ -89,6 +89,8 @@
 <li>Covariates are scaled internally and results reported in the original units. Estimates no longer depend on the units; a dispersion covariate with very small values could give wrong estimates with <code>convergence = 0</code>.</li>
 <li>Fixed-effects REML fits try up to three starting points and report <code>convergence = 2</code> when none reaches a stationary point. With at most 200 observations and no <code>start</code>, the first two are always compared and the larger restricted log-likelihood is kept. REML is an error when <code>sum(w) &lt;= p</code>.</li>
 <li>Mixed fits try more starting values when the first run fails or, in small samples, when responses are close to 0 or 1. At a singular covariance matrix the standard errors of the other parameters are reported, with a warning.</li>
+<li>
+<code><a href="../reference/fastsimplexgee.html">fastsimplexgee()</a></code> detects a singular sensitivity matrix from its condition number, whatever the units of the covariates.</li>
 <li>Coefficients that cannot be estimated from the observations with positive weight are <code>NA</code>, as in <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code>.</li>
 <li>New warnings: dispersion collapsing to zero, separated boundary submodels, clusters with several modes or without one, a GEE <code>alpha</code> on the boundary of its range, numerical fallbacks in the GEE, and information criteria of REML fits.</li>
 <li>

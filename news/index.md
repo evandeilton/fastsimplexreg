@@ -104,6 +104,9 @@
   small samples, when responses are close to 0 or 1. At a singular
   covariance matrix the standard errors of the other parameters are
   reported, with a warning.
+- [`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md)
+  detects a singular sensitivity matrix from its condition number,
+  whatever the units of the covariates.
 - Coefficients that cannot be estimated from the observations with
   positive weight are `NA`, as in
   [`glm()`](https://rdrr.io/r/stats/glm.html).

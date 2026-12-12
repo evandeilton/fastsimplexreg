@@ -10,8 +10,8 @@ package covers four model families:
   fixed-effects simplex regression by maximum likelihood (ML) or
   Cox-Reid restricted maximum likelihood (REML).
 - [`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md):
-  two-level simplex mixed-effects models estimated by adaptive
-  Gauss-Hermite quadrature (AGHQ).
+  two-level simplex mixed-effects models estimated by ML or REML with
+  adaptive Gauss-Hermite quadrature (AGHQ).
 - [`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md):
   marginal longitudinal simplex GEE with `"Ind"`, `"Exc"`, `"AR1"`, and
   continuous-time `"CAR1"` working correlations.
@@ -201,9 +201,10 @@ VarCorr(mfit)
 #> (Intercept)   0.3406   0.5836
 ```
 
-Population-marginal predictions (`type = "marginal"`), AGHQ posterior
-means (`ranef(mfit, method = "mean")`), profile confidence intervals,
-and boundary-adjusted likelihood-ratio tests
+REML estimation (`type = "REML"`), population-marginal predictions
+(`predict(mfit, type = "marginal")`), AGHQ posterior means
+(`ranef(mfit, method = "mean")`), profile confidence intervals, and
+boundary-adjusted likelihood-ratio tests
 ([`anova()`](https://rdrr.io/r/stats/anova.html)) are included.
 
 ## Longitudinal GEE
