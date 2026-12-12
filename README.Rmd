@@ -32,7 +32,7 @@ Barndorff-Nielsen and Jorgensen (1991). The package covers four model families:
 * `fastsimplexreg()`: fixed-effects simplex regression by maximum
   likelihood (ML) or Cox-Reid restricted maximum likelihood (REML).
 * `fastsimplexregmixed()`: two-level simplex mixed-effects models estimated by
-  adaptive Gauss-Hermite quadrature (AGHQ).
+  ML or REML with adaptive Gauss-Hermite quadrature (AGHQ).
 * `fastsimplexgee()`: marginal longitudinal simplex GEE with `"Ind"`, `"Exc"`,
   `"AR1"`, and continuous-time `"CAR1"` working correlations.
 * `fastsimplexzois()`: zero-, one-, and zero-one-inflated simplex models for
@@ -135,7 +135,8 @@ summary(mfit)
 VarCorr(mfit)
 ```
 
-Population-marginal predictions (`type = "marginal"`), AGHQ posterior means
+REML estimation (`type = "REML"`), population-marginal predictions
+(`predict(mfit, type = "marginal")`), AGHQ posterior means
 (`ranef(mfit, method = "mean")`), profile confidence intervals, and
 boundary-adjusted likelihood-ratio tests (`anova()`) are included.
 

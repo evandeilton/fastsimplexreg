@@ -21,7 +21,7 @@ four model families:
 - `fastsimplexreg()`: fixed-effects simplex regression by maximum
   likelihood (ML) or Cox-Reid restricted maximum likelihood (REML).
 - `fastsimplexregmixed()`: two-level simplex mixed-effects models
-  estimated by adaptive Gauss-Hermite quadrature (AGHQ).
+  estimated by ML or REML with adaptive Gauss-Hermite quadrature (AGHQ).
 - `fastsimplexgee()`: marginal longitudinal simplex GEE with `"Ind"`,
   `"Exc"`, `"AR1"`, and continuous-time `"CAR1"` working correlations.
 - `fastsimplexzois()`: zero-, one-, and zero-one-inflated simplex models
@@ -194,9 +194,10 @@ VarCorr(mfit)
 #> (Intercept)   0.3406   0.5836
 ```
 
-Population-marginal predictions (`type = "marginal"`), AGHQ posterior
-means (`ranef(mfit, method = "mean")`), profile confidence intervals,
-and boundary-adjusted likelihood-ratio tests (`anova()`) are included.
+REML estimation (`type = "REML"`), population-marginal predictions
+(`predict(mfit, type = "marginal")`), AGHQ posterior means
+(`ranef(mfit, method = "mean")`), profile confidence intervals, and
+boundary-adjusted likelihood-ratio tests (`anova()`) are included.
 
 ## Longitudinal GEE
 

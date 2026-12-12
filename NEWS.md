@@ -29,8 +29,8 @@
 * REML for fixed-effects and zero/one-inflated fits uses the observed
   information of the mean coefficients, as in Cox and Reid (1987). The expected
   information left most of the dispersion bias uncorrected when the dispersion
-  is large. With constant dispersion the estimate is `sum(w * d) / (sum(w) -
-  p)`, with `d` the unit deviances.
+  is large. With constant dispersion the estimate is
+  `sum(w * d) / (sum(w) - p)`, with `d` the unit deviances.
 * `fastsimplexregmixed()` uses the exact gradient of the adaptive Gauss-Hermite
   log-likelihood, so every `nAGQ` returns the maximizer of the reported value.
   `nAGQ = 1` gives the Laplace estimate; it used to give the joint mode of the
@@ -77,6 +77,8 @@
 * Mixed fits try more starting values when the first run fails or, in small
   samples, when responses are close to 0 or 1. At a singular covariance matrix
   the standard errors of the other parameters are reported, with a warning.
+* `fastsimplexgee()` detects a singular sensitivity matrix from its condition
+  number, whatever the units of the covariates.
 * Coefficients that cannot be estimated from the observations with positive
   weight are `NA`, as in `glm()`.
 * New warnings: dispersion collapsing to zero, separated boundary submodels,
