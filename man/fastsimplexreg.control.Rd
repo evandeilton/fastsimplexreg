@@ -23,8 +23,9 @@ fastsimplexreg.control(
 \item{rel_tol}{Numeric; positive tolerance on the relative change of the
 objective between consecutive iterations.}
 
-\item{grad_tol}{Numeric; positive absolute tolerance on the infinity norm
-of the gradient of the negative log-likelihood.}
+\item{grad_tol}{Numeric; positive convergence tolerance on the Newton
+decrement or the gradient (see the Details of \code{\link[=fastsimplexreg]{fastsimplexreg()}} and
+\code{\link[=fastsimplexregmixed]{fastsimplexregmixed()}}).}
 
 \item{n_threads}{Integer; number of OpenMP threads (\code{0L} requests all
 available threads; default \code{1L}).}

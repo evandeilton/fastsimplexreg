@@ -22,7 +22,8 @@ An integer, the number of groups.
 }
 \description{
 Generic and methods returning the number of groups (clusters) of the single
-grouping factor in a fitted \code{"simplex_fast_mixed"} model.
+grouping factor in a fitted \code{"simplex_fast_mixed"} model. Groups whose
+observations all have zero prior weight are not counted.
 }
 \examples{
 set.seed(1)

@@ -106,12 +106,15 @@ errors.}
 dispersions (\code{model = "dispersion"}), respecting \code{na.exclude()}.}
 \item{\code{residuals}}{Returns marginal residuals: \code{"quantile"} (default),
 \code{"response"}, \code{"pearson"}, \code{"deviance"}, \code{"stdPerr"}, \code{"stdscor"}, or
-\code{"adjvar"}.}
+\code{"adjvar"}. With prior weights \eqn{w_{ij}}{w_ij}, \code{"pearson"},
+\code{"deviance"}, \code{"stdPerr"} and \code{"stdscor"} include the factor
+\eqn{\sqrt{w_{ij}}}{sqrt(w_ij)}, as in \code{\link[stats:residuals.glm]{stats::residuals.glm()}};
+\code{"quantile"}, \code{"response"} and \code{"adjvar"} are unweighted.}
 \item{\code{deviance}}{Returns the marginal unscaled deviance
 \eqn{\sum_i d(y_i;\hat\mu_i)} (default) or \code{type = "scaled"}
 (\eqn{\sum_i d(y_i;\hat\mu_i)/\hat\phi_i}).}
 \item{\code{nobs}, \code{ngrps}}{Return the number of observations and the number of
-clusters.}
+clusters with positive weight.}
 \item{\code{formula}, \code{terms}, \code{model.frame}, \code{model.matrix}}{Return the model
 formula, submodel terms, stored model frame, and design matrices.}
 \item{\code{weights}}{Returns the prior observation weights (or \code{NULL} when

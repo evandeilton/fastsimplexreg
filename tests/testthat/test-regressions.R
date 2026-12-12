@@ -281,8 +281,11 @@ test_that("starting values handle large offsets and converge cleanly", {
   dat$y <- rsimplex(n, simplex_linkinv(-25 + 0.5 * dat$x1 + dat$off, "logit"), 1)
   fit <- fastsimplexreg(y ~ x1 + offset(off), data = dat, n_threads = 1L)
   expect_identical(fit$convergence, 0L)
-  expect_equal(unname(coef(fit, "mean")[["(Intercept)"]]), -25, tolerance = 0.3)
-  expect_equal(unname(coef(fit, "mean")[["x1"]]), 0.5, tolerance = 0.3)
+  # A constant offset only shifts the intercept, by exactly its value.
+  ref <- fastsimplexreg(y ~ x1, data = dat, n_threads = 1L)
+  expect_lt(abs(coef(fit, "mean")[["(Intercept)"]] - (coef(ref, "mean")[["(Intercept)"]] - 25)), 1e-8)
+  expect_lt(abs(coef(fit, "mean")[["x1"]] - coef(ref, "mean")[["x1"]]), 1e-8)
+  expect_equal(fit$standard_errors, ref$standard_errors, tolerance = 1e-6)
 })
 
 

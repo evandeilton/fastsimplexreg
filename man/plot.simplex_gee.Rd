@@ -34,9 +34,14 @@ installed), or a named list of \code{ggplot} objects.
 \description{
 Produces diagnostic plots for a fitted \code{"simplex_gee"} object using
 \pkg{ggplot2}. Panels 1--4 match \code{\link[=plot.simplex_fast]{plot.simplex_fast()}} using marginal
-residuals; Panel 5 displays the empirical lag autocorrelation of
-standardized score residuals (\code{x$acf}) with \eqn{\pm 1.96/\sqrt{N}}
-reference bands and the fitted working correlation curve overlaid.
+residuals; Panel 5 displays the mean product of the standardized score
+residuals (\code{x$acf}, with the pair weights of \code{\link[=fastsimplexgee]{fastsimplexgee()}}) by lag with
+the fitted working correlation overlaid. Lags are visit positions for \code{"Ind"} and \code{"Exc"}, time
+units for \code{"AR1"}, and bins of time gaps for \code{"CAR1"}, whose working curve is
+\eqn{\alpha^{\mathrm{gap}}}{alpha^gap}. The dashed marks are
+\eqn{\pm 1.96/\sqrt{n_k}}, with \eqn{n_k} the number of pairs at lag
+\eqn{k} (the effective number \eqn{(\sum w_{jk})^2/\sum w_{jk}^2}{(sum
+w_jk)^2 / sum w_jk^2} under prior weights); they ignore the dependence among pairs of the same cluster.
 }
 \examples{
 set.seed(1)

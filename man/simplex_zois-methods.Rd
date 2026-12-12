@@ -7,6 +7,8 @@
 \alias{confint.simplex_zois}
 \alias{logLik.simplex_zois}
 \alias{nobs.simplex_zois}
+\alias{AIC.simplex_zois}
+\alias{BIC.simplex_zois}
 \alias{extractAIC.simplex_zois}
 \alias{anova.simplex_zois}
 \alias{fitted.simplex_zois}
@@ -26,6 +28,10 @@
 \method{logLik}{simplex_zois}(object, ...)
 
 \method{nobs}{simplex_zois}(object, ...)
+
+\method{AIC}{simplex_zois}(object, ..., k = 2)
+
+\method{BIC}{simplex_zois}(object, ...)
 
 \method{extractAIC}{simplex_zois}(fit, scale = 0, k = 2, ...)
 
@@ -58,10 +64,11 @@ parameter names. Defaults to all parameters.}
 
 \item{level}{For \code{confint}, the confidence level (default \code{0.95}).}
 
+\item{k}{For \code{AIC} and \code{extractAIC}, numeric penalty per parameter (default
+\code{2}).}
+
 \item{scale}{For \code{extractAIC}, unused scale parameter retained for generic
 compatibility.}
-
-\item{k}{For \code{extractAIC}, numeric penalty per parameter (default \code{2}).}
 
 \item{test}{For \code{anova}, \code{"Chisq"} (default) or \code{"none"}.}
 
@@ -78,7 +85,8 @@ updated call, otherwise returns the call unevaluated.}
 \code{coef}, \code{fitted}, and \code{weights} return numeric vectors (or \code{NULL}
 when a boundary component or weights are absent); \code{vcov} and \code{confint}
 return matrices (or \code{NULL} for an absent boundary component); \code{logLik}
-returns a \code{"logLik"} object; \code{nobs} returns an integer; \code{extractAIC}
+returns a \code{"logLik"} object; \code{nobs} returns an integer; \code{AIC} and \code{BIC}
+return a single number (or a data frame for several fits); \code{extractAIC}
 returns a length-2 numeric vector; \code{anova} returns an \code{"anova"} data
 frame; \code{formula}, \code{terms}, and \code{model.frame} return the corresponding
 model objects; \code{update} returns a refitted \code{"simplex_zois"} object or
@@ -97,12 +105,18 @@ estimable parameters for \code{"all"} (default), \code{"mean"}, \code{"dispersio
 \code{"zero"}, or \code{"one"}.}
 \item{\code{confint}}{Returns Wald confidence intervals over the full parameter
 vector.}
-\item{\code{logLik}}{Returns the joint maximized log-likelihood (interior plus
-boundary) as a \code{"logLik"} object with \code{df} and \code{nobs} attributes.}
-\item{\code{nobs}, \code{extractAIC}}{Return the total observation count and
-\code{c(edf, AIC)} with penalty \code{k} (default \code{2}).}
+\item{\code{logLik}}{Returns the joint log-likelihood (interior plus boundary)
+at the estimates as a \code{"logLik"} object with \code{df} and \code{nobs} attributes.
+For \code{type = "REML"} it is evaluated at the REML estimates of the
+interior submodel and is not the maximized log-likelihood.}
+\item{\code{nobs}}{Returns the number of observations with positive prior
+weight.}
+\item{\code{AIC}, \code{BIC}, \code{extractAIC}}{Information criteria computed from
+\code{logLik}; \code{extractAIC} returns \code{c(edf, AIC)}. For REML fits they use the
+log-likelihood at the REML estimates, which is not maximized, and a
+warning asks to compare models with \code{type = "ML"} fits.}
 \item{\code{anova}}{Compares two or more nested \code{"simplex_zois"} fits via
-likelihood-ratio tests.}
+likelihood-ratio tests. All fits must use \code{type = "ML"}.}
 \item{\code{fitted}}{Returns overall expected values (\code{type = "response"},
 default), conditional interior means (\code{"mean"}), conditional dispersions
 (\code{"dispersion"}), zero-inflation probabilities (\code{"zero"}), or

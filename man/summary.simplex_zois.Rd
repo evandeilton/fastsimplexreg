@@ -25,8 +25,9 @@ returns \code{x} invisibly.
 \description{
 Produces a summary of a fitted \code{"simplex_zois"} object, including Wald
 coefficient tables for the interior mean and dispersion submodels and any
-active zero- and/or one-inflation logit submodels, boundary observation
-counts, joint and component log-likelihoods, AIC, BIC, and convergence
+active zero- and/or one-inflation submodels (on the scales
+\eqn{\log(\pi_0/\pi_{int})} and \eqn{\log(\pi_1/\pi_{int})}), boundary
+observation counts, joint and component log-likelihoods, AIC, BIC, and convergence
 diagnostics.
 }
 \examples{

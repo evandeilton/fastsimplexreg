@@ -11,10 +11,19 @@
 #'     dispersion submodel.}
 #'   \item{`vcov`}{Returns the variance-covariance matrix of the estimable
 #'     parameters for `"all"` (default), `"mean"` or `"dispersion"`.}
-#'   \item{`logLik`}{Returns the maximized log-likelihood, with attributes `df`
-#'     (number of estimable parameters; aliased coefficients are not counted)
-#'     and `nobs`, and class `"logLik"`.}
-#'   \item{`nobs`}{Returns the number of observations used in the fit.}
+#'   \item{`logLik`}{Returns the log-likelihood at the estimates, with
+#'     attributes `df` (number of estimable parameters; aliased coefficients
+#'     are not counted) and `nobs`, and class `"logLik"`. For `type = "ML"` it
+#'     is the maximized log-likelihood; for `type = "REML"` it is the
+#'     log-likelihood evaluated at the REML estimates, and the maximized
+#'     restricted log-likelihood is stored as `reml_logLik`.}
+#'   \item{`AIC`, `BIC`}{Information criteria computed from `logLik`. For
+#'     REML fits they use the log-likelihood evaluated at the REML estimates,
+#'     which is not maximized, and a warning asks to compare models with
+#'     `type = "ML"` fits.}
+#'   \item{`nobs`}{Returns the number of observations with positive prior
+#'     weight, as [stats::nobs()] does for `glm` fits. It is also used by
+#'     `df.residual` and `BIC`.}
 #'   \item{`fitted`}{Returns the fitted means (`model = "mean"`) or fitted
 #'     dispersions (`model = "dispersion"`).}
 #'   \item{`residuals`}{Returns residuals:
@@ -28,7 +37,12 @@
 #'     `"stdPerr"` (standardized Pearson residuals using the exact simplex
 #'     variance),
 #'     `"stdscor"` (standardized score residuals), and
-#'     `"adjvar"` (adjusted dependent variable on the mean link scale).}
+#'     `"adjvar"` (adjusted dependent variable on the mean link scale).
+#'     With prior weights \eqn{w_i}, the Pearson, deviance, standardized
+#'     Pearson and standardized score residuals are multiplied by
+#'     \eqn{\sqrt{w_i}}, as in [stats::residuals.glm()], so that the squared
+#'     deviance residuals sum to the scaled deviance. The quantile, response and
+#'     adjusted-dependent residuals are not weighted.}
 #'   \item{`confint`}{Returns Wald confidence intervals
 #'     \eqn{\hat\theta \pm z_{1-\alpha/2}\,\mathrm{SE}(\hat\theta)}
 #'     (`method = "wald"`, default) or profile-likelihood confidence intervals
@@ -36,22 +50,35 @@
 #'   \item{`weights`}{Returns the prior observation weights (padded under
 #'     `na.exclude`), or `NULL` for unweighted fits.}
 #'   \item{`deviance`}{Returns the unscaled deviance
-#'     \eqn{\sum_i d(y_i;\hat\mu_i)}, or `type = "scaled"` for
-#'     \eqn{\sum_i d(y_i;\hat\mu_i)/\hat\phi_i}.}
+#'     \eqn{\sum_i w_i\, d(y_i;\hat\mu_i)}, or `type = "scaled"` for
+#'     \eqn{\sum_i w_i\, d(y_i;\hat\mu_i)/\hat\phi_i}, with \eqn{w_i} the
+#'     prior weights (1 when absent).}
 #'   \item{`anova`}{Compares two or more nested `"simplex_fast"` and/or
 #'     `"simplex_fast_mixed"` fits via likelihood-ratio tests. When
 #'     `boundary = TRUE` (default) and a consecutive pair differs solely by
 #'     adding one random effect (unchanged fixed-effect degrees of freedom),
 #'     computes the boundary-adjusted chi-bar-squared p-value of Self and Liang
-#'     (1987) and Stram and Lee (1994).}
+#'     (1987) and Stram and Lee (1994). REML fits are compared through their
+#'     restricted log-likelihoods `reml_logLik`, and only with other REML fits
+#'     of the same kind (fixed-effects or mixed) that share the estimable mean
+#'     design, response, prior weights, mean offset and mean link; any other
+#'     combination involving a REML fit is an error asking to refit with
+#'     `type = "ML"`.}
 #'   \item{`extractAIC`}{Returns `c(edf, AIC)` with penalty `k` (default `2`),
 #'     enabling compatibility with stepwise selection utilities.}
 #'   \item{`hatvalues`}{Returns diagonal leverage values
-#'     \eqn{h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i} from the
-#'     expected Fisher information weights of the mean submodel.}
+#'     \eqn{h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i}, with
+#'     \eqn{W_\mu = \mathrm{diag}(w_{\mu,i})} the expected Fisher information
+#'     weights of the mean submodel, \eqn{w_{\mu,i} = w_i (\mu_i')^2
+#'     [1/\{\hat\phi_i \hat u_i^3\} + 3/\hat u_i]},
+#'     \eqn{\hat u_i = \hat\mu_i(1 - \hat\mu_i)}, which include the prior
+#'     weights \eqn{w_i}. They sum to the number of estimable mean
+#'     coefficients. A mean saturated at the numerical boundary of the link
+#'     has leverage 0, as it does not contribute to the score.}
 #'   \item{`cooks.distance`}{Returns approximate Cook's distances
 #'     \eqn{D_i = r_{S,i}^2 \, h_{ii} / \{p_{\mathrm{est}} (1 - h_{ii})^2\}}
-#'     combining standardized score residuals and leverages.}
+#'     combining the (weighted) standardized score residuals and the
+#'     leverages.}
 #'   \item{`estfun`, `bread`}{\pkg{sandwich} methods returning the per-observation
 #'     score matrix \eqn{\partial \ell_i / \partial \theta} and the inverse
 #'     average information matrix \eqn{n\,\widehat{\mathrm{Var}}(\hat\theta)}
@@ -91,7 +118,7 @@
 #' @param test For `anova`, character string specifying the test statistic:
 #'   `"Chisq"` (default) or `"none"`.
 #' @param boundary For `anova`, logical; when `TRUE` (default), applies the
-#'   exact 50:50 chi-bar-squared mixture p-value (\eqn{\frac{1}{2}\chi^2_0 +
+#'   asymptotic 50:50 chi-bar-squared mixture p-value (\eqn{\frac{1}{2}\chi^2_0 +
 #'   \frac{1}{2}\chi^2_1} when comparing fixed vs. one random effect, or
 #'   \eqn{\frac{1}{2}\chi^2_{q_0} + \frac{1}{2}\chi^2_{q_0+1}} when comparing
 #'   \eqn{q_0} vs. \eqn{q_0 + 1} random effects with identical fixed-effect
@@ -99,12 +126,13 @@
 #'   distribution.
 #' @param scale For `extractAIC`, unused scale parameter retained for generic
 #'   compatibility.
-#' @param k For `extractAIC`, numeric penalty per parameter (defaults to `2`).
+#' @param k For `AIC` and `extractAIC`, numeric penalty per parameter (defaults
+#'   to `2`).
 #' @param ... Additional arguments passed to methods (for `anova`, additional
 #'   fitted `"simplex_fast"` or `"simplex_fast_mixed"` models to compare).
 #'
-#' @return `coef`, `fitted`, `residuals`, `hatvalues`, `cooks.distance` and
-#'   `nobs` return numeric vectors; `vcov`, `confint`, `model.matrix`, `estfun`
+#' @return `coef`, `fitted`, `residuals`, `hatvalues`, `cooks.distance`, `AIC`,
+#'   `BIC` and `nobs` return numeric vectors; `vcov`, `confint`, `model.matrix`, `estfun`
 #'   and `bread` return matrices; `logLik` returns a `"logLik"` object;
 #'   `deviance` returns a single number; `extractAIC` returns a length-2 numeric
 #'   vector; `anova` returns an `"anova"` data frame; `terms`, `formula` and
@@ -220,6 +248,57 @@ logLik.simplex_fast <- function(object, ...) {
 nobs.simplex_fast <- function(object, ...) object$nobs
 
 
+# Internal: AIC/BIC of a REML fit use the ML log-likelihood evaluated at the
+# REML estimates, which is not maximized, so values are not comparable between
+# models with different mean designs. `...` takes further models to be compared.
+.simplex_reml_ic_warning <- function(object, what, ...) {
+  is_reml <- function(o) {
+    inherits(o, c("simplex_fast", "simplex_fast_mixed", "simplex_zois")) &&
+      (identical(o$estimation_type, "REML") || identical(o$type, "REML"))
+  }
+  reml <- any(vapply(list(object, ...), is_reml, logical(1)))
+  if (reml) {
+    warning(what, " of a REML fit uses the log-likelihood evaluated at the REML ",
+            "estimates, not a maximized log-likelihood; compare models using ",
+            "fits with type = \"ML\".", call. = FALSE)
+  }
+  invisible(reml)
+}
+
+
+#' @rdname simplex_fast-methods
+#' @importFrom stats AIC BIC
+#' @export
+AIC.simplex_fast <- function(object, ..., k = 2) {
+  .simplex_reml_ic_warning(object, "AIC", ...)
+  NextMethod()
+}
+
+
+#' @rdname simplex_fast-methods
+#' @export
+BIC.simplex_fast <- function(object, ...) {
+  .simplex_reml_ic_warning(object, "BIC", ...)
+  NextMethod()
+}
+
+
+#' @rdname simplex_fast_mixed-methods
+#' @export
+AIC.simplex_fast_mixed <- function(object, ..., k = 2) {
+  .simplex_reml_ic_warning(object, "AIC", ...)
+  NextMethod()
+}
+
+
+#' @rdname simplex_fast_mixed-methods
+#' @export
+BIC.simplex_fast_mixed <- function(object, ...) {
+  .simplex_reml_ic_warning(object, "BIC", ...)
+  NextMethod()
+}
+
+
 #' @rdname simplex_fast-methods
 #' @export
 fitted.simplex_fast <- function(object, model = c("mean", "dispersion"), ...) {
@@ -279,6 +358,7 @@ anova.simplex_fast <- function(object, ..., test = c("Chisq", "none"),
 #' @rdname simplex_fast-methods
 #' @export
 extractAIC.simplex_fast <- function(fit, scale = 0, k = 2, ...) {
+  .simplex_reml_ic_warning(fit, "extractAIC()")
   edf <- .simplex_n_est(fit)
   c(edf, -2 * fit$logLik + k * edf)
 }
@@ -371,7 +451,8 @@ estfun.simplex_fast <- function(x, ...) {
 #' @rdname simplex_fast-methods
 #' @exportS3Method sandwich::bread
 bread.simplex_fast <- function(x, ...) {
-  stats::vcov(x) * stats::nobs(x)
+  # sandwich() averages over the rows of estfun(), including zero-weight rows.
+  stats::vcov(x) * length(x$fitted.values)
 }
 
 
@@ -406,7 +487,7 @@ model.matrix.simplex_fast <- function(object, model = c("mean", "dispersion"), .
   } else {
     mm <- matrix(
       1.0,
-      nrow = object$nobs,
+      nrow = length(object$fitted.values),
       ncol = 1L,
       dimnames = list(rownames(object$model), "(Intercept)")
     )
@@ -654,7 +735,9 @@ predict.simplex_fast <- function(
 #' @description
 #' Compactly prints a fitted `"simplex_fast"` object: the formula, links,
 #' number of observations, fit statistics and the mean and dispersion
-#' coefficients.
+#' coefficients. For REML fits, the printed log-likelihood, AIC and BIC are
+#' evaluated at the REML estimates, and the maximized restricted
+#' log-likelihood is printed as the REML log-likelihood.
 #'
 #' @param x An object of class `"simplex_fast"`.
 #' @param digits Integer; the number of significant digits to display.
@@ -687,6 +770,9 @@ print.simplex_fast <- function(x, digits = max(3L, getOption("digits") - 3L), ..
   }
   cat("AIC:", formatC(x$AIC, digits = digits, format = "fg"), "\n")
   cat("BIC:", formatC(x$BIC, digits = digits, format = "fg"), "\n")
+  if (identical(x$estimation_type, "REML")) {
+    cat("(AIC and BIC use the log-likelihood at the REML estimates.)\n")
+  }
   cat("Convergence:", x$convergence, "-", x$message, "\n\n")
 
   cat("Mean coefficients [", x$link$mean, " link]:\n", sep = "")
@@ -715,8 +801,10 @@ print.simplex_fast <- function(x, digits = max(3L, getOption("digits") - 3L), ..
 #'   and `Pr(>|z|)`), together with the quantile residuals, the links, fit
 #'   statistics (log-likelihood, AIC, BIC, deviance and `pseudo.r.squared`, the
 #'   squared correlation between \eqn{g(y)} and \eqn{\hat\eta_\mu} following
-#'   Ferrari and Cribari-Neto, 2004) and optimizer diagnostics. The `print`
-#'   method returns its argument invisibly.
+#'   Ferrari and Cribari-Neto, 2004) and optimizer diagnostics. For REML fits,
+#'   the log-likelihood, AIC and BIC are evaluated at the REML estimates and
+#'   the maximized restricted log-likelihood is reported as `reml_logLik`. The
+#'   `print` method returns its argument invisibly.
 #'
 #' @seealso [fastsimplexreg()], [print.simplex_fast()]
 #'
@@ -812,6 +900,7 @@ print.summary.simplex_fast <- function(x, digits = max(3L, getOption("digits") -
   if (identical(x$estimation_type, "REML") && !is.null(x$reml_logLik)) {
     cat("Estimation: REML | REML log-likelihood:",
         formatC(x$reml_logLik, digits = digits, format = "fg"), "\n")
+    cat("(AIC and BIC use the log-likelihood at the REML estimates.)\n")
   }
   cat("Deviance:", formatC(x$deviance, digits = digits, format = "fg"))
   cat(" | Pseudo R-squared:", formatC(x$pseudo.r.squared, digits = digits, format = "fg"))
@@ -836,8 +925,8 @@ print.summary.simplex_fast <- function(x, digits = max(3L, getOption("digits") -
 #'   the result.
 #' @param ... Additional arguments, currently ignored.
 #'
-#' @return A `data.frame` with `nsim` columns (`sim_1`, `sim_2`, ...), each a
-#'   simulated response of length `nobs(object)`.
+#' @return A `data.frame` with `nsim` columns (`sim_1`, `sim_2`, ...) and one row
+#'   per fitted value; rows dropped by `na.action = na.exclude` are `NA`.
 #'
 #' @seealso [rsimplex()], [fastsimplexreg()]
 #'
@@ -851,7 +940,20 @@ print.summary.simplex_fast <- function(x, digits = max(3L, getOption("digits") -
 #'
 #' @export
 simulate.simplex_fast <- function(object, nsim = 1, seed = NULL, ...) {
-  .simplex_simulate(object, nsim, seed)
+  .simplex_pad_sim(object, .simplex_simulate(object, nsim, seed))
+}
+
+
+# Internal: NA rows of na.exclude() in simulated data, as simulate.lm() does.
+.simplex_pad_sim <- function(object, val) {
+  n <- length(object$fitted.values)
+  if (nrow(val) != n) return(val)
+  idx <- .simplex_pad(object, stats::setNames(seq_len(n), rownames(val)))
+  if (length(idx) == n) return(val)
+  out <- val[unname(idx), , drop = FALSE]
+  rownames(out) <- names(idx)
+  attr(out, "seed") <- attr(val, "seed")
+  out
 }
 
 
@@ -875,7 +977,7 @@ simulate.simplex_fast <- function(object, nsim = 1, seed = NULL, ...) {
     on.exit(assign(".Random.seed", R.seed, envir = .GlobalEnv))
   }
 
-  n <- object$nobs
+  n <- length(object$fitted.values)
   mu <- unname(object$fitted.values)
   phi <- unname(object$dispersion.values)
 

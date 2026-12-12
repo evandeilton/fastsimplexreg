@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 #include <iomanip>
+#include <sstream>
 #ifdef _OPENMP
   #include <omp.h>
 #endif
@@ -227,6 +228,14 @@ inline double logistic_stable(const double x) noexcept {
   return z / (1.0 + z);
 }
 
+// Logistic density mu (1 - mu) = e^{-|x|} / (1 + e^{-|x|})^2, accurate in both
+// tails (forming mu (1 - mu) from a rounded mu loses digits as mu -> 1).
+inline double logistic_deriv_stable(const double x) noexcept {
+  const double z = std::exp(-std::abs(x));
+  const double s = 1.0 + z;
+  return z / (s * s);
+}
+
 // Clamp dispersion linear predictor to a safe exponent range.
 inline double clamp_eta_phi(const double x) noexcept {
   constexpr double LO = -700.0;
@@ -406,7 +415,7 @@ inline bool mean_from_eta(
   switch (mean_link) {
     case LOGIT:
       mu = logistic_stable(eta);
-      dmu_deta = mu * (1.0 - mu);
+      dmu_deta = logistic_deriv_stable(eta);
       hit = clamp_prob_deriv(mu, dmu_deta);
       if (saturated) *saturated = hit;
       return true;
@@ -462,7 +471,7 @@ inline bool mean_from_eta_t(
   bool hit = false;
   if constexpr (Link == LOGIT) {
     mu = logistic_stable(eta);
-    dmu = mu * (1.0 - mu);
+    dmu = logistic_deriv_stable(eta);
     hit = clamp_prob_deriv(mu, dmu);
     if (saturated) *saturated = hit;
     return true;
@@ -509,7 +518,7 @@ inline bool mean_deriv2_from_eta_t(
   bool hit = false;
   if constexpr (Link == LOGIT) {
     mu = logistic_stable(eta);
-    dmu = mu * (1.0 - mu);
+    dmu = logistic_deriv_stable(eta);
     d2mu = dmu * (1.0 - 2.0 * mu);
     hit = clamp_prob_deriv2(mu, dmu, d2mu);
     if (saturated) *saturated = hit;
@@ -581,7 +590,7 @@ inline bool mean_dmu_from_eta_exact(
   switch (mean_link) {
     case LOGIT: {
       const double m = logistic_stable(eta);
-      dmu = m * (1.0 - m);
+      dmu = logistic_deriv_stable(eta);
       mu = std::min(MU_UPPER, std::max(MU_LOWER, m));
       return std::isfinite(mu) && std::isfinite(dmu);
     }
@@ -625,6 +634,34 @@ inline bool mean_dmu_from_eta_exact(
     default:
       return false;
   }
+}
+
+// 1 - mu computed from eta without cancellation (mu = g^{-1}(eta)).
+inline double mean_complement_from_eta(const double eta, const int mean_link) noexcept {
+  switch (mean_link) {
+    case LOGIT:   return logistic_stable(-eta);
+    case PROBIT:  return 0.5 * std::erfc(eta * INV_SQRT_2);
+    case CLOGLOG: return std::exp(-safe_exp(eta));
+    case NEGLOG:  return -std::expm1(-safe_exp(-eta));
+    case CAUCHIT: return cauchit_inv(-eta);
+    default:      return std::numeric_limits<double>::quiet_NaN();
+  }
+}
+
+// Mean, dmu/deta and u = mu (1 - mu) for information-type quantities, clamped
+// exactly as on the likelihood path (dmu = 0 at saturation), with u formed from
+// the cancellation-free complement while mu is inside the clamp.
+inline bool mean_info_from_eta(const double eta, const int mean_link, double& mu,
+                               double& dmu, double& u) noexcept {
+  bool sat = false;
+  if (!mean_from_eta(eta, mean_link, mu, dmu, &sat)) return false;
+  if (sat) {
+    u = mu * (1.0 - mu);
+  } else {
+    const double c = mean_complement_from_eta(eta, mean_link);
+    u = (mu <= 0.5) ? mu * (1.0 - mu) : (1.0 - c) * c;
+  }
+  return std::isfinite(mu) && std::isfinite(dmu) && std::isfinite(u) && u > 0.0;
 }
 
 // Forward mean link g(mu) on the reporting path, inverse of mean_from_eta_exact.
@@ -766,24 +803,96 @@ inline double simplex_fisher_eta_mu_fast(const double dmu, const double inv_u,
   return (dmu_over_u * dmu_over_u) * (inv_phi * inv_u) + 3.0 * dmu * dmu_over_u;
 }
 
+// Short scientific-notation rendering of a number for messages.
+inline std::string fmt_num(const double x) {
+  std::ostringstream os;
+  os << std::setprecision(3) << x;
+  return os.str();
+}
+
 // Bundle returned by an objective evaluation.
 struct EvalResult {
   double nll;
   arma::vec grad;
   bool valid;
   int n_saturated = 0;
+  // Mixed models: clusters whose conditional log-density has several maxima.
+  int n_multimodal = 0;
 };
+
+// Newton decrement g' H^{-1} g of the gradient g against the Hessian H of the
+// minimized objective; NaN when H is not finite or not positive definite. It
+// does not depend on the units of the covariates, is proportional to the weights,
+// and bounds the distance to a quadratic optimum in standard-error units
+// (|theta_j - theta*_j| <= sqrt(dec) SE_j).
+inline double spd_newton_decrement(const arma::vec& g, const arma::mat& H) {
+  if (g.n_elem == 0) return 0.0;
+  if (H.n_rows != g.n_elem || H.n_cols != g.n_elem || !H.is_finite() || !g.is_finite()) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  arma::mat R;
+  if (!arma::chol(R, arma::symmatu(0.5 * (H + H.t())))) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  arma::vec v;
+  if (!arma::solve(v, arma::trimatl(R.t()), g, arma::solve_opts::no_approx)) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  const double dec = arma::dot(v, v);
+  return std::isfinite(dec) ? dec : std::numeric_limits<double>::quiet_NaN();
+}
+
+// Final convergence rule. With a positive definite Hessian (finite dec) the
+// returned point is stationary when the Newton decrement g' H^{-1} g is at most
+// grad_tol; otherwise (dec NaN) when max|g| is at most grad_tol.
+inline bool converged_at(const double ginf, const double dec,
+                         const double grad_tol) noexcept {
+  return std::isfinite(dec) ? dec <= grad_tol : ginf <= grad_tol;
+}
+
+// Condition met at a point accepted by converged_at(), for messages. `scaled`
+// tells that the gradient tested refers to columns scaled to unit RMS.
+inline std::string converged_reason(const double dec, const bool scaled = false) {
+  if (std::isfinite(dec)) return "Newton decrement <= grad_tol";
+  return scaled ? "max |gradient| of the scaled problem <= grad_tol"
+                : "max |gradient| <= grad_tol";
+}
+
+// Status message quoting the final gradient (and Newton decrement when the
+// Hessian is available) of the returned point.
+inline std::string status_message(const int code, const std::string& reason,
+                                  const double ginf, const double dec,
+                                  const bool have_hessian) {
+  std::string out = (code == 0 ? "Converged: " : "") + reason +
+                    " (max |gradient| = " + fmt_num(ginf);
+  if (have_hessian) {
+    out += std::isfinite(dec) ? ", Newton decrement = " + fmt_num(dec)
+                              : ", Hessian not positive definite";
+  }
+  return out + ").";
+}
 
 // Native BFGS minimizer with Armijo backtracking line search, initial H0
 // scaling (Nocedal & Wright Eq. 6.20), and O(d^2) symmetric rank-2 updates.
-template <class Objective>
-inline Rcpp::List bfgs_minimize(
+// `hess(theta, H)` fills the exact Hessian of the objective and returns false
+// when it is unavailable. With `use_hess = true` the iterations also stop when
+// the objective stops changing and the Newton decrement is at most grad_tol,
+// and the returned code follows converged_at() at the final point: 0 when
+// stationary, 1 after maxit, 2 otherwise; `grad_scale`, when given, multiplies
+// the gradient quoted in the message. With
+// `use_hess = false` only max|g| is tested (grad_tol, or sqrt(grad_tol) once
+// the objective stops changing) and `hess` is never called.
+template <class Objective, class HessianFn>
+inline Rcpp::List bfgs_minimize_hess(
     const arma::vec& start,
     Objective&& eval,
+    HessianFn&& hess,
+    const bool use_hess,
     const int maxit,
     const double rel_tol,
     const double grad_tol,
-    const bool trace) {
+    const bool trace,
+    const arma::vec* grad_scale = nullptr) {
 
   using arma::vec;
   using arma::mat;
@@ -805,13 +914,26 @@ inline Rcpp::List bfgs_minimize(
   int grad_evals = 1;
   double last_rel_change = std::numeric_limits<double>::infinity();
   std::string message = "Maximum number of iterations reached.";
+  bool stopped = false;
+  bool line_search_failed = false;
+
+  // Newton decrement at theta from the exact Hessian (NaN if unavailable).
+  auto exact_decrement = [&](const vec& th, const vec& g) -> double {
+    if (!use_hess) return std::numeric_limits<double>::quiet_NaN();
+    mat Hx;
+    if (!hess(th, Hx)) return std::numeric_limits<double>::quiet_NaN();
+    return spd_newton_decrement(g, Hx);
+  };
 
   for (int iter = 0; iter < maxit; ++iter) {
     Rcpp::checkUserInterrupt();
     iter_done = iter + 1;
-    if (arma::abs(current.grad).max() <= grad_tol) {
+    const double ginf0 = arma::abs(current.grad).max();
+    if (ginf0 <= grad_tol &&
+        converged_at(ginf0, exact_decrement(theta, current.grad), grad_tol)) {
       convergence = 0;
       message = "Converged: gradient tolerance satisfied.";
+      stopped = true;
       break;
     }
 
@@ -861,13 +983,20 @@ inline Rcpp::List bfgs_minimize(
     }
 
     if (!accepted) {
-      if (iter > 0 && last_rel_change <= std::sqrt(rel_tol)) {
+      // A line-search stop counts as convergence only when the gradient is also
+      // small (the bound used by the relative-tolerance exit below).
+      const double ginf = arma::abs(current.grad).max();
+      if (iter > 0 && last_rel_change <= std::sqrt(rel_tol) &&
+          ginf <= std::sqrt(grad_tol)) {
         convergence = 0;
         message = "Converged: objective stationary (line search reached its floor).";
       } else {
         convergence = 2;
-        message = "Line search failed to find a sufficient decrease.";
+        message = "Line search failed to find a sufficient decrease (max |gradient| = " +
+                  fmt_num(ginf) + ").";
       }
+      line_search_failed = true;
+      stopped = true;
       break;
     }
 
@@ -911,10 +1040,39 @@ inline Rcpp::List bfgs_minimize(
                   << " step=" << step << '\n';
     }
 
-    if (rel_change <= rel_tol && arma::abs(current.grad).max() <= std::sqrt(grad_tol)) {
+    if (rel_change <= rel_tol) {
+      const double ginf = arma::abs(current.grad).max();
+      // With the Hessian, stop only where the final rule holds.
+      const bool floor_ok = use_hess
+        ? converged_at(ginf, exact_decrement(theta, current.grad), grad_tol)
+        : ginf <= std::sqrt(grad_tol);
+      if (floor_ok) {
+        convergence = 0;
+        message = "Converged: relative objective tolerance satisfied.";
+        stopped = true;
+        break;
+      }
+    }
+  }
+
+  double dec_fin = std::numeric_limits<double>::quiet_NaN();
+  if (use_hess) {
+    // Final status from the returned point only.
+    const double ginf = arma::abs(current.grad).max();
+    const double g_msg = grad_scale
+        ? arma::abs(current.grad % *grad_scale).max() : ginf;
+    dec_fin = exact_decrement(theta, current.grad);
+    if (converged_at(ginf, dec_fin, grad_tol)) {
       convergence = 0;
-      message = "Converged: relative objective tolerance satisfied.";
-      break;
+      message = status_message(0, converged_reason(dec_fin, grad_scale != nullptr), g_msg, dec_fin, true);
+    } else {
+      convergence = stopped ? 2 : 1;
+      message = status_message(
+          convergence,
+          line_search_failed ? "Line search failed to find a sufficient decrease"
+          : stopped ? "The optimizer stopped at a point that is not stationary"
+                    : "Maximum number of iterations reached",
+          g_msg, dec_fin, true);
     }
   }
 
@@ -928,31 +1086,23 @@ inline Rcpp::List bfgs_minimize(
     Rcpp::Named("iterations") = iter_done,
     Rcpp::Named("function_evaluations") = fn_evals,
     Rcpp::Named("gradient_evaluations") = grad_evals,
-    Rcpp::Named("n_saturated") = current.n_saturated
+    Rcpp::Named("n_saturated") = current.n_saturated,
+    Rcpp::Named("newton_decrement") = dec_fin
   );
 }
 
-// Gauss-Hermite (physicists' weight e^{-t^2}) nodes and weights via the
-// Golub-Welsch algorithm.
-inline void gauss_hermite(const int nAGQ, arma::vec& nodes, arma::vec& weights) {
-  const int M = std::max(1, nAGQ);
-  if (M == 1) {
-    nodes = arma::vec(1, arma::fill::zeros);
-    weights = arma::vec(1);
-    weights[0] = SQRT_PI;
-    return;
-  }
-  arma::mat J(M, M, arma::fill::zeros);
-  for (int m = 1; m < M; ++m) {
-    const double b = std::sqrt(m / 2.0);
-    J(m - 1, m) = b;
-    J(m, m - 1) = b;
-  }
-  arma::vec eval;
-  arma::mat evec;
-  arma::eig_sym(eval, evec, J);
-  nodes = eval;
-  weights = SQRT_PI * arma::square(evec.row(0)).t();
+// BFGS minimizer testing max|g| only (see bfgs_minimize_hess()).
+template <class Objective>
+inline Rcpp::List bfgs_minimize(
+    const arma::vec& start,
+    Objective&& eval,
+    const int maxit,
+    const double rel_tol,
+    const double grad_tol,
+    const bool trace) {
+  auto no_hess = [](const arma::vec&, arma::mat&) -> bool { return false; };
+  return bfgs_minimize_hess(start, std::forward<Objective>(eval), no_hess, false,
+                            maxit, rel_tol, grad_tol, trace);
 }
 
 } // namespace simplex_fast

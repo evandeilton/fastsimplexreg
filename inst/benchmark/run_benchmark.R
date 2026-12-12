@@ -449,7 +449,7 @@ for (spec in realdata_specs) {
 }
 
 ## =====================================================================
-## SCENARIO 5 — mixed (fastsimplexregmixed only; no CRAN competitor)
+## SCENARIO 5 — mixed (fastsimplexregmixed only; other GLMM fitters not timed)
 ##   scaling vs J clusters and nAGQ, at n_threads 1 and 4.
 ## =====================================================================
 message("== Scenario: mixed ==")
@@ -572,7 +572,7 @@ benchmark_meta <- list(
       "logLik not comparable across families. Boundary 0/1 values, if any, are",
       "squeezed via (y*(N-1)+0.5)/N identically for all packages."),
     mixed = paste(
-      "fastsimplexregmixed only (no CRAN simplex/beta GLMM exists). Scaling of",
+      "fastsimplexregmixed only (other simplex/beta GLMM fitters not timed). Scaling of",
       "the mixed fit vs J clusters in {50,200,1000} and nAGQ in {1,7,15}, at",
       "n_threads 1 and 4, random intercept ~1|g with 8 obs/cluster.")
   )

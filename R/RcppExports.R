@@ -121,3 +121,11 @@ simplex_mixed_omega_from_D_cpp <- function(D) {
     .Call(`_fastsimplexreg_simplex_mixed_omega_from_D_cpp`, D)
 }
 
+simplex_mixed_reml_cpp <- function(start, y, X, Z, W, starts, q, mean_link = 1L, nAGQ = 11L, maxit = 300L, rel_tol = 1e-9, grad_tol = 1e-6, n_threads = 1L, inner_maxit = 50L, inner_tol = 1e-8, trace = FALSE, off_mu_ = NULL, off_phi_ = NULL, weights_ = NULL, rel_step = 1e-5, psi_step = 1e-4, hessian = TRUE, psi_hess_step = 1e-3) {
+    .Call(`_fastsimplexreg_simplex_mixed_reml_cpp`, start, y, X, Z, W, starts, q, mean_link, nAGQ, maxit, rel_tol, grad_tol, n_threads, inner_maxit, inner_tol, trace, off_mu_, off_phi_, weights_, rel_step, psi_step, hessian, psi_hess_step)
+}
+
+simplex_mixed_reml_eval_cpp <- function(theta, y, X, Z, W, starts, q, mean_link = 1L, nAGQ = 11L, n_threads = 1L, inner_maxit = 50L, inner_tol = 1e-8, off_mu_ = NULL, off_phi_ = NULL, weights_ = NULL, rel_step = 1e-5, psi_step = 1e-4, need_grad = TRUE) {
+    .Call(`_fastsimplexreg_simplex_mixed_reml_eval_cpp`, theta, y, X, Z, W, starts, q, mean_link, nAGQ, n_threads, inner_maxit, inner_tol, off_mu_, off_phi_, weights_, rel_step, psi_step, need_grad)
+}
+

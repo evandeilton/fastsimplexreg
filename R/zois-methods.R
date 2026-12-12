@@ -53,12 +53,18 @@
 #'     `"zero"`, or `"one"`.}
 #'   \item{`confint`}{Returns Wald confidence intervals over the full parameter
 #'     vector.}
-#'   \item{`logLik`}{Returns the joint maximized log-likelihood (interior plus
-#'     boundary) as a `"logLik"` object with `df` and `nobs` attributes.}
-#'   \item{`nobs`, `extractAIC`}{Return the total observation count and
-#'     `c(edf, AIC)` with penalty `k` (default `2`).}
+#'   \item{`logLik`}{Returns the joint log-likelihood (interior plus boundary)
+#'     at the estimates as a `"logLik"` object with `df` and `nobs` attributes.
+#'     For `type = "REML"` it is evaluated at the REML estimates of the
+#'     interior submodel and is not the maximized log-likelihood.}
+#'   \item{`nobs`}{Returns the number of observations with positive prior
+#'     weight.}
+#'   \item{`AIC`, `BIC`, `extractAIC`}{Information criteria computed from
+#'     `logLik`; `extractAIC` returns `c(edf, AIC)`. For REML fits they use the
+#'     log-likelihood at the REML estimates, which is not maximized, and a
+#'     warning asks to compare models with `type = "ML"` fits.}
 #'   \item{`anova`}{Compares two or more nested `"simplex_zois"` fits via
-#'     likelihood-ratio tests.}
+#'     likelihood-ratio tests. All fits must use `type = "ML"`.}
 #'   \item{`fitted`}{Returns overall expected values (`type = "response"`,
 #'     default), conditional interior means (`"mean"`), conditional dispersions
 #'     (`"dispersion"`), zero-inflation probabilities (`"zero"`), or
@@ -79,7 +85,8 @@
 #' @param test For `anova`, `"Chisq"` (default) or `"none"`.
 #' @param scale For `extractAIC`, unused scale parameter retained for generic
 #'   compatibility.
-#' @param k For `extractAIC`, numeric penalty per parameter (default `2`).
+#' @param k For `AIC` and `extractAIC`, numeric penalty per parameter (default
+#'   `2`).
 #' @param formula. For `update`, a formula change following
 #'   [stats::update.formula()].
 #' @param evaluate For `update`, logical; if `TRUE` (default) evaluates the
@@ -90,7 +97,8 @@
 #' @return `coef`, `fitted`, and `weights` return numeric vectors (or `NULL`
 #'   when a boundary component or weights are absent); `vcov` and `confint`
 #'   return matrices (or `NULL` for an absent boundary component); `logLik`
-#'   returns a `"logLik"` object; `nobs` returns an integer; `extractAIC`
+#'   returns a `"logLik"` object; `nobs` returns an integer; `AIC` and `BIC`
+#'   return a single number (or a data frame for several fits); `extractAIC`
 #'   returns a length-2 numeric vector; `anova` returns an `"anova"` data
 #'   frame; `formula`, `terms`, and `model.frame` return the corresponding
 #'   model objects; `update` returns a refitted `"simplex_zois"` object or
@@ -207,7 +215,24 @@ nobs.simplex_zois <- function(object, ...) object$nobs
 
 #' @rdname simplex_zois-methods
 #' @export
+AIC.simplex_zois <- function(object, ..., k = 2) {
+  .simplex_reml_ic_warning(object, "AIC", ...)
+  NextMethod()
+}
+
+
+#' @rdname simplex_zois-methods
+#' @export
+BIC.simplex_zois <- function(object, ...) {
+  .simplex_reml_ic_warning(object, "BIC", ...)
+  NextMethod()
+}
+
+
+#' @rdname simplex_zois-methods
+#' @export
 extractAIC.simplex_zois <- function(fit, scale = 0, k = 2, ...) {
+  .simplex_reml_ic_warning(fit, "extractAIC()")
   edf <- as.numeric(fit$df)
   c(edf, -2 * fit$logLik + k * edf)
 }
@@ -225,6 +250,11 @@ anova.simplex_zois <- function(object, ..., test = c("Chisq", "none")) {
   ok_cls <- vapply(objects, inherits, logical(1), what = "simplex_zois")
   if (!all(ok_cls)) {
     stop("All models must inherit from class 'simplex_zois'.", call. = FALSE)
+  }
+  # The log-likelihood of a REML fit is evaluated at REML estimates, not maximized.
+  if (any(vapply(objects, function(o) identical(o$type, "REML"), logical(1)))) {
+    stop("Likelihood-ratio tests need maximum likelihood fits. Refit all ",
+         "models with type = \"ML\".", call. = FALSE)
   }
   nobs_vec <- vapply(objects, function(o) as.integer(stats::nobs(o)), integer(1))
   if (length(unique(nobs_vec)) > 1L) {
@@ -374,9 +404,27 @@ weights.simplex_zois <- function(object, ...) {
 #'   dispersion \eqn{\hat\phi}), `"zero"` (\eqn{\hat\pi_0 = P(Y = 0)}), `"one"`
 #'   (\eqn{\hat\pi_1 = P(Y = 1)}), or `"all"` (a `data.frame` with columns
 #'   `response`, `mu`, `phi`, `pi0`, and `pi1`).
+#' @param se.fit Logical; if `TRUE`, also returns delta-method standard errors.
+#'   Available for every `type` except `"all"`, and needs a fit with
+#'   `inference = TRUE` (and, for `newdata = NULL`, `model = TRUE` or
+#'   `x = TRUE`).
 #' @param ... Additional arguments, currently ignored.
 #'
-#' @return A numeric vector or a `data.frame` (when `type = "all"`).
+#' @details
+#' The standard errors are \eqn{\sqrt{\nabla^\top V \nabla}}, with \eqn{V}
+#' the block-diagonal covariance matrix of the estimates and \eqn{\nabla} the
+#' gradient of the prediction. For the expected value
+#' \eqn{E = \pi_1 + \pi_{int}\mu}, \eqn{\pi_{int} = 1 - \pi_0 - \pi_1},
+#' \deqn{\frac{\partial E}{\partial\beta} = \pi_{int}\,\mu'(\eta_\mu)\,x,
+#'   \quad \frac{\partial E}{\partial\gamma} = 0,
+#'   \quad \frac{\partial E}{\partial\alpha_0} = -\pi_0 E\, w_0,
+#'   \quad \frac{\partial E}{\partial\alpha_1} = \pi_1(1 - E)\, w_1,}
+#' where \eqn{x}, \eqn{w_0} and \eqn{w_1} are the covariate vectors of the mean,
+#' zero and one submodels.
+#'
+#' @return With `se.fit = FALSE`, a numeric vector or a `data.frame` (when
+#'   `type = "all"`). With `se.fit = TRUE`, a list with components `fit` and
+#'   `se.fit`.
 #'
 #' @seealso [fastsimplexzois()], [fitted.simplex_zois()]
 #'
@@ -389,15 +437,24 @@ weights.simplex_zois <- function(object, ...) {
 #' dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
 #' fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
 #' head(predict(fit, type = "all"))
-#' predict(fit, newdata = data.frame(x1 = c(-1, 0, 1)), type = "response")
+#' predict(fit, newdata = data.frame(x1 = c(-1, 0, 1)), type = "response",
+#'         se.fit = TRUE)
 #'
 #' @export
 predict.simplex_zois <- function(
     object,
     newdata = NULL,
     type = c("response", "mean", "dispersion", "zero", "one", "all"),
+    se.fit = FALSE,
     ...) {
   type <- match.arg(type)
+  if (isTRUE(se.fit)) {
+    if (type == "all") {
+      stop("'se.fit' is not available for type = \"all\".", call. = FALSE)
+    }
+    fit <- stats::predict(object, newdata = newdata, type = type)
+    return(list(fit = fit, se.fit = .simplex_zois_predict_se(object, newdata, type)))
+  }
 
   if (is.null(newdata)) {
     resp <- .simplex_pad(object, object$fitted.values)
@@ -578,6 +635,152 @@ predict.simplex_zois <- function(
 }
 
 
+# Internal: dmu/deta of the mean link, accurate in both tails.
+.simplex_mu_eta <- function(eta, link) {
+  switch(
+    link,
+    logit = stats::plogis(eta) * stats::plogis(-eta),
+    probit = stats::dnorm(eta),
+    cloglog = exp(eta - exp(eta)),
+    neglog = exp(-eta - exp(-eta)),
+    cauchit = stats::dcauchy(eta)
+  )
+}
+
+
+# Internal: estimable design matrix and linear predictor of one submodel, from
+# the stored model frame/design (newdata = NULL) or from newdata.
+.simplex_zois_part <- function(object, part, newdata) {
+  keep <- .simplex_zois_keep(object)
+  mask <- keep[[c(mean = "x", dispersion = "z", zero = "zero", one = "one")[[part]]]]
+  coefs <- object$coefficients[[part]][mask]
+  d <- object$design
+  tt <- d[[paste0("terms_", part)]]
+  has_f <- part == "mean" || isTRUE(d[[paste0("has_", part, "_formula")]])
+
+  if (is.null(newdata)) {
+    n <- length(object$fitted.values)
+    M <- if (!is.null(object$x)) {
+      object$x[[part]]
+    } else if (!has_f) {
+      matrix(1, n, 1L)
+    } else if (!is.null(object$model)) {
+      stats::model.matrix(tt, data = object$model,
+                          contrasts.arg = d[[paste0("contrasts_", part)]])
+    } else {
+      stop("Design matrix not stored. Refit with x = TRUE or model = TRUE.",
+           call. = FALSE)
+    }
+    off <- object$offset[[part]]
+    rows <- rep(TRUE, n)
+  } else if (has_f) {
+    des <- .simplex_predict_design(
+      newdata, stats::setNames(list(tt), part),
+      list(d[[paste0("contrasts_", part)]]), list(d[[paste0("xlevels_", part)]])
+    )
+    M <- des$matrices[[part]]
+    off <- .simplex_check_offset(.simplex_offset(tt, des$frames[[part]]),
+                                 nrow(M), part)
+    rows <- des$keep
+  } else {
+    n <- nrow(newdata)
+    M <- matrix(1, n, 1L)
+    off <- NULL
+    rows <- rep(TRUE, n)
+  }
+  M <- M[, mask, drop = FALSE]
+  eta <- as.numeric(M %*% coefs)
+  if (!is.null(off)) eta <- eta + as.numeric(off)
+  list(M = M, eta = eta, rows = rows)
+}
+
+
+# Internal: delta-method standard errors of predict.simplex_zois().
+.simplex_zois_predict_se <- function(object, newdata, type) {
+  V <- stats::vcov(object)
+  if (is.null(V)) .simplex_vcov_error(object)
+  V <- as.matrix(V)
+  if (!is.null(newdata)) newdata <- .simplex_check_data(newdata)
+  n <- if (is.null(newdata)) length(object$fitted.values) else nrow(newdata)
+  has0 <- isTRUE(object$has_zero)
+  has1 <- isTRUE(object$has_one)
+  if ((type == "zero" && !has0) || (type == "one" && !has1)) {
+    se <- rep(0, n)
+    return(if (is.null(newdata)) .simplex_pad(object, se) else se)
+  }
+
+  need <- c(
+    if (type %in% c("response", "mean")) "mean",
+    if (type == "dispersion") "dispersion",
+    if (type %in% c("response", "zero", "one") && has0) "zero",
+    if (type %in% c("response", "zero", "one") && has1) "one"
+  )
+  parts <- lapply(stats::setNames(need, need),
+                  function(nm) .simplex_zois_part(object, nm, newdata))
+  rows <- Reduce(`&`, lapply(parts, `[[`, "rows"), rep(TRUE, n))
+  # Each part was built on its own complete rows; keep the common ones.
+  for (nm in need) {
+    sel <- rows[parts[[nm]]$rows]
+    parts[[nm]]$M <- parts[[nm]]$M[sel, , drop = FALSE]
+    parts[[nm]]$eta <- parts[[nm]]$eta[sel]
+  }
+  m <- sum(rows)
+
+  eta0 <- if ("zero" %in% need) parts$zero$eta else rep(-Inf, m)
+  eta1 <- if ("one" %in% need) parts$one$eta else rep(-Inf, m)
+  mx <- pmax(0, eta0, eta1)
+  den <- exp(-mx) + exp(eta0 - mx) + exp(eta1 - mx)
+  pi0 <- exp(eta0 - mx) / den
+  pi1 <- exp(eta1 - mx) / den
+  pint <- exp(-mx) / den
+
+  link <- object$link$mean
+  # Gradient blocks: one row per prediction, one column per coefficient.
+  G <- list()
+  if (type == "response") {
+    eta <- parts$mean$eta
+    mu <- as.numeric(simplex_linkinv(eta, link = link))
+    E <- pi1 + pint * mu
+    G$mean <- (pint * .simplex_mu_eta(eta, link)) * parts$mean$M
+    if (has0) G$zero <- (-pi0 * E) * parts$zero$M
+    if (has1) G$one <- (pi1 * (1 - E)) * parts$one$M
+  } else if (type == "mean") {
+    G$mean <- .simplex_mu_eta(parts$mean$eta, link) * parts$mean$M
+  } else if (type == "dispersion") {
+    eta <- parts$dispersion$eta
+    dphi <- switch(object$link$dispersion, log = exp(eta), sqrt = 2 * eta,
+                   identity = rep(1, length(eta)))
+    G$dispersion <- dphi * parts$dispersion$M
+  } else if (type == "zero") {
+    G$zero <- (pi0 * (1 - pi0)) * parts$zero$M
+    if (has1) G$one <- (-pi0 * pi1) * parts$one$M
+  } else if (type == "one") {
+    G$one <- (pi1 * (1 - pi1)) * parts$one$M
+    if (has0) G$zero <- (-pi0 * pi1) * parts$zero$M
+  }
+
+  # Columns of V follow mean, dispersion, zero, one (estimable coefficients).
+  k <- vapply(.simplex_zois_keep(object), sum, integer(1))
+  end <- cumsum(k)
+  pos <- stats::setNames(
+    Map(function(a, b) if (b > 0L) seq.int(a - b + 1L, a) else integer(0), end, k),
+    c("mean", "dispersion", "zero", "one")
+  )
+  v <- numeric(m)
+  for (a in names(G)) {
+    for (b in names(G)) {
+      v <- v + rowSums((G[[a]] %*% V[pos[[a]], pos[[b]], drop = FALSE]) * G[[b]])
+    }
+  }
+  se <- rep(NA_real_, n)
+  se[rows] <- sqrt(pmax(v, 0))
+  if (is.null(newdata)) {
+    return(.simplex_pad(object, stats::setNames(se, names(object$fitted.values))))
+  }
+  stats::setNames(se, rownames(newdata))
+}
+
+
 # Internal: unpadded residuals for a "simplex_zois" fit.
 .simplex_zois_resid_raw <- function(object, type = c("response", "quantile"),
                                     seed = NULL) {
@@ -602,28 +805,41 @@ predict.simplex_zois <- function(
   pi1 <- as.numeric(object$pi1)
   nt <- if (is.null(object$n_threads)) 1L else as.integer(object$n_threads)
 
-  u <- numeric(length(y))
+  # Logs of both tail probabilities of the randomized transform; the smaller one
+  # gives the residual, so neither tail loses accuracy.
+  lower <- upper <- numeric(length(y))
+  tiny <- .Machine$double.xmin
   idx0 <- which(y == 0)
   idx1 <- which(y == 1)
   idx_mid <- which(y > 0 & y < 1)
 
   if (length(idx0) > 0L) {
-    u[idx0] <- stats::runif(length(idx0), min = 0,
-                            max = pmax(pi0[idx0], .Machine$double.eps))
+    v <- stats::runif(length(idx0))
+    p0 <- pmax(pi0[idx0], tiny)
+    lower[idx0] <- log(p0) + log(v)
+    upper[idx0] <- log1p(-p0 * v)
   }
   if (length(idx1) > 0L) {
-    u[idx1] <- stats::runif(length(idx1),
-                            min = pmin(1 - pi1[idx1], 1 - .Machine$double.eps),
-                            max = 1)
+    v <- stats::runif(length(idx1))
+    p1 <- pmax(pi1[idx1], tiny)
+    lower[idx1] <- log1p(-p1 * (1 - v))
+    upper[idx1] <- log(p1) + log1p(-v)
   }
   if (length(idx_mid) > 0L) {
-    f_int <- psimplex(y[idx_mid], mu = mu[idx_mid], phi = phi[idx_mid],
-                      n_threads = nt)
-    u[idx_mid] <- pi0[idx_mid] + (1 - pi0[idx_mid] - pi1[idx_mid]) * f_int
+    l_int <- log(pmax(1 - pi0[idx_mid] - pi1[idx_mid], .Machine$double.eps))
+    # log(p + exp(l)) without underflow when p = 0.
+    log_add <- function(p, l) ifelse(p > 0, log(p + exp(l)), l)
+    tail_int <- function(lower.tail) {
+      l_int + psimplex(y[idx_mid], mu = mu[idx_mid], phi = phi[idx_mid],
+                       lower.tail = lower.tail, log.p = TRUE, n_threads = nt)
+    }
+    lower[idx_mid] <- pmin(log_add(pi0[idx_mid], tail_int(TRUE)), 0)
+    upper[idx_mid] <- pmin(log_add(pi1[idx_mid], tail_int(FALSE)), 0)
   }
 
-  u <- pmin(pmax(u, 1e-15), 1 - 1e-15)
-  stats::setNames(stats::qnorm(u), names(object$fitted.values))
+  r <- ifelse(lower <= upper, stats::qnorm(lower, log.p = TRUE),
+              stats::qnorm(upper, lower.tail = FALSE, log.p = TRUE))
+  stats::setNames(r, names(object$fitted.values))
 }
 
 
@@ -645,8 +861,15 @@ predict.simplex_zois <- function(
 #' }
 #' The quantile residual is then \eqn{\Phi^{-1}(u_i)}.
 #'
+#' Given the true parameters, quantile residuals of a correctly specified model
+#' are independent standard normal variables; evaluated at the estimates they
+#' are approximately so. They use the fitted law only, so prior weights do not
+#' enter them.
+#'
 #' @param object An object of class `"simplex_zois"`.
-#' @param type Residual type: `"response"` (default) or `"quantile"`.
+#' @param type Residual type: `"quantile"` (default) or `"response"`.
+#' @param seed Optional RNG seed for the randomization of quantile residuals
+#'   at the boundary observations, restoring `.Random.seed` on exit.
 #' @param ... Additional arguments, currently ignored.
 #'
 #' @return A numeric vector of residuals (respecting `na.exclude()`).
@@ -666,16 +889,17 @@ predict.simplex_zois <- function(
 #' u <- runif(n)
 #' dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
 #' fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+#' head(residuals(fit, seed = 1L))
 #' head(residuals(fit, type = "response"))
-#' head(residuals(fit, type = "quantile"))
 #'
 #' @export
 residuals.simplex_zois <- function(
     object,
-    type = c("response", "quantile"),
+    type = c("quantile", "response"),
+    seed = NULL,
     ...) {
   type <- match.arg(type)
-  .simplex_pad(object, .simplex_zois_resid_raw(object, type))
+  .simplex_pad(object, .simplex_zois_resid_raw(object, type, seed = seed))
 }
 
 
@@ -693,7 +917,9 @@ residuals.simplex_zois <- function(
 #' @param ... Additional arguments, currently ignored.
 #'
 #' @return A `data.frame` with `nsim` columns (`sim_1`, `sim_2`, ...), each of
-#'   length `nobs(object)`, with the `"seed"` attribute attached.
+#'   the length of `fitted(object)`, with the `"seed"` attribute attached.
+#'   Observations with zero weight are simulated too, and rows dropped by
+#'   [stats::na.exclude()] are `NA`.
 #'
 #' @seealso [fastsimplexzois()], [rsimplex()]
 #'
@@ -727,7 +953,7 @@ simulate.simplex_zois <- function(object, nsim = 1, seed = NULL, ...) {
     on.exit(assign(".Random.seed", R.seed, envir = .GlobalEnv))
   }
 
-  n <- object$nobs
+  n <- length(object$fitted.values)
   mu <- unname(object$mu)
   phi <- unname(object$dispersion.values)
   pi0 <- unname(object$pi0)
@@ -759,7 +985,7 @@ simulate.simplex_zois <- function(object, nsim = 1, seed = NULL, ...) {
   }
   val <- structure(cols, class = "data.frame", row.names = rnames)
   attr(val, "seed") <- RNGstate
-  val
+  .simplex_pad_sim(object, val)
 }
 
 
@@ -782,7 +1008,9 @@ simulate.simplex_zois <- function(object, nsim = 1, seed = NULL, ...) {
 #' @description
 #' Compactly prints a fitted `"simplex_zois"` object: model type, formula,
 #' links, boundary observation counts, joint log-likelihood, AIC, BIC,
-#' convergence status, and component coefficient vectors.
+#' convergence status, and component coefficient vectors. The boundary
+#' coefficients are on the scale \eqn{\log(\pi_0/\pi_{int})} or
+#' \eqn{\log(\pi_1/\pi_{int})}, with \eqn{\pi_{int} = 1 - \pi_0 - \pi_1}.
 #'
 #' @param x An object of class `"simplex_zois"`.
 #' @param digits Integer; number of significant digits to display.
@@ -822,11 +1050,13 @@ print.simplex_zois <- function(x, digits = max(3L, getOption("digits") - 3L), ..
   cat("\nDispersion coefficients [", x$link$dispersion, " link]:\n", sep = "")
   print(round(x$coefficients$dispersion, digits))
   if (isTRUE(x$has_zero)) {
-    cat("\nZero-inflation coefficients [logit link]:\n")
+    cat("\nZero-inflation coefficients [log(pi0/pi_int), ", x$link$zero,
+        "]:\n", sep = "")
     print(round(x$coefficients$zero, digits))
   }
   if (isTRUE(x$has_one)) {
-    cat("\nOne-inflation coefficients [logit link]:\n")
+    cat("\nOne-inflation coefficients [log(pi1/pi_int), ", x$link$one,
+        "]:\n", sep = "")
     print(round(x$coefficients$one, digits))
   }
   invisible(x)
@@ -838,8 +1068,9 @@ print.simplex_zois <- function(x, digits = max(3L, getOption("digits") - 3L), ..
 #' @description
 #' Produces a summary of a fitted `"simplex_zois"` object, including Wald
 #' coefficient tables for the interior mean and dispersion submodels and any
-#' active zero- and/or one-inflation logit submodels, boundary observation
-#' counts, joint and component log-likelihoods, AIC, BIC, and convergence
+#' active zero- and/or one-inflation submodels (on the scales
+#' \eqn{\log(\pi_0/\pi_{int})} and \eqn{\log(\pi_1/\pi_{int})}), boundary
+#' observation counts, joint and component log-likelihoods, AIC, BIC, and convergence
 #' diagnostics.
 #'
 #' @param object An object of class `"simplex_zois"`.
@@ -975,7 +1206,8 @@ print.summary.simplex_zois <- function(
   )
 
   if (has_zero) {
-    cat("\nCoefficients (zero-inflation model with logit link):\n")
+    cat("\nCoefficients (zero-inflation model, log(pi0/pi_int), ",
+        x$link$zero, "):\n", sep = "")
     stats::printCoefmat(
       x$coefficients$zero, digits = digits,
       signif.legend = !has_one
@@ -983,7 +1215,8 @@ print.summary.simplex_zois <- function(
   }
 
   if (has_one) {
-    cat("\nCoefficients (one-inflation model with logit link):\n")
+    cat("\nCoefficients (one-inflation model, log(pi1/pi_int), ",
+        x$link$one, "):\n", sep = "")
     stats::printCoefmat(x$coefficients$one, digits = digits, signif.legend = TRUE)
   }
 
@@ -1001,69 +1234,102 @@ print.summary.simplex_zois <- function(
 }
 
 
-# Internal: build Panel 5 (boundary calibration) for plot.simplex_zois().
+# Internal: reliability table of one boundary class: weighted observed share and
+# mean fitted probability, with 95% Wilson limits from the effective bin size.
+# Each distinct fitted probability is a bin when there are at most `max_bins` of
+# them; otherwise the bins are cut at weighted quantiles.
+.simplex_zois_reliability <- function(is_class, prob, weights, label,
+                                      max_bins = 10L) {
+  keep <- weights > 0 & is.finite(prob)
+  z <- as.numeric(is_class[keep])
+  p <- prob[keep]
+  w <- weights[keep]
+  ord <- order(p)
+  z <- z[ord]
+  p <- p[ord]
+  w <- w[ord]
+  # Equal fitted probabilities (to 12 digits) always share a bin.
+  ps <- signif(p, 12)
+  lev <- unique(ps)
+  bin <- if (length(lev) <= max_bins) {
+    match(ps, lev)
+  } else {
+    cw <- (cumsum(w) - 0.5 * w) / sum(w)
+    q <- stats::approx(cw, p, xout = seq(0, 1, length.out = max_bins + 1L),
+                       rule = 2, ties = "ordered")$y
+    brk <- unique(signif(q, 12))
+    if (length(brk) < 2L) {
+      rep(1L, length(p))
+    } else {
+      findInterval(ps, brk, rightmost.closed = TRUE, all.inside = TRUE)
+    }
+  }
+  z2 <- stats::qnorm(0.975)^2
+  out <- lapply(split(seq_along(p), bin), function(ii) {
+    wi <- w[ii]
+    sw <- sum(wi)
+    obs <- sum(wi * z[ii]) / sw
+    n_eff <- sw^2 / sum(wi^2)
+    mid <- (obs + z2 / (2 * n_eff)) / (1 + z2 / n_eff)
+    half <- sqrt(z2 * (obs * (1 - obs) / n_eff + z2 / (4 * n_eff^2))) /
+      (1 + z2 / n_eff)
+    data.frame(predicted = sum(wi * p[ii]) / sw, observed = obs,
+               lower = if (obs <= 0) 0 else mid - half,
+               upper = if (obs >= 1) 1 else mid + half,
+               n = length(ii))
+  })
+  out <- do.call(rbind, out)
+  out$class <- label
+  rownames(out) <- NULL
+  out
+}
+
+
+# Internal: build Panel 5 (boundary reliability) for plot.simplex_zois().
 .simplex_zois_boundary_panel <- function(x) {
   .data <- ggplot2::.data
   y <- .simplex_zois_response(x)
   n <- length(y)
   w <- if (!is.null(x$prior.weights)) as.numeric(x$prior.weights) else rep(1, n)
-  w_sum <- sum(w)
 
-  pi0 <- as.numeric(x$pi0)
-  pi1 <- as.numeric(x$pi1)
-
-  obs_zero <- sum(w[y == 0]) / w_sum
-  obs_int <- sum(w[y > 0 & y < 1]) / w_sum
-  obs_one <- sum(w[y == 1]) / w_sum
-
-  pred_zero <- sum(w * pi0) / w_sum
-  pred_one <- sum(w * pi1) / w_sum
-  pred_int <- max(0, 1 - pred_zero - pred_one)
-
-  cats <- character(0)
-  obs_vals <- numeric(0)
-  pred_vals <- numeric(0)
-  if (isTRUE(x$has_zero) || obs_zero > 0) {
-    cats <- c(cats, "Zero")
-    obs_vals <- c(obs_vals, obs_zero)
-    pred_vals <- c(pred_vals, pred_zero)
+  rel <- list()
+  if (isTRUE(x$has_zero)) {
+    rel$zero <- .simplex_zois_reliability(y == 0, as.numeric(x$pi0), w, "Zero")
   }
-  cats <- c(cats, "Interior")
-  obs_vals <- c(obs_vals, obs_int)
-  pred_vals <- c(pred_vals, pred_int)
-  if (isTRUE(x$has_one) || obs_one > 0) {
-    cats <- c(cats, "One")
-    obs_vals <- c(obs_vals, obs_one)
-    pred_vals <- c(pred_vals, pred_one)
+  if (isTRUE(x$has_one)) {
+    rel$one <- .simplex_zois_reliability(y == 1, as.numeric(x$pi1), w, "One")
   }
-
-  cal_df <- data.frame(
-    category = factor(rep(cats, times = 2L), levels = cats),
-    source = factor(rep(c("Observed", "Predicted"), each = length(cats)),
-                    levels = c("Observed", "Predicted")),
-    proportion = c(obs_vals, pred_vals)
-  )
+  if (!length(rel)) {
+    return(
+      ggplot2::ggplot() +
+        ggplot2::annotate("text", x = 0, y = 0,
+                          label = "No boundary observations") +
+        ggplot2::labs(x = NULL, y = NULL, title = "Boundary calibration") +
+        ggplot2::theme_bw(base_size = 11)
+    )
+  }
+  cal_df <- do.call(rbind, rel)
+  rownames(cal_df) <- NULL
+  cal_df$class <- factor(cal_df$class, levels = c("Zero", "One"))
 
   ggplot2::ggplot(
     cal_df,
-    ggplot2::aes(x = .data$category, y = .data$proportion, fill = .data$source)
+    ggplot2::aes(x = .data$predicted, y = .data$observed)
   ) +
-    ggplot2::geom_col(
-      position = ggplot2::position_dodge(width = 0.7),
-      width = 0.6,
-      alpha = 0.85
+    ggplot2::geom_abline(intercept = 0, slope = 1, linetype = 2,
+                         color = "grey50") +
+    ggplot2::geom_linerange(
+      ggplot2::aes(ymin = .data$lower, ymax = .data$upper),
+      color = "#2c7fb8", alpha = 0.6
     ) +
-    ggplot2::scale_fill_manual(
-      values = c(Observed = "grey55", Predicted = "#2c7fb8")
-    ) +
+    ggplot2::geom_point(color = "#2c7fb8", size = 1.8) +
+    ggplot2::facet_wrap(ggplot2::vars(.data$class), scales = "free") +
     ggplot2::labs(
-      x = NULL,
-      y = "Proportion",
-      fill = NULL,
+      x = "Mean fitted probability",
+      y = "Observed share",
       title = "Boundary calibration"
     ) +
-    ggplot2::theme_bw(base_size = 11) +
-    ggplot2::theme(legend.position = "bottom")
+    ggplot2::theme_bw(base_size = 11)
 }
 
 
@@ -1082,16 +1348,21 @@ print.summary.simplex_zois <- function(
 #'     \eqn{\hat E[Y]}).
 #'   \item Observed response against the overall fitted response, with the
 #'     identity line.
-#'   \item Boundary calibration comparing observed proportions and average
-#'     predicted probabilities across the active support components
-#'     (`Zero`, `Interior`, `One`).
+#'   \item Boundary calibration (reliability) plot for each active boundary
+#'     class: the weighted observed share of that class against the weighted
+#'     mean fitted probability \eqn{\hat\pi_0} (or \eqn{\hat\pi_1}) within
+#'     bins, with 95% Wilson intervals and the identity line. Each distinct
+#'     fitted probability is a bin when there are at most 10; otherwise up to 10
+#'     bins are cut at its weighted quantiles. A systematic departure from the
+#'     line shows a misspecified boundary submodel; about one interval in twenty
+#'     misses the line by chance.
 #' }
 #'
 #' @details
 #' By default, `type = "quantile"` uses randomized quantile residuals
-#' (Dunn and Smyth, 1996), which follow an exact standard normal distribution
-#' under a correctly specified zero/one-inflated simplex model. Supply `seed` to
-#' obtain reproducible panels without altering the caller's RNG state. When
+#' (Dunn and Smyth, 1996). Under a correctly specified model they are exactly
+#' standard normal at the true parameters and approximately so at the
+#' estimates. Supply `seed` to obtain reproducible panels without altering the caller's RNG state. When
 #' boundary observations (`0` or `1`) are present, points in panels 1, 3, and 4
 #' are colored by support component while the optional LOESS smoother is fitted
 #' across all observations.
@@ -1184,10 +1455,10 @@ plot.simplex_zois <- function(
     if (has_boundary_pts) {
       p +
         ggplot2::geom_point(
-          ggplot2::aes(colour = .data$regime),
+          ggplot2::aes(color = .data$regime),
           alpha = 0.6
         ) +
-        ggplot2::scale_colour_manual(
+        ggplot2::scale_color_manual(
           values = regime_cols[present_levels],
           name = NULL
         )
@@ -1200,7 +1471,7 @@ plot.simplex_zois <- function(
     if (can_smooth) {
       p <- p + ggplot2::geom_smooth(
         method = "loess", formula = y ~ x, se = FALSE,
-        colour = "#2c7fb8", linewidth = 0.6
+        color = "#2c7fb8", linewidth = 0.6
       )
     }
     p
@@ -1220,7 +1491,7 @@ plot.simplex_zois <- function(
         df,
         ggplot2::aes(x = .data$fitted, y = .data$resid)
       ) +
-        ggplot2::geom_hline(yintercept = 0, linetype = 2, colour = "grey40")
+        ggplot2::geom_hline(yintercept = 0, linetype = 2, color = "grey40")
       p <- add_smooth(add_points(p)) +
         ggplot2::labs(
           x = expression(hat(E) * "[Y]"),
@@ -1247,7 +1518,7 @@ plot.simplex_zois <- function(
         if (is.finite(slope) && is.finite(intercept)) {
           p <- p + ggplot2::geom_abline(
             slope = slope, intercept = intercept,
-            colour = "grey40", linetype = 2
+            color = "grey40", linetype = 2
           )
         }
       }
@@ -1275,7 +1546,7 @@ plot.simplex_zois <- function(
         ggplot2::aes(x = .data$fitted, y = .data$response)
       ) +
         ggplot2::geom_abline(
-          slope = 1, intercept = 0, colour = "grey40", linetype = 2
+          slope = 1, intercept = 0, color = "grey40", linetype = 2
         )
       p <- add_points(p) +
         ggplot2::labs(
@@ -1423,10 +1694,11 @@ tidy.simplex_zois <- function(
 #' @method glance simplex_zois
 #' @rawNamespace S3method(generics::glance, simplex_zois)
 glance.simplex_zois <- function(x, ...) {
+  .simplex_reml_ic_warning(x, "glance() AIC/BIC")
   data.frame(
     logLik = as.numeric(stats::logLik(x)),
-    AIC = as.numeric(stats::AIC(x)),
-    BIC = as.numeric(stats::BIC(x)),
+    AIC = as.numeric(x$AIC),
+    BIC = as.numeric(x$BIC),
     df.residual = as.integer(x$df.residual),
     nobs = as.integer(stats::nobs(x)),
     n.zero = as.integer(x$n_boundary[["zero"]]),

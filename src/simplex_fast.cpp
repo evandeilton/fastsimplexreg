@@ -222,7 +222,9 @@ EvalHessResult eval_fast_link(
       }
 
       const double wi = use_weights ? wp[i] : 1.0;
-      const double u = mu * (1.0 - mu);
+      // For the logit link u = mu (1 - mu) equals dmu/deta exactly, which avoids
+      // the rounding of 1 - mu as mu -> 1.
+      const double u = (Link == LOGIT && !sat) ? dmu : mu * (1.0 - mu);
       const double inv_u = 1.0 / u;
       const double inv_u2 = inv_u * inv_u;
       const double diff = yi - mu;
@@ -587,6 +589,43 @@ inline double simplex_quantile_one(double lp, const double mu, const double phi,
     if (std::abs(dy) <= TOL * y || hi - lo <= TOL * y) break;
   }
   return y;
+}
+
+// Root mean square of each column of M over the rows with positive weight; 1 for
+// a zero or non-finite column. Dividing by it makes a fit independent of units.
+inline vec column_rms(const mat& M, const vec& weights) {
+  const uword n = M.n_rows;
+  const bool use_w = weights.n_elem == n;
+  vec s(M.n_cols, arma::fill::ones);
+  for (uword j = 0; j < M.n_cols; ++j) {
+    const double* col = M.colptr(j);
+    double m = 0.0;
+    double cnt = 0.0;
+    for (uword i = 0; i < n; ++i) {
+      if (use_w && !(weights[i] > 0.0)) continue;
+      m = std::max(m, std::abs(col[i]));
+      cnt += 1.0;
+    }
+    if (!(m > 0.0) || !std::isfinite(m)) continue;
+    double ss = 0.0;
+    for (uword i = 0; i < n; ++i) {
+      if (use_w && !(weights[i] > 0.0)) continue;
+      const double r = col[i] / m;
+      ss += r * r;
+    }
+    const double v = m * std::sqrt(ss / cnt);
+    if (v > 0.0 && std::isfinite(v)) s[j] = v;
+  }
+  return s;
+}
+
+// M with column j divided by s[j].
+inline mat scale_columns(const mat& M, const vec& s) {
+  mat out = M;
+  for (uword j = 0; j < out.n_cols; ++j) {
+    if (s[j] != 1.0) out.col(j) /= s[j];
+  }
+  return out;
 }
 
 } // namespace simplex_fast
@@ -1163,17 +1202,18 @@ arma::mat simplex_expected_info_cpp(
     #pragma omp for schedule(static)
 #endif
     for (uword i = 0; i < n; ++i) {
-      double mu = 0.0, dmu = 0.0;
+      // Same clamp as the likelihood: a saturated mean carries no information.
+      double mu = 0.0, dmu = 0.0, u = 0.0;
       double phi = 0.0, log_phi = 0.0, inv_phi = 0.0;
       double dphi_over_phi = 0.0, dphi = 0.0, d2phi = 0.0;
-      if (!simplex_fast::mean_dmu_from_eta_exact(em[i], mean_link, mu, dmu) ||
+      if (!simplex_fast::mean_info_from_eta(em[i], mean_link, mu, dmu, u) ||
           !simplex_fast::disp_from_eta(ep[i], disp_link, phi, log_phi, inv_phi,
                                        dphi_over_phi, dphi, d2phi)) {
         invalid = 1;
         continue;
       }
       const double wi = use_weights ? wp[i] : 1.0;
-      const double inv_u = 1.0 / (mu * (1.0 - mu));
+      const double inv_u = 1.0 / u;
       const double w_mu = wi * simplex_fast::simplex_fisher_eta_mu_fast(dmu, inv_u, inv_phi);
       const double w_phi = wi * 0.5 * dphi_over_phi * dphi_over_phi;
       if (!std::isfinite(w_mu) || !std::isfinite(w_phi)) {
@@ -1224,6 +1264,8 @@ arma::mat simplex_expected_info_cpp(
 
 // Fit simplex regression with Hybrid Fisher-Scoring -> Damped Newton-Raphson
 // (for d <= 32, with seamless BFGS fallback) or scaled-H0 O(d^2) BFGS (d > 32).
+// The iterations use columns of X and Z divided by their root mean squares;
+// estimates, derivatives and messages are returned in the original units.
 // [[Rcpp::export]]
 Rcpp::List simplex_bfgs_cpp(
     const arma::vec& start,
@@ -1250,17 +1292,24 @@ Rcpp::List simplex_bfgs_cpp(
   simplex_fast::validate_weights(weights, y.n_elem);
 
   const uword d = start.n_elem;
+  if (d != X.n_cols + Z.n_cols) {
+    Rcpp::stop("Length of 'start' does not match the design matrices.");
+  }
+  const vec sc = arma::join_cols(simplex_fast::column_rms(X, weights),
+                                 simplex_fast::column_rms(Z, weights));
+  const mat Xs = simplex_fast::scale_columns(X, sc.head(X.n_cols));
+  const mat Zs = simplex_fast::scale_columns(Z, sc.tail(Z.n_cols));
   vec log_yv, inv_yv;
   simplex_fast::make_yv_cache(y, log_yv, inv_yv, n_threads);
 
   const bool use_row_major = (d >= 8);
   mat Xt, Zt;
   if (use_row_major) {
-    Xt = X.t();
-    Zt = Z.t();
+    Xt = Xs.t();
+    Zt = Zs.t();
   }
-  const mat& X_ref = use_row_major ? Xt : X;
-  const mat& Z_ref = use_row_major ? Zt : Z;
+  const mat& X_ref = use_row_major ? Xt : Xs;
+  const mat& Z_ref = use_row_major ? Zt : Zs;
 
   auto eval_fg = [&](const vec& th) -> simplex_fast::EvalResult {
     auto r = simplex_fast::eval_fast(th, y, X_ref, Z_ref, use_row_major,
@@ -1270,21 +1319,37 @@ Rcpp::List simplex_bfgs_cpp(
     return simplex_fast::EvalResult{r.nll, std::move(r.grad), r.valid, r.n_saturated};
   };
 
-  if (d > 32) {
-    Rcpp::List out = simplex_fast::bfgs_minimize(start, eval_fg, maxit, rel_tol,
-                                                 grad_tol, trace);
-    out["hessian_obs"] = R_NilValue;
-    return out;
-  }
-
   auto eval_fgh = [&](const vec& th, const bool use_fisher) -> simplex_fast::EvalHessResult {
     return simplex_fast::eval_fast(th, y, X_ref, Z_ref, use_row_major,
                                    off_mu, off_phi, log_yv, inv_yv,
                                    mean_link, n_threads, true, true, use_fisher,
                                    disp_link, weights);
   };
+  // Exact observed Hessian of -l, used by the convergence rule.
+  auto obs_hess = [&](const vec& th, mat& H) -> bool {
+    auto r = eval_fgh(th, /*use_fisher=*/false);
+    if (!r.valid || !r.hess.is_finite()) return false;
+    H = std::move(r.hess);
+    return true;
+  };
 
-  vec theta = start;
+  // Undo the column scaling of a bfgs_minimize_hess() result.
+  auto unscale_bfgs = [&](Rcpp::List& out) {
+    out["par"] = vec(Rcpp::as<vec>(out["par"]) / sc);
+    out["gradient"] = vec(Rcpp::as<vec>(out["gradient"]) % sc);
+    out["inverse_hessian_bfgs"] =
+        mat(Rcpp::as<mat>(out["inverse_hessian_bfgs"]) / (sc * sc.t()));
+    out["hessian_obs"] = R_NilValue;
+  };
+
+  if (d > 32) {
+    Rcpp::List out = simplex_fast::bfgs_minimize_hess(
+        vec(start % sc), eval_fg, obs_hess, true, maxit, rel_tol, grad_tol, trace, &sc);
+    unscale_bfgs(out);
+    return out;
+  }
+
+  vec theta = start % sc;
   auto cur = eval_fgh(theta, /*use_fisher=*/true);
   if (!cur.valid || !std::isfinite(cur.nll)) {
     Rcpp::stop("Initial parameter vector produces a non-finite objective or gradient.");
@@ -1293,22 +1358,31 @@ Rcpp::List simplex_bfgs_cpp(
   bool have_H = true;
   bool H_is_obs = false;
   mat H_cur = std::move(cur.hess);
-  int convergence = 1;
   int iter_done = 0;
   int fn_evals = 1;
   int grad_evals = 1;
-  double last_rel_change = std::numeric_limits<double>::infinity();
-  std::string message = "Maximum number of iterations reached.";
+  // TRUE when the last accepted step changed the objective by at most rel_tol.
+  bool stalled = false;
+  bool stopped = false;
+
+  // BFGS from the current iterate, for points without a usable Newton step.
+  auto continue_bfgs = [&](const int iter) -> Rcpp::List {
+    const int rem_maxit = std::max(1, maxit - iter);
+    Rcpp::List bfgs_out = simplex_fast::bfgs_minimize_hess(
+        theta, eval_fg, obs_hess, true, rem_maxit, rel_tol, grad_tol, trace, &sc);
+    bfgs_out["iterations"] = iter + Rcpp::as<int>(bfgs_out["iterations"]);
+    bfgs_out["function_evaluations"] =
+        (fn_evals - 1) + Rcpp::as<int>(bfgs_out["function_evaluations"]);
+    bfgs_out["gradient_evaluations"] =
+        (grad_evals - 1) + Rcpp::as<int>(bfgs_out["gradient_evaluations"]);
+    unscale_bfgs(bfgs_out);
+    return bfgs_out;
+  };
 
   for (int iter = 0; iter < maxit; ++iter) {
     Rcpp::checkUserInterrupt();
     iter_done = iter + 1;
     const double ginf = arma::abs(cur.grad).max();
-    if (ginf <= grad_tol) {
-      convergence = 0;
-      message = "Converged: gradient tolerance satisfied.";
-      break;
-    }
 
     const bool want_fisher = (iter < 2);
     if (!have_H || (want_fisher && H_is_obs) || (!want_fisher && !H_is_obs)) {
@@ -1354,7 +1428,34 @@ Rcpp::List simplex_bfgs_cpp(
         have_dir = try_spd_dir(fres.hess);
       }
     }
+
+    // Test converged_at() once the gradient is small or the objective has
+    // stopped changing; the decrement is minus the slope of the Newton direction.
+    const double dec = have_dir ? -slope : std::numeric_limits<double>::quiet_NaN();
+    if ((ginf <= grad_tol || stalled) &&
+        simplex_fast::converged_at(ginf, dec, grad_tol)) {
+      double dec_obs = dec;
+      if (!H_is_obs) {
+        // The Fisher information was used: confirm with the observed Hessian.
+        mat Hobs;
+        ++fn_evals;
+        ++grad_evals;
+        if (obs_hess(theta, Hobs)) {
+          H_cur = std::move(Hobs);
+          have_H = true;
+          H_is_obs = true;
+          dec_obs = simplex_fast::spd_newton_decrement(cur.grad, H_cur);
+        }
+      }
+      if (!(dec_obs > grad_tol)) {
+        stopped = true;
+        break;
+      }
+    }
+
     if (!have_dir) {
+      // Steepest descent is slow near the end: BFGS finishes the run.
+      if (stalled) return continue_bfgs(iter);
       direction = -cur.grad;
       slope = -(gnorm * gnorm);
       is_steepest = true;
@@ -1408,27 +1509,18 @@ Rcpp::List simplex_bfgs_cpp(
     }
 
     if (!accepted) {
-      if (iter > 0 && last_rel_change <= std::sqrt(rel_tol)) {
-        convergence = 0;
-        message = "Converged: objective stationary (line search reached its floor).";
+      // No decrease is attainable: stationary when the Newton decrement is
+      // small, otherwise continue with BFGS from the best iterate.
+      if (std::isfinite(dec) && dec <= grad_tol) {
+        stopped = true;
         break;
       }
-      // Seamless fallback to scaled-H0 BFGS from the best iterate so far.
-      const int rem_maxit = std::max(1, maxit - iter);
-      Rcpp::List bfgs_out = simplex_fast::bfgs_minimize(
-          theta, eval_fg, rem_maxit, rel_tol, grad_tol, trace);
-      bfgs_out["iterations"] = iter + Rcpp::as<int>(bfgs_out["iterations"]);
-      bfgs_out["function_evaluations"] =
-          (fn_evals - 1) + Rcpp::as<int>(bfgs_out["function_evaluations"]);
-      bfgs_out["gradient_evaluations"] =
-          (grad_evals - 1) + Rcpp::as<int>(bfgs_out["gradient_evaluations"]);
-      bfgs_out["hessian_obs"] = R_NilValue;
-      return bfgs_out;
+      return continue_bfgs(iter);
     }
 
     const double rel_change = std::abs(cur.nll - cand.nll) /
                               (1.0 + std::abs(cur.nll));
-    last_rel_change = rel_change;
+    stalled = rel_change <= rel_tol;
 
     theta += step * direction;
     cur.nll = cand.nll;
@@ -1448,31 +1540,60 @@ Rcpp::List simplex_bfgs_cpp(
                   << " rel_change=" << rel_change
                   << " step=" << step << '\n';
     }
-
-    if (rel_change <= rel_tol && arma::abs(cur.grad).max() <= std::sqrt(grad_tol)) {
-      convergence = 0;
-      message = "Converged: relative objective tolerance satisfied.";
-      break;
-    }
   }
+
+  // Final status from the returned point: observed Hessian, Newton decrement
+  // and max|g| there.
+  if (!(have_H && H_is_obs)) {
+    mat Hobs;
+    if (obs_hess(theta, Hobs)) {
+      H_cur = std::move(Hobs);
+      have_H = true;
+      H_is_obs = true;
+    } else {
+      have_H = false;
+    }
+    ++fn_evals;
+    ++grad_evals;
+  }
+  const double ginf = arma::abs(cur.grad).max();
+  const double dec = have_H ? simplex_fast::spd_newton_decrement(cur.grad, H_cur)
+                            : std::numeric_limits<double>::quiet_NaN();
+  int convergence = 0;
+  std::string reason;
+  if (simplex_fast::converged_at(ginf, dec, grad_tol)) {
+    reason = simplex_fast::converged_reason(dec, true);
+  } else if (stopped) {
+    convergence = 2;
+    reason = "The optimizer stopped at a point that is not stationary";
+  } else {
+    convergence = 1;
+    reason = "Maximum number of iterations reached";
+  }
+  const vec grad_out = cur.grad % sc;
+  const std::string message = simplex_fast::status_message(
+      convergence, reason, arma::abs(grad_out).max(), dec, true);
 
   mat inv_H;
   if (!have_H || !arma::inv_sympd(inv_H, H_cur)) {
     inv_H = arma::eye<mat>(d, d);
   }
+  const mat sc2 = sc * sc.t();
+  const vec par_out = theta / sc;
 
   return List::create(
-    Named("par") = theta,
+    Named("par") = par_out,
     Named("value") = cur.nll,
-    Named("gradient") = cur.grad,
-    Named("inverse_hessian_bfgs") = inv_H,
+    Named("gradient") = grad_out,
+    Named("inverse_hessian_bfgs") = mat(inv_H / sc2),
     Named("convergence") = convergence,
     Named("message") = message,
     Named("iterations") = iter_done,
     Named("function_evaluations") = fn_evals,
     Named("gradient_evaluations") = grad_evals,
     Named("n_saturated") = cur.n_saturated,
-    Named("hessian_obs") = (have_H && H_is_obs) ? Rcpp::wrap(H_cur) : R_NilValue
+    Named("newton_decrement") = dec,
+    Named("hessian_obs") = have_H ? Rcpp::wrap(mat(H_cur % sc2)) : R_NilValue
   );
 }
 
@@ -1794,22 +1915,31 @@ arma::vec simplex_start_cpp(
   vec start(p + q, arma::fill::zeros);
   if (n == 0) return start;
 
-  auto find_intercept_col = [&](const mat& M) -> int {
+  // First column that is a nonzero constant over the rows with positive weight.
+  auto find_intercept_col = [&](const mat& M, double& value) -> int {
     const double* Mp = M.memptr();
     const uword ncols = M.n_cols;
     for (uword j = 0; j < ncols; ++j) {
       const double* col = Mp + j * n;
-      bool all_one = true;
+      bool constant = true;
+      bool seen = false;
       for (uword i = 0; i < n; ++i) {
-        if (col[i] != 1.0) { all_one = false; break; }
+        if (weights.n_elem == n && !(weights[i] > 0.0)) continue;
+        if (!seen) {
+          value = col[i];
+          seen = true;
+        }
+        if (col[i] != value || value == 0.0) { constant = false; break; }
       }
-      if (all_one) return static_cast<int>(j);
+      if (seen && constant) return static_cast<int>(j);
     }
     return -1;
   };
 
-  const int ix_int = find_intercept_col(X);
-  const int iz_int = find_intercept_col(Z);
+  double x_const = 1.0;
+  double z_const = 1.0;
+  const int ix_int = find_intercept_col(X, x_const);
+  const int iz_int = find_intercept_col(Z, z_const);
   const bool use_off_mu = (off_mu.n_elem == n);
   const bool use_off_phi = (off_phi.n_elem == n);
   const bool use_weights = (weights.n_elem == n);
@@ -1843,7 +1973,7 @@ arma::vec simplex_start_cpp(
   }
   const double beta0 = eta0 - (use_off_mu ? (sum_omu / sum_w) : 0.0);
   if (ix_int >= 0) {
-    start[static_cast<uword>(ix_int)] = beta0;
+    start[static_cast<uword>(ix_int)] = beta0 / x_const;
   }
 
   const double qmu0 = mu0 * (1.0 - mu0);
@@ -1892,7 +2022,7 @@ arma::vec simplex_start_cpp(
       g0 = std::max(phi0 - mean_ophi, 1e-4);
       if (use_off_phi && g0 + min_ophi <= 0.0) g0 = -min_ophi + 1e-4;
     }
-    start[p + static_cast<uword>(iz_int)] = g0;
+    start[p + static_cast<uword>(iz_int)] = g0 / z_const;
   }
   return start;
 }
@@ -2252,17 +2382,18 @@ Rcpp::NumericVector simplex_hatvalues_cpp(
     #pragma omp for schedule(static)
 #endif
     for (uword i = 0; i < n; ++i) {
-      double mu = 0.0, dmu = 0.0;
+      // Same clamp as the likelihood: a saturated mean carries no information.
+      double mu = 0.0, dmu = 0.0, u = 0.0;
       double phi = 0.0, log_phi = 0.0, inv_phi = 0.0;
       double dphi_over_phi = 0.0, dphi = 0.0, d2phi = 0.0;
-      if (!simplex_fast::mean_dmu_from_eta_exact(em[i], mean_link, mu, dmu) ||
+      if (!simplex_fast::mean_info_from_eta(em[i], mean_link, mu, dmu, u) ||
           !simplex_fast::disp_from_eta(ep[i], disp_link, phi, log_phi, inv_phi,
                                        dphi_over_phi, dphi, d2phi)) {
         invalid = 1;
         continue;
       }
       const double wt = use_weights ? wp[i] : 1.0;
-      const double inv_u = 1.0 / (mu * (1.0 - mu));
+      const double inv_u = 1.0 / u;
       const double wi = wt * simplex_fast::simplex_fisher_eta_mu_fast(dmu, inv_u, inv_phi);
       if (!std::isfinite(wi)) {
         invalid = 1;
@@ -2322,8 +2453,80 @@ Rcpp::NumericVector simplex_hatvalues_cpp(
 }
 
 
-// Exact Cox-Reid (1987) restricted maximum likelihood (REML) estimator for
-// simplex regression, exploiting mean-dispersion orthogonality.
+namespace {
+
+// Inverse mean link with its first three derivatives in eta. A saturated mean
+// (clamped to the open-interval guard) has all derivatives set to zero.
+inline bool mean_deriv3_from_eta(const double eta, const int link, double& mu,
+                                 double& dmu, double& d2mu, double& d3mu,
+                                 bool* sat) noexcept {
+  bool hit = false;
+  if (!simplex_fast::mean_deriv2_from_eta(eta, link, mu, dmu, d2mu, &hit)) return false;
+  if (sat) *sat = hit;
+  if (hit) {
+    d3mu = 0.0;
+    return true;
+  }
+  switch (link) {
+    case simplex_fast::LOGIT:
+      // mu''' = mu' (1 - 2 mu)^2 - 2 mu'^2 with mu' = mu (1 - mu).
+      d3mu = dmu * (1.0 - 2.0 * mu) * (1.0 - 2.0 * mu) - 2.0 * dmu * dmu;
+      break;
+    case simplex_fast::PROBIT:
+      d3mu = (eta * eta - 1.0) * dmu;
+      break;
+    case simplex_fast::CLOGLOG: {
+      const double e = std::exp(eta);
+      d3mu = dmu * ((1.0 - e) * (1.0 - e) - e);
+      break;
+    }
+    case simplex_fast::NEGLOG: {
+      const double e = std::exp(-eta);
+      d3mu = dmu * ((e - 1.0) * (e - 1.0) - e);
+      break;
+    }
+    case simplex_fast::CAUCHIT: {
+      const double inv_den = 1.0 / (1.0 + eta * eta);
+      d3mu = dmu * inv_den * (6.0 * eta * eta - 2.0) * inv_den;
+      break;
+    }
+    default:
+      return false;
+  }
+  return std::isfinite(d3mu);
+}
+
+// Unit deviance d(y; mu) = (y - mu)^2 / {y (1 - y) mu^2 (1 - mu)^2} and its
+// first three derivatives in mu, written as d = f^2 / v with f = (y - mu) / u.
+inline void unit_dev_deriv3(const double y, const double inv_v, const double mu,
+                            double& d0, double& d1, double& d2, double& d3) noexcept {
+  const double u = mu * (1.0 - mu);
+  const double up = 1.0 - 2.0 * mu;  // du/dmu; d2u/dmu2 = -2.
+  const double r = 1.0 / u;
+  const double r2 = r * r;
+  const double r3 = r2 * r;
+  // Derivatives of r = 1 / u.
+  const double r1 = -up * r2;
+  const double r2d = 2.0 * r2 + 2.0 * up * up * r3;
+  const double r3d = -12.0 * up * r3 - 6.0 * up * up * up * r3 * r;
+  const double g = y - mu;
+  const double f0 = g * r;
+  const double f1 = -r + g * r1;
+  const double f2 = -2.0 * r1 + g * r2d;
+  const double f3 = -3.0 * r2d + g * r3d;
+  d0 = f0 * f0 * inv_v;
+  d1 = 2.0 * f0 * f1 * inv_v;
+  d2 = 2.0 * (f1 * f1 + f0 * f2) * inv_v;
+  d3 = 2.0 * (3.0 * f1 * f2 + f0 * f3) * inv_v;
+}
+
+}  // namespace
+
+
+// Cox-Reid (1987) restricted maximum likelihood (REML) for simplex regression:
+// maximizes l_R(gamma) = l(beta_hat(gamma), gamma) - 0.5 log det J_bb over
+// gamma by BFGS on the analytic profile gradient, where J_bb is the observed
+// information of beta at beta_hat(gamma), the ML solution for fixed gamma.
 // [[Rcpp::export]]
 Rcpp::List simplex_reml_cpp(
     const arma::vec& start,
@@ -2365,6 +2568,14 @@ Rcpp::List simplex_reml_cpp(
   }
   simplex_fast::validate_weights(weights, n);
 
+  // Work with columns divided by their root mean squares; `sc` undoes it at the
+  // end: par / sc, gradient * sc, and log det J_bb in the original units.
+  const vec sx = simplex_fast::column_rms(X, weights);
+  const vec sz = simplex_fast::column_rms(Z, weights);
+  const vec sc = arma::join_cols(sx, sz);
+  const mat Xs = simplex_fast::scale_columns(X, sx);
+  const mat Zs = simplex_fast::scale_columns(Z, sz);
+
   vec log_yv, inv_yv;
   simplex_fast::make_yv_cache(y, log_yv, inv_yv, n_threads);
 
@@ -2372,8 +2583,8 @@ Rcpp::List simplex_reml_cpp(
   const bool use_off_phi = (off_phi.n_elem == n);
   const bool use_weights = (weights.n_elem == n);
   const double* yp = y.memptr();
-  const double* Xp = X.memptr();
-  const double* Zp = Z.memptr();
+  const double* Xp = Xs.memptr();
+  const double* Zp = Zs.memptr();
   const double* lyp = log_yv.memptr();
   const double* iyp = inv_yv.memptr();
   const double* omu = use_off_mu ? off_mu.memptr() : nullptr;
@@ -2383,16 +2594,16 @@ Rcpp::List simplex_reml_cpp(
   const bool use_row_major = (d >= 8);
   mat Xt, Zt;
   if (use_row_major) {
-    Xt = X.t();
-    Zt = Z.t();
+    Xt = Xs.t();
+    Zt = Zs.t();
   }
-  const mat& X_ref = use_row_major ? Xt : X;
-  const mat& Z_ref = use_row_major ? Zt : Z;
+  const mat& X_ref = use_row_major ? Xt : Xs;
+  const mat& Z_ref = use_row_major ? Zt : Zs;
 
   const int threads = simplex_fast::resolve_threads(
       n_threads, static_cast<std::size_t>(n), 1024);
 
-  vec theta = start;
+  vec theta = start % sc;
   auto init_check = simplex_fast::eval_fast(
       theta, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
       mean_link, n_threads, true, false, false, disp_link, weights);
@@ -2408,7 +2619,7 @@ Rcpp::List simplex_reml_cpp(
   const double inner_grad_tol = std::min(grad_tol * 0.1, 1e-9);
   const double inner_rel_tol = std::min(rel_tol * 0.1, 1e-12);
 
-  auto optimize_beta = [&](vec& th) -> simplex_fast::EvalHessResult {
+  auto optimize_beta_core = [&](vec& th) -> simplex_fast::EvalHessResult {
     auto eval_b_fg = [&](const vec& b) -> simplex_fast::EvalResult {
       vec full = th;
       if (p > 0) full.head(p) = b;
@@ -2504,8 +2715,11 @@ Rcpp::List simplex_reml_cpp(
               mean_link, n_threads, true, true, next_fisher, disp_link, weights);
           ++fn_evals;
           ++grad_evals;
+          // Sufficient decrease of -l, or of the score norm, which still
+          // makes progress at the rounding floor of -l.
           if (cand.valid && std::isfinite(cand.nll) &&
-              cand.nll <= cur.nll + 1e-4 * step * slope) {
+              (cand.nll <= cur.nll + 1e-4 * step * slope ||
+               arma::norm(cand.grad.head(p), 2) <= (1.0 - 1e-4 * step) * gnorm)) {
             accepted = true;
             break;
           }
@@ -2516,7 +2730,8 @@ Rcpp::List simplex_reml_cpp(
           ++fn_evals;
           ++grad_evals;
           if (fg.valid && std::isfinite(fg.nll) &&
-              fg.nll <= cur.nll + 1e-4 * step * slope) {
+              (fg.nll <= cur.nll + 1e-4 * step * slope ||
+               arma::norm(fg.grad.head(p), 2) <= (1.0 - 1e-4 * step) * gnorm)) {
             cand = simplex_fast::eval_fast(
                 th_try, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
                 mean_link, n_threads, true, true, false, disp_link, weights);
@@ -2530,6 +2745,9 @@ Rcpp::List simplex_reml_cpp(
       }
 
       if (!accepted) {
+        // No decrease along the Newton direction: final when the score is at the
+        // noise floor, otherwise continue with BFGS.
+        if (arma::abs(gb).max() <= std::sqrt(inner_grad_tol)) break;
         Rcpp::List bo = simplex_fast::bfgs_minimize(
             th.head(p), eval_b_fg, 60, inner_rel_tol, inner_grad_tol, false);
         th.head(p) = Rcpp::as<vec>(bo["par"]);
@@ -2544,19 +2762,68 @@ Rcpp::List simplex_reml_cpp(
       const double rel_ch = std::abs(cur.nll - cand.nll) / (1.0 + std::abs(cur.nll));
       th.head(p) += step * dir;
       cur = std::move(cand);
-      if (rel_ch <= inner_rel_tol && arma::abs(cur.grad.head(p)).max() <= std::sqrt(inner_grad_tol)) {
+      // Stop at the objective's noise floor only once the score is small, since
+      // the profile gradient in gamma assumes that the mean score is zero.
+      if (rel_ch <= inner_rel_tol && arma::abs(cur.grad.head(p)).max() <= 1e2 * inner_grad_tol) {
         break;
       }
     }
     return cur;
   };
 
-  // Precomputed beta-dependent arrays for the gamma REML objective.
+  // Inner solve polished by Newton steps, since log det J_bb depends on beta to
+  // first order. Returns the evaluation with the observed Hessian (p > 0).
+  auto optimize_beta = [&](vec& th) -> simplex_fast::EvalHessResult {
+    auto cur = optimize_beta_core(th);
+    if (p == 0) return cur;
+    auto eval_obs = [&](const vec& t) {
+      ++fn_evals;
+      ++grad_evals;
+      return simplex_fast::eval_fast(
+          t, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+          mean_link, n_threads, true, true, false, disp_link, weights);
+    };
+    if (!cur.valid || !std::isfinite(cur.nll)) return cur;
+    auto obs = eval_obs(th);
+    if (!obs.valid || !obs.hess.is_finite()) return obs;
+    for (int it = 0; it < 4; ++it) {
+      const vec gb = obs.grad.head(p);
+      mat R;
+      vec v, dir;
+      if (!arma::chol(R, obs.hess.submat(0, 0, p - 1, p - 1)) ||
+          !arma::solve(v, arma::trimatl(R.t()), -gb, arma::solve_opts::no_approx) ||
+          !arma::solve(dir, arma::trimatu(R), v, arma::solve_opts::no_approx)) {
+        break;
+      }
+      // Remaining error below 1e-12 standard errors.
+      if (arma::dot(v, v) <= 1e-24) break;
+      vec th_try = th;
+      th_try.head(p) += dir;
+      auto cand = eval_obs(th_try);
+      if (!cand.valid || !std::isfinite(cand.nll) || !cand.hess.is_finite() ||
+          !(arma::norm(cand.grad.head(p), 2) < 0.5 * arma::norm(gb, 2))) {
+        break;
+      }
+      th = th_try;
+      obs = std::move(cand);
+    }
+    return obs;
+  };
+
+  // Precomputed beta-dependent arrays for the gamma REML objective. The
+  // observed information is J_bb = X' diag{w c / phi} X with
+  // c = 0.5 d^2 d(y; mu) / d eta^2 = 0.5 (d_mumu mu'^2 + d_mu mu'').
   std::vector<double> dev_cache(static_cast<std::size_t>(n), 0.0);
-  std::vector<double> a1_cache(static_cast<std::size_t>(n), 0.0);
-  std::vector<double> a2_cache(static_cast<std::size_t>(n), 0.0);
+  std::vector<double> wc_cache(static_cast<std::size_t>(n), 0.0);
+  // w dc/d eta = 0.5 w (d_mumumu mu'^3 + 3 d_mumu mu' mu'' + d_mu mu'''), for
+  // the beta-derivative of log det J_bb used by the profile gradient.
+  std::vector<double> wdc_cache(static_cast<std::size_t>(n), 0.0);
   std::vector<double> w1_dpop(static_cast<std::size_t>(n), 0.0);
+  std::vector<double> inv_phi_cache(static_cast<std::size_t>(n), 0.0);
+  vec dlogdet_dbeta(p, arma::fill::zeros);
   double cst_sum = 0.0;
+  // Set when J_bb is not positive definite at the current evaluation point.
+  bool jbb_not_pd = false;
 
   auto prepare_beta_cache = [&](const vec& beta_cur) -> bool {
     const double* bp = beta_cur.memptr();
@@ -2576,23 +2843,27 @@ Rcpp::List simplex_reml_cpp(
       double em = 0.0;
       for (uword j = 0; j < p; ++j) em += Xp[j * n + i] * bp[j];
       if (use_off_mu) em += omu[i];
-      double mu = 0.0, dmu = 0.0;
+      double mu = 0.0, dmu = 0.0, d2mu = 0.0, d3mu = 0.0;
       bool sat = false;
-      if (!std::isfinite(em) || !simplex_fast::mean_from_eta(em, mean_link, mu, dmu, &sat)) {
+      if (!std::isfinite(em) ||
+          !mean_deriv3_from_eta(em, mean_link, mu, dmu, d2mu, d3mu, &sat)) {
         invalid = 1;
         continue;
       }
       if (sat) ++sat_tot;
       const double wi = use_weights ? wp[i] : 1.0;
-      const double u = mu * (1.0 - mu);
-      const double inv_u = 1.0 / u;
-      const double inv_u2 = inv_u * inv_u;
-      const double diff = yi - mu;
-      const double dev_i = diff * diff * iyp[i] * inv_u2;
-      const double dmu_over_u = dmu * inv_u;
-      dev_cache[static_cast<std::size_t>(i)] = dev_i;
-      a1_cache[static_cast<std::size_t>(i)] = wi * (dmu_over_u * dmu_over_u) * inv_u;
-      a2_cache[static_cast<std::size_t>(i)] = wi * 3.0 * dmu * dmu_over_u;
+      double dev_i = 0.0, dd1 = 0.0, dd2 = 0.0, dd3 = 0.0;
+      unit_dev_deriv3(yi, iyp[i], mu, dev_i, dd1, dd2, dd3);
+      const std::size_t ii = static_cast<std::size_t>(i);
+      dev_cache[ii] = dev_i;
+      wc_cache[ii] = wi * 0.5 * (dd2 * dmu * dmu + dd1 * d2mu);
+      wdc_cache[ii] = wi * 0.5 * (dd3 * dmu * dmu * dmu + 3.0 * dd2 * dmu * d2mu +
+                                  dd1 * d3mu);
+      if (!std::isfinite(dev_i) || !std::isfinite(wc_cache[ii]) ||
+          !std::isfinite(wdc_cache[ii])) {
+        invalid = 1;
+        continue;
+      }
       cst += wi * (-0.5 * simplex_fast::LOG_2PI - 1.5 * lyp[i]);
     }
     cst_sum = cst;
@@ -2613,7 +2884,7 @@ Rcpp::List simplex_reml_cpp(
     std::vector<double> nll_local(static_cast<std::size_t>(threads), 0.0);
     std::vector<double> nll_comp(static_cast<std::size_t>(threads), 0.0);
     std::vector<std::vector<double>> glik_local(static_cast<std::size_t>(threads));
-    std::vector<std::vector<double>> ibb_local(static_cast<std::size_t>(threads));
+    std::vector<std::vector<double>> jbb_local(static_cast<std::size_t>(threads));
     int invalid = 0;
 
 #ifdef _OPENMP
@@ -2626,7 +2897,7 @@ Rcpp::List simplex_reml_cpp(
 #endif
       double ln = 0.0, lc = 0.0;
       std::vector<double> gl(q, 0.0);
-      std::vector<double> ibb(p * p, 0.0);
+      std::vector<double> jbb(p * p, 0.0);
 
 #ifdef _OPENMP
       #pragma omp for schedule(static)
@@ -2658,13 +2929,14 @@ Rcpp::List simplex_reml_cpp(
         const double ws = wi * score_phi;
         for (uword k = 0; k < q; ++k) gl[k] -= ws * Zp[k * n + i];
 
-        const double w1_i = a1_cache[static_cast<std::size_t>(i)] * inv_phi;
-        const double w_tot_i = w1_i + a2_cache[static_cast<std::size_t>(i)];
-        w1_dpop[static_cast<std::size_t>(i)] = w1_i * dphi_over_phi;
+        // Row weight of J_bb is w c / phi; d(1/phi)/d eta_phi = -dphi_over_phi / phi.
+        inv_phi_cache[static_cast<std::size_t>(i)] = inv_phi;
+        const double w_tot_i = wc_cache[static_cast<std::size_t>(i)] * inv_phi;
+        w1_dpop[static_cast<std::size_t>(i)] = w_tot_i * dphi_over_phi;
 
         for (uword j = 0; j < p; ++j) {
           const double w_xj = w_tot_i * Xp[j * n + i];
-          double* row_j = ibb.data() + j * p;
+          double* row_j = jbb.data() + j * p;
           for (uword k = j; k < p; ++k) row_j[k] += w_xj * Xp[k * n + i];
         }
       }
@@ -2673,7 +2945,7 @@ Rcpp::List simplex_reml_cpp(
       nll_local[utid] = ln;
       nll_comp[utid] = lc;
       glik_local[utid] = std::move(gl);
-      ibb_local[utid] = std::move(ibb);
+      jbb_local[utid] = std::move(jbb);
     }
 
     if (invalid != 0) return fail_g();
@@ -2691,28 +2963,34 @@ Rcpp::List simplex_reml_cpp(
       for (uword k = 0; k < q; ++k) grad_g[k] += glik_local[t][k];
     }
 
-    double logdet_Ibb = 0.0;
+    double logdet_Jbb = 0.0;
     if (p > 0) {
-      mat Ibb(p, p, arma::fill::zeros);
-      for (std::size_t t = 0; t < ibb_local.size(); ++t) {
-        if (ibb_local[t].empty()) continue;
+      mat Jbb(p, p, arma::fill::zeros);
+      for (std::size_t t = 0; t < jbb_local.size(); ++t) {
+        if (jbb_local[t].empty()) continue;
         for (uword j = 0; j < p; ++j) {
-          for (uword k = j; k < p; ++k) Ibb(j, k) += ibb_local[t][j * p + k];
+          for (uword k = j; k < p; ++k) Jbb(j, k) += jbb_local[t][j * p + k];
         }
       }
       for (uword j = 0; j < p; ++j) {
-        for (uword k = j + 1; k < p; ++k) Ibb(k, j) = Ibb(j, k);
+        for (uword k = j + 1; k < p; ++k) Jbb(k, j) = Jbb(j, k);
       }
 
+      // l_R is undefined where J_bb is not positive definite: such a point is
+      // rejected (the line search backtracks), never replaced by I_bb.
       mat R;
-      if (!arma::chol(R, Ibb)) return fail_g();
-      for (uword j = 0; j < p; ++j) logdet_Ibb += 2.0 * std::log(R(j, j));
+      if (!arma::chol(R, Jbb)) {
+        jbb_not_pd = true;
+        return fail_g();
+      }
+      for (uword j = 0; j < p; ++j) logdet_Jbb += 2.0 * std::log(R(j, j));
       mat Rinv;
       if (!arma::inv(Rinv, arma::trimatu(R))) return fail_g();
       const mat Iinv = Rinv * Rinv.t();
       const double* Ip = Iinv.memptr();
 
       std::vector<std::vector<double>> gpen_local(static_cast<std::size_t>(threads));
+      std::vector<std::vector<double>> gbeta_local(static_cast<std::size_t>(threads));
 #ifdef _OPENMP
       #pragma omp parallel num_threads(threads) if(threads > 1)
 #endif
@@ -2722,6 +3000,7 @@ Rcpp::List simplex_reml_cpp(
         tid = omp_get_thread_num();
 #endif
         std::vector<double> gpen(q, 0.0);
+        std::vector<double> gbeta(p, 0.0);
 #ifdef _OPENMP
         #pragma omp for schedule(static)
 #endif
@@ -2735,19 +3014,30 @@ Rcpp::List simplex_reml_cpp(
             }
             quad += xij * s;
           }
-          const double coeff = -0.5 * w1_dpop[static_cast<std::size_t>(i)] * quad;
+          const std::size_t ii = static_cast<std::size_t>(i);
+          const double coeff = -0.5 * w1_dpop[ii] * quad;
           for (uword k = 0; k < q; ++k) gpen[k] += coeff * Zp[k * n + i];
+          // d log det J_bb / d beta = sum_i (w_i / phi_i)(d c_i / d eta_mu) h_i x_i.
+          const double cb = wdc_cache[ii] * inv_phi_cache[ii] * quad;
+          for (uword j = 0; j < p; ++j) gbeta[j] += cb * Xp[j * n + i];
         }
         gpen_local[static_cast<std::size_t>(tid)] = std::move(gpen);
+        gbeta_local[static_cast<std::size_t>(tid)] = std::move(gbeta);
       }
 
       for (std::size_t t = 0; t < gpen_local.size(); ++t) {
         if (gpen_local[t].empty()) continue;
         for (uword k = 0; k < q; ++k) grad_g[k] += gpen_local[t][k];
       }
+      dlogdet_dbeta.zeros();
+      for (std::size_t t = 0; t < gbeta_local.size(); ++t) {
+        if (gbeta_local[t].empty()) continue;
+        for (uword j = 0; j < p; ++j) dlogdet_dbeta[j] += gbeta_local[t][j];
+      }
+      if (!dlogdet_dbeta.is_finite()) return fail_g();
     }
 
-    const double reml_nll = -cst_sum + nll_part + 0.5 * logdet_Ibb;
+    const double reml_nll = -cst_sum + nll_part + 0.5 * logdet_Jbb;
     if (!std::isfinite(reml_nll) || !grad_g.is_finite()) return fail_g();
     return simplex_fast::EvalResult{reml_nll, std::move(grad_g), true, last_n_sat};
   };
@@ -2758,78 +3048,273 @@ Rcpp::List simplex_reml_cpp(
     Rcpp::stop("Failed to optimize mean parameters during REML initialization.");
   }
 
-  int convergence = 1;
+  int convergence = 0;
   int iter_done = 0;
-  std::string message = "Maximum number of iterations reached.";
+  std::string message = "Converged: no dispersion parameters to estimate.";
   double std_nll = b_res.nll;
   double reml_nll = std::numeric_limits<double>::infinity();
   vec grad_reml(d, arma::fill::zeros);
+  if (p > 0) grad_reml.head(p) = b_res.grad.head(p);
 
-  for (int outer = 0; outer < maxit; ++outer) {
-    Rcpp::checkUserInterrupt();
-    iter_done = outer + 1;
-    const vec theta_prev = theta;
-
-    // 1. Gamma step holding beta fixed.
-    if (!prepare_beta_cache(theta.head(p))) {
-      Rcpp::stop("Non-finite evaluation while updating dispersion parameters in REML.");
+  // Profiled REML objective in gamma: -l(beta_hat(gamma), gamma) +
+  // 0.5 log det J_bb(beta_hat(gamma), gamma), with beta_hat(gamma) the ML
+  // solution at fixed gamma. Its total derivative adds the beta-path term
+  // (d/d beta) * d beta_hat / d gamma, with d beta_hat / d gamma =
+  // -K_bb^{-1} K_bg from the observed Hessian K of -l.
+  vec beta_warm = theta.head(p);
+  double best_val = std::numeric_limits<double>::infinity();
+  // Successful profile evaluations, so that the state found at a given gamma
+  // is reported even if a later re-evaluation from another warm start fails.
+  struct ProfileState {
+    vec gam, beta, grad, score;
+    double nll = 0.0, std_nll = 0.0;
+  };
+  std::vector<ProfileState> states;
+  constexpr std::size_t max_states = 512;
+  auto eval_profile = [&](const vec& gam, vec* beta_out,
+                          double* std_out, vec* score_out) -> simplex_fast::EvalResult {
+    auto fail_p = [&]() {
+      return simplex_fast::EvalResult{
+        std::numeric_limits<double>::infinity(), vec(q, arma::fill::zeros), false, last_n_sat
+      };
+    };
+    vec th(d);
+    if (p > 0) th.head(p) = beta_warm;
+    th.tail(q) = gam;
+    const auto br = optimize_beta(th);
+    if (!br.valid || !std::isfinite(br.nll) || !br.hess.is_finite()) return fail_p();
+    if (!prepare_beta_cache(th.head(p))) return fail_p();
+    auto gr = eval_gamma_reml(gam);
+    if (!gr.valid || !std::isfinite(gr.nll)) return fail_p();
+    vec grad_tot = gr.grad;
+    vec th_grad(d, arma::fill::zeros);
+    if (p > 0) {
+      const mat Kbb = br.hess.submat(0, 0, p - 1, p - 1);
+      const mat Kbg = br.hess.submat(0, p, p - 1, d - 1);
+      mat dbdg;
+      if (!arma::solve(dbdg, Kbb, -Kbg, arma::solve_opts::no_approx) ||
+          !dbdg.is_finite()) {
+        return fail_p();
+      }
+      const vec dbeta = br.grad.head(p) + 0.5 * dlogdet_dbeta;
+      grad_tot += dbdg.t() * dbeta;
+      if (score_out) *score_out = br.grad.head(p);
+      th_grad = br.grad;
     }
-    if (q > 0) {
-      Rcpp::List g_opt = simplex_fast::bfgs_minimize(
-          theta.tail(q), eval_gamma_reml, 150, inner_rel_tol, inner_grad_tol, false);
-      theta.tail(q) = Rcpp::as<vec>(g_opt["par"]);
+    if (!grad_tot.is_finite()) return fail_p();
+    if (gr.nll < best_val) {
+      best_val = gr.nll;
+      if (p > 0) beta_warm = th.head(p);
+    }
+    if (beta_out) *beta_out = th.head(p);
+    if (std_out) *std_out = br.nll;
+    if (states.size() == max_states) states.erase(states.begin());
+    ProfileState st;
+    st.gam = gam;
+    st.beta = th.head(p);
+    st.grad = grad_tot;
+    st.score = (p > 0) ? vec(th_grad.head(p)) : vec();
+    st.nll = gr.nll;
+    st.std_nll = br.nll;
+    states.push_back(std::move(st));
+    return simplex_fast::EvalResult{gr.nll, std::move(grad_tot), true, last_n_sat};
+  };
+
+  vec gamma_hat = theta.tail(q);
+  if (q > 0) {
+    auto objective = [&](const vec& gam) {
+      return eval_profile(gam, nullptr, nullptr, nullptr);
+    };
+    // The restricted likelihood needs a positive definite J_bb at the start.
+    jbb_not_pd = false;
+    if (!objective(gamma_hat).valid) {
+      if (jbb_not_pd) {
+        Rcpp::stop("The observed information of the mean parameters is not positive "
+                   "definite at the starting values; the REML criterion is undefined "
+                   "there. Supply other starting values or use type = \"ML\".");
+      }
+      Rcpp::stop("Non-finite REML objective at the starting values.");
+    }
+    Rcpp::List g_opt = simplex_fast::bfgs_minimize(
+        gamma_hat, objective, maxit, rel_tol, grad_tol, trace);
+    gamma_hat = Rcpp::as<vec>(g_opt["par"]);
+    convergence = Rcpp::as<int>(g_opt["convergence"]);
+    message = Rcpp::as<std::string>(g_opt["message"]);
+    iter_done = Rcpp::as<int>(g_opt["iterations"]);
+
+    // Largest |z_ij| of each column over the rows with positive weight.
+    vec z_max(q, arma::fill::zeros);
+    for (uword j = 0; j < q; ++j) {
+      for (uword i = 0; i < n; ++i) {
+        if (use_weights && !(wp[i] > 0.0)) continue;
+        z_max[j] = std::max(z_max[j], std::abs(Zs(i, j)));
+      }
+      if (!(z_max[j] > 0.0)) z_max[j] = 1.0;
     }
 
-    // 2. Beta step holding gamma fixed.
-    b_res = optimize_beta(theta);
-    if (!b_res.valid || !std::isfinite(b_res.nll)) {
-      Rcpp::stop("Non-finite evaluation while updating mean parameters in REML.");
-    }
-    std_nll = b_res.nll;
+    // Central differences of the analytic profile gradient give the Hessian of
+    // the profiled objective in gamma (q is small). Each step changes eta_phi by
+    // at most 1e-5, relative to its smallest value for the affine links.
+    auto profile_hessian = [&](const vec& gam, mat& Hg) -> bool {
+      Hg.set_size(q, q);
+      double eta_step = 1e-5;
+      if (disp_link != simplex_fast::DISP_LOG) {
+        double lo = std::numeric_limits<double>::infinity();
+        double hi = 0.0;
+        for (uword i = 0; i < n; ++i) {
+          if (use_weights && !(wp[i] > 0.0)) continue;
+          double ep = use_off_phi ? ophi[i] : 0.0;
+          for (uword k = 0; k < q; ++k) ep += Zs(i, k) * gam[k];
+          lo = std::min(lo, std::abs(ep));
+          hi = std::max(hi, std::abs(ep));
+        }
+        eta_step *= std::max(lo, 1e-4 * hi);
+        if (!std::isfinite(eta_step) || !(eta_step > 0.0)) return false;
+      }
+      for (uword j = 0; j < q; ++j) {
+        const double h = eta_step / z_max[j];
+        vec gp = gam, gm = gam;
+        gp[j] += h;
+        gm[j] -= h;
+        const auto rp = eval_profile(gp, nullptr, nullptr, nullptr);
+        const auto rm = eval_profile(gm, nullptr, nullptr, nullptr);
+        if (!rp.valid || !rm.valid) return false;
+        Hg.col(j) = (rp.grad - rm.grad) / (2.0 * h);
+      }
+      Hg = 0.5 * (Hg + Hg.t());
+      return Hg.is_finite();
+    };
 
-    // 3. Evaluate exact REML objective and full gradient at updated (beta, gamma).
-    if (!prepare_beta_cache(theta.head(p))) {
-      Rcpp::stop("Non-finite evaluation while assessing REML convergence.");
+    // Newton refinement on the analytic profile gradient. Skipped when
+    // maxit = 0 so that no iteration is taken.
+    if (maxit > 0) {
+      auto cur = eval_profile(gamma_hat, nullptr, nullptr, nullptr);
+      for (int it = 0; it < 10 && cur.valid; ++it) {
+        Rcpp::checkUserInterrupt();
+        const double g_inf = arma::abs(cur.grad).max();
+        if (g_inf <= 1e-10) break;
+        mat Hg;
+        if (!profile_hessian(gamma_hat, Hg)) break;
+        mat R;
+        if (!arma::chol(R, Hg)) break;
+        const vec dir = -arma::solve(arma::trimatu(R),
+                                     arma::solve(arma::trimatl(R.t()), cur.grad));
+        if (!dir.is_finite()) break;
+        // Accept the (possibly halved) step only if the gradient norm decreases.
+        bool accepted = false;
+        double step = 1.0;
+        for (int ls = 0; ls < 10; ++ls) {
+          const vec g_try = gamma_hat + step * dir;
+          auto cand = eval_profile(g_try, nullptr, nullptr, nullptr);
+          if (cand.valid && arma::abs(cand.grad).max() < g_inf) {
+            gamma_hat = g_try;
+            cur = std::move(cand);
+            accepted = true;
+            break;
+          }
+          step *= 0.5;
+        }
+        if (!accepted) break;
+      }
     }
-    auto g_cur = eval_gamma_reml(theta.tail(q));
-    if (!g_cur.valid || !std::isfinite(g_cur.nll)) {
-      Rcpp::stop("Non-finite REML objective at updated parameters.");
+
+    // Report beta_hat(gamma_hat) and the criteria at gamma_hat. When the inner
+    // solve fails from the current warm start, the state stored when the point
+    // was first evaluated is used; failing that, the last valid state.
+    std::string reason;
+    ProfileState fin_state;
+    vec beta_fin, score_fin;
+    double std_fin = std::numeric_limits<double>::infinity();
+    const auto fin = eval_profile(gamma_hat, &beta_fin, &std_fin, &score_fin);
+    bool fallback_state = false;
+    if (fin.valid && std::isfinite(fin.nll)) {
+      fin_state.gam = gamma_hat;
+      fin_state.beta = beta_fin;
+      fin_state.grad = fin.grad;
+      fin_state.score = score_fin;
+      fin_state.nll = fin.nll;
+      fin_state.std_nll = std_fin;
+    } else {
+      if (states.empty()) {
+        Rcpp::stop("The REML criterion could not be evaluated at any dispersion "
+                   "estimate; use type = \"ML\".");
+      }
+      auto it = std::find_if(states.rbegin(), states.rend(), [&](const ProfileState& st) {
+        return arma::approx_equal(st.gam, gamma_hat, "absdiff", 0.0);
+      });
+      fallback_state = (it == states.rend());
+      fin_state = fallback_state ? states.back() : *it;
     }
-    reml_nll = g_cur.nll;
-    if (p > 0) grad_reml.head(p) = b_res.grad.head(p);
-    if (q > 0) grad_reml.tail(q) = g_cur.grad;
+    if (p > 0) theta.head(p) = fin_state.beta;
+    theta.tail(q) = fin_state.gam;
+    reml_nll = fin_state.nll;
+    std_nll = fin_state.std_nll;
+    if (p > 0) grad_reml.head(p) = fin_state.score;
+    grad_reml.tail(q) = fin_state.grad;
 
-    const double ginf = arma::abs(grad_reml).max();
-    const double step_inf = arma::abs(theta - theta_prev).max();
-    const double scale = 1.0 + arma::abs(theta).max();
-
-    if (trace) {
-      Rcpp::Rcout << "reml_outer=" << iter_done
-                  << std::setprecision(15)
-                  << " reml_nll=" << reml_nll
-                  << " std_nll=" << std_nll
-                  << std::setprecision(6)
-                  << " grad_inf=" << ginf
-                  << " step=" << (step_inf / scale) << '\n';
+    // Final status from the returned point: the dispersion block uses the
+    // Hessian of the profiled criterion, the mean block the observed
+    // information -d2l/dbeta2, each with the rule of converged_at().
+    const double g_gamma = arma::abs(fin_state.grad).max();
+    mat Hg;
+    const bool have_Hg = profile_hessian(fin_state.gam, Hg);
+    const double dec_gamma = have_Hg
+        ? simplex_fast::spd_newton_decrement(fin_state.grad, Hg)
+        : std::numeric_limits<double>::quiet_NaN();
+    double g_beta = 0.0;
+    double dec_beta = 0.0;
+    if (p > 0) {
+      g_beta = arma::abs(fin_state.score).max();
+      const auto hk = simplex_fast::eval_fast(
+          theta, y, X_ref, Z_ref, use_row_major, off_mu, off_phi, log_yv, inv_yv,
+          mean_link, n_threads, true, true, false, disp_link, weights);
+      ++fn_evals;
+      ++grad_evals;
+      dec_beta = hk.valid
+          ? simplex_fast::spd_newton_decrement(
+                fin_state.score, hk.hess.submat(0, 0, p - 1, p - 1))
+          : std::numeric_limits<double>::quiet_NaN();
     }
-
-    if (ginf <= grad_tol) {
+    const double g_fin = arma::abs(grad_reml % sc).max();
+    const bool ok = !fallback_state &&
+        simplex_fast::converged_at(g_gamma, dec_gamma, grad_tol) &&
+        simplex_fast::converged_at(g_beta, dec_beta, grad_tol);
+    if (ok) {
       convergence = 0;
-      message = "Converged: REML gradient tolerance satisfied.";
-      break;
+      reason = "the REML criterion is stationary at the dispersion estimate";
+    } else {
+      convergence = (convergence == 1) ? 1 : 2;
+      if (fallback_state) {
+        reason = "The REML criterion could not be re-evaluated at the final "
+                 "dispersion estimate; the last valid iterate is returned";
+      } else if (convergence == 1) {
+        reason = "Maximum number of iterations reached";
+      } else {
+        reason = "No stationary point of the REML criterion was found; it can be "
+                 "unbounded where the information of the mean coefficients is singular";
+      }
     }
-    if (step_inf <= std::max(rel_tol, 1e-9) * scale && ginf <= std::sqrt(grad_tol)) {
-      convergence = 0;
-      message = "Converged: relative parameter tolerance satisfied.";
-      break;
+    message = simplex_fast::status_message(convergence, reason, g_fin, dec_gamma, have_Hg);
+  } else {
+    reml_nll = b_res.nll;
+    if (p > 0) {
+      if (!prepare_beta_cache(theta.head(p))) {
+        Rcpp::stop("Non-finite evaluation while assessing the REML objective.");
+      }
+      const auto gr = eval_gamma_reml(vec());
+      if (!gr.valid) Rcpp::stop("Non-finite REML objective at the mean estimate.");
+      reml_nll = gr.nll;
     }
   }
 
+  // log det J_bb of the original columns is 2 sum(log sx) above the scaled one.
+  const double log_sx = arma::accu(arma::log(sx));
   return List::create(
-    Named("par") = theta,
+    Named("par") = vec(theta / sc),
     Named("value") = std_nll,
-    Named("reml_value") = reml_nll,
-    Named("gradient") = grad_reml,
+    Named("reml_value") = reml_nll + log_sx,
+    Named("gradient") = vec(grad_reml % sc),
+    Named("max_scaled_gradient") = (d > 0) ? arma::abs(grad_reml).max() : 0.0,
     Named("convergence") = convergence,
     Named("message") = message,
     Named("iterations") = iter_done,
@@ -2873,7 +3358,7 @@ Rcpp::List simplex_boundary_logit_cpp(
 
   const vec off0 = off0_.isNotNull() ? Rcpp::as<vec>(off0_.get()) : vec();
   const vec off1 = off1_.isNotNull() ? Rcpp::as<vec>(off1_.get()) : vec();
-  const vec weights = weights_.isNotNull() ? Rcpp::as<vec>(weights_.get()) : vec();
+  vec weights = weights_.isNotNull() ? Rcpp::as<vec>(weights_.get()) : vec();
   if (has_zero && off0.n_elem != 0 && off0.n_elem != n) {
     Rcpp::stop("Length of 'off0' does not match 'y_cat'.");
   }
@@ -2881,6 +3366,20 @@ Rcpp::List simplex_boundary_logit_cpp(
     Rcpp::stop("Length of 'off1' does not match 'y_cat'.");
   }
   simplex_fast::validate_weights(weights, n);
+
+  // Iterate with unit-RMS columns and positive weights of mean one, so that the
+  // iterations do not depend on the units of the covariates or of the weights.
+  double w_scale = 1.0;
+  if (weights.n_elem == n && n > 0) {
+    w_scale = arma::accu(weights) /
+        static_cast<double>(arma::accu(weights > 0.0));
+    weights /= w_scale;
+  }
+  vec sc(d, arma::fill::ones);
+  if (has_zero) sc.head(p0) = simplex_fast::column_rms(X0, weights);
+  if (has_one) sc.tail(p1) = simplex_fast::column_rms(X1, weights);
+  const mat X0s = has_zero ? simplex_fast::scale_columns(X0, sc.head(p0)) : mat();
+  const mat X1s = has_one ? simplex_fast::scale_columns(X1, sc.tail(p1)) : mat();
 
   const int* ycp = y_cat.memptr();
   for (uword i = 0; i < n; ++i) {
@@ -2892,8 +3391,8 @@ Rcpp::List simplex_boundary_logit_cpp(
   const bool use_off0 = has_zero && (off0.n_elem == n);
   const bool use_off1 = has_one && (off1.n_elem == n);
   const bool use_weights = (weights.n_elem == n);
-  const double* X0p = has_zero ? X0.memptr() : nullptr;
-  const double* X1p = has_one ? X1.memptr() : nullptr;
+  const double* X0p = has_zero ? X0s.memptr() : nullptr;
+  const double* X1p = has_one ? X1s.memptr() : nullptr;
   const double* o0p = use_off0 ? off0.memptr() : nullptr;
   const double* o1p = use_off1 ? off1.memptr() : nullptr;
   const double* wp = use_weights ? weights.memptr() : nullptr;
@@ -3028,9 +3527,9 @@ Rcpp::List simplex_boundary_logit_cpp(
     iter_done = iter + 1;
 
     const double ginf = arma::abs(cur.grad).max();
-    if (ginf <= tol) {
+    if (ginf <= tol && simplex_fast::converged_at(
+            ginf, simplex_fast::spd_newton_decrement(cur.grad, cur.hess), tol)) {
       convergence = 0;
-      message = "Converged: gradient tolerance satisfied.";
       break;
     }
 
@@ -3060,6 +3559,10 @@ Rcpp::List simplex_boundary_logit_cpp(
         ridge *= 10.0;
       }
     }
+    if (have_dir && -slope <= tol * tol) {
+      convergence = 0;
+      break;
+    }
     if (!have_dir) {
       dir = -cur.grad;
       slope = -(gnorm * gnorm);
@@ -3084,13 +3587,7 @@ Rcpp::List simplex_boundary_logit_cpp(
     }
 
     if (!accepted) {
-      if (ginf <= std::sqrt(tol)) {
-        convergence = 0;
-        message = "Converged: objective stationary (line search reached its floor).";
-      } else {
-        convergence = 2;
-        message = "Line search failed to find a sufficient decrease.";
-      }
+      convergence = 2;
       break;
     }
 
@@ -3098,16 +3595,31 @@ Rcpp::List simplex_boundary_logit_cpp(
     theta += step * dir;
     cur = std::move(cand);
 
-    if (arma::abs(cur.grad).max() <= tol) {
+    if (rel_ch <= 1e-13 && simplex_fast::converged_at(
+            arma::abs(cur.grad).max(),
+            simplex_fast::spd_newton_decrement(cur.grad, cur.hess), tol)) {
       convergence = 0;
-      message = "Converged: gradient tolerance satisfied.";
       break;
     }
-    if (rel_ch <= 1e-13 && arma::abs(cur.grad).max() <= std::sqrt(tol)) {
+  }
+
+  // Final status from the returned point with the rule of converged_at().
+  {
+    const double ginf = arma::abs(cur.grad).max();
+    const double dec = simplex_fast::spd_newton_decrement(cur.grad, cur.hess);
+    std::string reason;
+    if (simplex_fast::converged_at(ginf, dec, tol)) {
       convergence = 0;
-      message = "Converged: relative objective tolerance satisfied.";
-      break;
+      reason = std::isfinite(dec) ? "Newton decrement <= tolerance"
+                                  : "max |gradient| of the scaled problem <= tolerance";
+    } else if (convergence != 1) {
+      convergence = 2;
+      reason = "The optimizer stopped at a point that is not stationary";
+    } else {
+      reason = "Maximum number of iterations reached";
     }
+    message = simplex_fast::status_message(
+        convergence, reason, w_scale * arma::abs(cur.grad % sc).max(), dec, true);
   }
 
   Rcpp::NumericVector pi0(n, 0.0), pi1(n, 0.0), eta0(n, 0.0), eta1(n, 0.0);
@@ -3147,10 +3659,10 @@ Rcpp::List simplex_boundary_logit_cpp(
   }
 
   return List::create(
-    Named("par") = theta,
-    Named("value") = cur.nll,
-    Named("gradient") = cur.grad,
-    Named("hessian") = cur.hess,
+    Named("par") = vec(theta / sc),
+    Named("value") = w_scale * cur.nll,
+    Named("gradient") = vec(w_scale * (cur.grad % sc)),
+    Named("hessian") = mat(w_scale * (cur.hess % (sc * sc.t()))),
     Named("pi0") = pi0,
     Named("pi1") = pi1,
     Named("eta0") = eta0,

@@ -2,9 +2,9 @@
 // Native C++17 / OpenMP longitudinal score-based simplex GEE backend
 // (Song & Tan, 2000; Song, Qiu & Tan, 2004; Zhang, Qiu & Shi, 2016).
 //
-// Supports independence (1), exchangeable (2), AR(1) (3), and continuous-time
-// AR(1) (4) working correlation structures, all five mean links, all three
-// dispersion links, offsets, and observation/cluster weights.
+// Supports independence (1), exchangeable (2), AR(1) in integer time lags (3),
+// and continuous-time AR(1) (4) working correlation structures, all mean links,
+// all three dispersion links, offsets, and observation weights.
 
 // [[Rcpp::depends(RcppArmadillo)]]
 
@@ -59,8 +59,10 @@ inline uword max_cluster_size(const uvec& starts) noexcept {
   return m;
 }
 
-// Solve SPD linear system A x = rhs via Cholesky with safe ridge fallback.
-inline bool solve_spd_ridge(const mat& A, const vec& rhs, vec& x) {
+// Solve SPD linear system A x = rhs via Cholesky; if A is not numerically
+// positive definite, retry with ridge 1e-10, ..., 1e3 and report it in `ridge`.
+inline bool solve_spd_ridge(const mat& A, const vec& rhs, vec& x, double& ridge) {
+  ridge = 0.0;
   mat R;
   if (arma::chol(R, A)) {
     vec tmp;
@@ -70,32 +72,49 @@ inline bool solve_spd_ridge(const mat& A, const vec& rhs, vec& x) {
       return true;
     }
   }
-  double ridge = 1e-10;
+  double rdg = 1e-10;
   for (int t = 0; t < 14; ++t) {
     mat Ar = A;
-    Ar.diag() += ridge;
+    Ar.diag() += rdg;
     if (arma::chol(R, Ar)) {
       vec tmp;
       if (arma::solve(tmp, arma::trimatl(R.t()), rhs, arma::solve_opts::no_approx) &&
           arma::solve(x, arma::trimatu(R), tmp, arma::solve_opts::no_approx) &&
           x.is_finite()) {
+        ridge = rdg;
         return true;
       }
     }
-    ridge *= 10.0;
+    rdg *= 10.0;
   }
   return false;
 }
 
+// Working correlation state. Exc: corr = alpha. AR1 and CAR1:
+// corr(lag) = sign^lag * exp(-rate * lag), with rate = -log|alpha| per time unit
+// (infinite at alpha = 0), so that R_i does not lose precision near |alpha| = 1
+// or when alpha underflows. boundary: -1 lower limit, 1 upper limit, 0 interior.
+struct WorkCorr {
+  double alpha = 0.0;
+  double rate = std::numeric_limits<double>::infinity();
+  bool negative = false;
+  int boundary = 0;
+
+  // Correlation at a positive lag; the sign matters only for integer lags.
+  double at(const double lag) const noexcept {
+    const double c = std::exp(-rate * lag);
+    return (negative && std::fmod(lag, 2.0) == 1.0) ? -c : c;
+  }
+};
+
 // Apply R_i(alpha)^{-1} to a matrix B (nj x ncols), writing result into Y.
-// Closed-form O(nj * ncols) for Ind, Exc, and AR1; Cholesky with safe ridge
-// fallback for CAR1.
+// All structures have closed forms; AR1 and CAR1 need increasing times.
 inline void apply_Rinv(
     const mat& B,
     mat& Y,
     const uword nj,
     const int corr_id,
-    const double alpha,
+    const WorkCorr& wc,
     const double* t_cluster) {
 
   const uword ncols = B.n_cols;
@@ -107,8 +126,8 @@ inline void apply_Rinv(
   Y.set_size(nj, ncols);
 
   if (corr_id == CORR_EXC) {
-    const double c1 = 1.0 / (1.0 - alpha);
-    const double c2 = alpha / (1.0 + static_cast<double>(nj - 1) * alpha);
+    const double c1 = 1.0 / (1.0 - wc.alpha);
+    const double c2 = wc.alpha / (1.0 + static_cast<double>(nj - 1) * wc.alpha);
     for (uword col = 0; col < ncols; ++col) {
       const double* bp = B.colptr(col);
       double* yp = Y.colptr(col);
@@ -120,57 +139,26 @@ inline void apply_Rinv(
     return;
   }
 
-  if (corr_id == CORR_AR1) {
-    const double inv_den = 1.0 / (1.0 - alpha * alpha);
-    const double a_end = inv_den;
-    const double a_mid = (1.0 + alpha * alpha) * inv_den;
-    const double a_off = -alpha * inv_den;
-    for (uword col = 0; col < ncols; ++col) {
-      const double* bp = B.colptr(col);
-      double* yp = Y.colptr(col);
-      yp[0] = a_end * bp[0] + a_off * bp[1];
-      for (uword j = 1; j + 1 < nj; ++j) {
-        yp[j] = a_off * bp[j - 1] + a_mid * bp[j] + a_off * bp[j + 1];
-      }
-      yp[nj - 1] = a_off * bp[nj - 2] + a_end * bp[nj - 1];
+  // AR1 and CAR1 are Markov, so R^{-1} is tridiagonal with c_j the correlation
+  // of consecutive visits; expm1 keeps 1 - c_j^2 accurate for short gaps.
+  std::vector<double> off(nj - 1), dg(nj, 1.0);
+  for (uword j = 0; j + 1 < nj; ++j) {
+    const double gap = t_cluster[j + 1] - t_cluster[j];
+    const double c = wc.at(gap);
+    const double inv_den = -1.0 / std::expm1(-2.0 * wc.rate * gap);
+    off[j] = -c * inv_den;
+    dg[j] += c * c * inv_den;
+    dg[j + 1] += c * c * inv_den;
+  }
+  for (uword col = 0; col < ncols; ++col) {
+    const double* bp = B.colptr(col);
+    double* yp = Y.colptr(col);
+    for (uword j = 0; j < nj; ++j) {
+      double v = dg[j] * bp[j];
+      if (j > 0) v += off[j - 1] * bp[j - 1];
+      if (j + 1 < nj) v += off[j] * bp[j + 1];
+      yp[j] = v;
     }
-    return;
-  }
-
-  // CORR_CAR1: R_{jk} = alpha^{|t_j - t_k|} with Cholesky solve and ridge guard.
-  const double a_clamped = std::min(1.0 - 1e-5, std::max(1e-5, alpha));
-  const double log_a = std::log(a_clamped);
-  mat R(nj, nj);
-  for (uword j = 0; j < nj; ++j) {
-    R(j, j) = 1.0;
-    for (uword k = j + 1; k < nj; ++k) {
-      const double val = std::exp(log_a * std::abs(t_cluster[j] - t_cluster[k]));
-      R(j, k) = val;
-      R(k, j) = val;
-    }
-  }
-
-  mat U;
-  bool chol_ok = arma::chol(U, R);
-  if (!chol_ok) {
-    double eps = 1e-8;
-    for (int t = 0; t < 10 && !chol_ok; ++t) {
-      mat Rreg = R;
-      Rreg.diag() += eps;
-      chol_ok = arma::chol(U, Rreg);
-      eps *= 10.0;
-    }
-  }
-  if (!chol_ok) {
-    Y = B;
-    return;
-  }
-
-  mat tmp;
-  if (!arma::solve(tmp, arma::trimatl(U.t()), B, arma::solve_opts::no_approx) ||
-      !arma::solve(Y, arma::trimatu(U), tmp, arma::solve_opts::no_approx) ||
-      !Y.is_finite()) {
-    Y = B;
   }
 }
 
@@ -182,7 +170,7 @@ struct MarginalState {
   vec dev;
   vec r0;          // unweighted standardized score residuals (unit variance)
   vec dmu_sqrtI;   // dmu/deta * sqrt(I_mu)
-  vec score_phi;   // dl/deta_phi
+  vec score_phi;   // dispersion estimating function at dev_scale * dev
   vec fisher_phi;  // E[-d2l/deta_phi^2]
   vec loglik_i;    // per-observation marginal log-density
   bool valid = false;
@@ -200,6 +188,7 @@ inline MarginalState evaluate_marginal(
     const vec& off_phi,
     const int mean_link,
     const int disp_link,
+    const double dev_scale,
     const int n_threads) {
 
   const uword N = y.n_elem;
@@ -285,8 +274,8 @@ inline MarginalState evaluate_marginal(
     const double sqrt_I = std::sqrt(I_mu);
 
     double s_phi = 0.0, neg_d2_phi = 0.0, f_phi = 0.0;
-    disp_score_hess(dev, inv_phi, dphi_over_phi, dphi, d2phi, disp_link,
-                    s_phi, neg_d2_phi, f_phi);
+    disp_score_hess(dev_scale * dev, inv_phi, dphi_over_phi, dphi, d2phi,
+                    disp_link, s_phi, neg_d2_phi, f_phi);
     const double ll_i = -0.5 * (LOG_2PI + log_phi) - 1.5 * lyp[i] - 0.5 * dev * inv_phi;
 
     if (!std::isfinite(s_mu) || !(sqrt_I > 0.0) || !std::isfinite(sqrt_I) ||
@@ -311,127 +300,316 @@ inline MarginalState evaluate_marginal(
   return st;
 }
 
-// Estimate working correlation parameter alpha from standardized score residuals.
-inline double estimate_alpha(
+// Distinct within-cluster lags of the AR1 and CAR1 structures with the summed
+// pair weights w_jk = sqrt(w_j w_k). Integer times map a lag to its slot through
+// a dense table; other times store the slot of every pair.
+struct LagTable {
+  std::vector<double> lag;       // distinct lags, increasing
+  std::vector<double> sw;        // sum of w_jk at each lag
+  std::vector<uword> slot;       // dense: lag / unit -> slot; else pair -> slot
+  std::vector<uword> pair_from;  // first pair of each cluster (non-dense)
+  bool dense = false;
+  double unit = 1.0;             // greatest common divisor of integer lags
+  double gap_med = 1.0;          // median gap between consecutive visits
+  bool has_odd = false;          // odd integer lags identify the sign of alpha
+};
+
+inline bool is_whole(const double v) noexcept {
+  return std::abs(v) < 4503599627370496.0 && std::floor(v) == v;
+}
+
+inline LagTable build_lags(const uvec& starts, const vec& time, const vec& weights) {
+  LagTable L;
+  const uword M = starts.n_elem - 1;
+  const uword N = time.n_elem;
+  const double* tp = time.memptr();
+  const double* wp = (weights.n_elem == N) ? weights.memptr() : nullptr;
+
+  std::vector<double> gaps;
+  gaps.reserve(N);
+  bool whole = true;
+  double span = 0.0, g = 0.0;
+  for (uword i = 0; i < M; ++i) {
+    for (uword j = starts[i]; j + 1 < starts[i + 1]; ++j) {
+      const double d = tp[j + 1] - tp[j];
+      gaps.push_back(d);
+      whole = whole && is_whole(tp[j]) && is_whole(tp[j + 1]);
+      // Euclid's algorithm on whole numbers held in doubles.
+      double b = d;
+      while (whole && b > 0.0) {
+        const double r = std::fmod(g, b);
+        g = b;
+        b = r;
+      }
+    }
+    span = std::max(span, tp[starts[i + 1] - 1] - tp[starts[i]]);
+  }
+  if (gaps.empty()) return L;
+  auto mid = gaps.begin() + static_cast<std::ptrdiff_t>(gaps.size() / 2);
+  std::nth_element(gaps.begin(), mid, gaps.end());
+  L.gap_med = *mid;
+
+  L.dense = whole && span / g <= 1e6;
+  if (L.dense) {
+    L.unit = g;
+    const uword n_slot = static_cast<uword>(span / g) + 1;
+    std::vector<double> sw(n_slot, 0.0);
+    for (uword i = 0; i < M; ++i) {
+      for (uword j = starts[i]; j < starts[i + 1]; ++j) {
+        for (uword k = j + 1; k < starts[i + 1]; ++k) {
+          sw[static_cast<uword>((tp[k] - tp[j]) / g)] +=
+              wp ? std::sqrt(wp[j] * wp[k]) : 1.0;
+        }
+      }
+    }
+    L.slot.assign(n_slot, 0);
+    for (uword s = 1; s < n_slot; ++s) {
+      if (!(sw[s] > 0.0)) continue;
+      L.slot[s] = L.lag.size();
+      L.lag.push_back(static_cast<double>(s) * g);
+      L.sw.push_back(sw[s]);
+    }
+  } else {
+    std::vector<double> all;
+    for (uword i = 0; i < M; ++i) {
+      L.pair_from.push_back(all.size());
+      for (uword j = starts[i]; j < starts[i + 1]; ++j) {
+        for (uword k = j + 1; k < starts[i + 1]; ++k) all.push_back(tp[k] - tp[j]);
+      }
+    }
+    L.lag = all;
+    std::sort(L.lag.begin(), L.lag.end());
+    L.lag.erase(std::unique(L.lag.begin(), L.lag.end()), L.lag.end());
+    L.sw.assign(L.lag.size(), 0.0);
+    L.slot.resize(all.size());
+    for (uword i = 0; i < M; ++i) {
+      uword h = L.pair_from[i];
+      for (uword j = starts[i]; j < starts[i + 1]; ++j) {
+        for (uword k = j + 1; k < starts[i + 1]; ++k, ++h) {
+          L.slot[h] = static_cast<uword>(
+              std::lower_bound(L.lag.begin(), L.lag.end(), all[h]) - L.lag.begin());
+          L.sw[L.slot[h]] += wp ? std::sqrt(wp[j] * wp[k]) : 1.0;
+        }
+      }
+    }
+  }
+  for (const double l : L.lag) {
+    if (whole && std::fmod(l, 2.0) == 1.0) L.has_odd = true;
+  }
+  return L;
+}
+
+// Sum of w_jk r_j r_k at each distinct lag.
+inline std::vector<double> lag_products(
+    const LagTable& L, const vec& r0, const uvec& starts, const vec& time,
+    const vec& weights, const int n_threads) {
+  const uword M = starts.n_elem - 1;
+  const uword N = r0.n_elem;
+  const uword* sp = starts.memptr();
+  const double* tp = time.memptr();
+  vec a = r0;
+  if (weights.n_elem == N) a %= arma::sqrt(weights);
+  // sqrt(w_j w_k) r_j r_k = (sqrt(w_j) r_j) (sqrt(w_k) r_k)
+  const double* ap = a.memptr();
+  const int threads = resolve_threads(n_threads, static_cast<std::size_t>(M), 16);
+  std::vector<std::vector<double>> loc(static_cast<std::size_t>(threads));
+#ifdef _OPENMP
+  #pragma omp parallel num_threads(threads) if(threads > 1)
+#endif
+  {
+    int tid = 0;
+#ifdef _OPENMP
+    tid = omp_get_thread_num();
+#endif
+    std::vector<double> c(L.lag.size(), 0.0);
+#ifdef _OPENMP
+    #pragma omp for schedule(static)
+#endif
+    for (uword i = 0; i < M; ++i) {
+      uword h = L.dense ? 0 : L.pair_from[i];
+      for (uword j = sp[i]; j < sp[i + 1]; ++j) {
+        for (uword k = j + 1; k < sp[i + 1]; ++k, ++h) {
+          const uword s = L.dense
+              ? L.slot[static_cast<uword>((tp[k] - tp[j]) / L.unit)] : L.slot[h];
+          c[s] += ap[j] * ap[k];
+        }
+      }
+    }
+    loc[static_cast<std::size_t>(tid)] = std::move(c);
+  }
+  std::vector<double> out(L.lag.size(), 0.0);
+  for (const auto& c : loc) {
+    for (std::size_t s = 0; s < c.size(); ++s) out[s] += c[s];
+  }
+  return out;
+}
+
+// f(x) = sum_l {W_l c^2 - 2 C_l c}, c = exp(-l e^x), and its derivatives in
+// x = log(rate). Up to a constant, f is sum w_jk (r_j r_k - corr_jk)^2.
+inline void lag_objective(
+    const LagTable& L, const std::vector<double>& C, const double x,
+    double& f, double& f1, double& f2) {
+  const double rate = std::exp(x);
+  f = f1 = f2 = 0.0;
+  for (std::size_t s = 0; s < C.size(); ++s) {
+    const double u = rate * L.lag[s];
+    const double c = std::exp(-u);
+    const double wc = L.sw[s] * c;
+    f += c * (wc - 2.0 * C[s]);
+    const double du = -2.0 * c * (wc - C[s]);
+    f1 += u * du;
+    f2 += u * du + u * u * c * (4.0 * wc - 2.0 * C[s]);
+  }
+}
+
+// Global minimum of f over rates with correlation at the longest lag below
+// exp(-1e-4). In x = log(rate) every term is a shift of one smooth function, so
+// a grid step of 0.2 separates the minima whatever the time unit; each sign
+// change of f' is then refined by safeguarded Newton.
+inline void search_rate(
+    const LagTable& L, const std::vector<double>& C, const int n_threads,
+    double& f_best, double& rate_best, bool& upper) {
+  constexpr double STEP = 0.2;
+  const double x_lo = std::log(1e-4 / L.lag.back());
+  const double x_hi = std::log(37.0 / L.lag.front());
+  const int n_grid = static_cast<int>(std::ceil((x_hi - x_lo) / STEP)) + 1;
+  std::vector<double> f(static_cast<std::size_t>(n_grid));
+  std::vector<double> f1(static_cast<std::size_t>(n_grid));
+  const int threads = resolve_threads(
+      n_threads, static_cast<std::size_t>(n_grid) * C.size(), 16384);
+#ifdef _OPENMP
+  #pragma omp parallel for num_threads(threads) schedule(static) if(threads > 1)
+#endif
+  for (int g = 0; g < n_grid; ++g) {
+    double h = 0.0;
+    lag_objective(L, C, x_lo + STEP * g, f[static_cast<std::size_t>(g)],
+                  f1[static_cast<std::size_t>(g)], h);
+  }
+
+  // alpha = 0 (f = 0) and the upper limit are the boundary candidates.
+  f_best = 0.0;
+  rate_best = std::numeric_limits<double>::infinity();
+  upper = false;
+  if (f[0] < f_best) {
+    f_best = f[0];
+    rate_best = std::exp(x_lo);
+    upper = true;
+  }
+  for (std::size_t g = 0; g + 1 < f.size(); ++g) {
+    if (!(f1[g] < 0.0 && f1[g + 1] >= 0.0)) continue;
+    double lo = x_lo + STEP * static_cast<double>(g);
+    double hi = lo + STEP;
+    double x = 0.5 * (lo + hi);
+    double fx = 0.0, g1 = 0.0, g2 = 0.0;
+    for (int it = 0; it < 100; ++it) {
+      lag_objective(L, C, x, fx, g1, g2);
+      if (g1 == 0.0) break;
+      if (g1 < 0.0) lo = x; else hi = x;
+      double next = (g2 > 0.0) ? x - g1 / g2 : 0.5 * (lo + hi);
+      if (!(next > lo && next < hi)) next = 0.5 * (lo + hi);
+      const double step = std::abs(next - x);
+      x = next;
+      if (step <= 4.0 * std::numeric_limits<double>::epsilon() * (1.0 + std::abs(x))) break;
+    }
+    lag_objective(L, C, x, fx, g1, g2);
+    if (fx < f_best) {
+      f_best = fx;
+      rate_best = std::exp(x);
+      upper = false;
+    }
+  }
+}
+
+// Working correlation from the standardized score residuals r (E r = 0,
+// Var r = 1): equation (5) of Song, Qiu and Tan (2004) with identity H_i and
+// pair weights w_jk = sqrt(w_j w_k), that is, the minimizer of
+// sum w_jk (r_j r_k - corr_jk)^2 over all within-cluster pairs.
+inline WorkCorr estimate_alpha(
     const vec& r0,
     const uvec& starts,
     const vec& time,
     const vec& weights,
+    const LagTable& lags,
     const int corr_id,
-    const uword p,
     const uword max_nj,
     const int n_threads) {
 
-  if (corr_id == CORR_IND || max_nj < 2) return 0.0;
-
-  const uword M = starts.n_elem - 1;
-  const uword N = r0.n_elem;
-  const bool use_weights = (weights.n_elem == N);
-  const double* r0p = r0.memptr();
-  const uword* sp = starts.memptr();
-  const double* wp = use_weights ? weights.memptr() : nullptr;
+  WorkCorr wc;
+  if (corr_id == CORR_IND || max_nj < 2) return wc;
 
   if (corr_id == CORR_EXC) {
-    double num = 0.0;
-    double den_pairs = 0.0;
-    const int threads = resolve_threads(n_threads, static_cast<std::size_t>(M), 32);
+    // Least squares gives the weighted mean of r_j r_k; running sums visit all
+    // pairs of a cluster in O(n_i).
+    const uword M = starts.n_elem - 1;
+    const bool use_weights = (weights.n_elem == r0.n_elem);
+    const double* r0p = r0.memptr();
+    const double* wp = use_weights ? weights.memptr() : nullptr;
+    const uword* sp = starts.memptr();
+    const int threads = resolve_threads(n_threads, static_cast<std::size_t>(M), 16);
+    double num = 0.0, den = 0.0;
 #ifdef _OPENMP
-    #pragma omp parallel for num_threads(threads) schedule(static) reduction(+:num,den_pairs) if(threads > 1)
+    #pragma omp parallel for num_threads(threads) schedule(static) reduction(+:num,den) if(threads > 1)
 #endif
     for (uword i = 0; i < M; ++i) {
-      const uword a = sp[i];
-      const uword nj = sp[i + 1] - a;
-      if (nj < 2) continue;
-      for (uword j = 0; j < nj; ++j) {
-        const double rj = r0p[a + j];
-        const double wj = use_weights ? wp[a + j] : 1.0;
-        for (uword k = j + 1; k < nj; ++k) {
-          const double wpair = use_weights ? std::sqrt(wj * wp[a + k]) : 1.0;
-          num += wpair * rj * r0p[a + k];
-          den_pairs += wpair;
-        }
+      double ca = 0.0, cs = 0.0;
+      for (uword j = sp[i]; j < sp[i + 1]; ++j) {
+        const double s = use_weights ? std::sqrt(wp[j]) : 1.0;
+        const double a = s * r0p[j];
+        num += a * ca;
+        den += s * cs;
+        ca += a;
+        cs += s;
       }
     }
-    const double raw = num / std::max(1.0, den_pairs - static_cast<double>(p));
-    const double lo = -1.0 / static_cast<double>(max_nj - 1) + 1e-4;
+    if (!(den > 0.0)) return wc;
+    // R_i is positive definite for -1/(max n_i - 1) < alpha < 1.
+    const double lo = -(1.0 - 1e-4) / static_cast<double>(max_nj - 1);
     const double hi = 1.0 - 1e-4;
-    return std::min(hi, std::max(lo, raw));
+    const double raw = num / den;
+    wc.alpha = std::min(hi, std::max(lo, raw));
+    wc.boundary = (raw <= lo) ? -1 : (raw >= hi ? 1 : 0);
+    return wc;
   }
 
-  if (corr_id == CORR_AR1) {
-    double num = 0.0;
-    double den_pairs = 0.0;
-    const int threads = resolve_threads(n_threads, static_cast<std::size_t>(M), 32);
-#ifdef _OPENMP
-    #pragma omp parallel for num_threads(threads) schedule(static) reduction(+:num,den_pairs) if(threads > 1)
-#endif
-    for (uword i = 0; i < M; ++i) {
-      const uword a = sp[i];
-      const uword nj = sp[i + 1] - a;
-      if (nj < 2) continue;
-      for (uword j = 0; j + 1 < nj; ++j) {
-        const double wpair = use_weights ? std::sqrt(wp[a + j] * wp[a + j + 1]) : 1.0;
-        num += wpair * r0p[a + j] * r0p[a + j + 1];
-        den_pairs += wpair;
-      }
+  if (lags.lag.empty()) return wc;
+  std::vector<double> C = lag_products(lags, r0, starts, time, weights, n_threads);
+  double f = 0.0;
+  bool upper = false;
+  search_rate(lags, C, n_threads, f, wc.rate, upper);
+  const bool signed_alpha = (corr_id == CORR_AR1) && lags.has_odd;
+  if (signed_alpha) {
+    // alpha < 0: odd lags change sign, so the same search applies to -C_l.
+    for (std::size_t s = 0; s < C.size(); ++s) {
+      if (std::fmod(lags.lag[s], 2.0) == 1.0) C[s] = -C[s];
     }
-    const double raw = num / std::max(1.0, den_pairs - static_cast<double>(p));
-    return std::min(1.0 - 1e-4, std::max(-1.0 + 1e-4, raw));
-  }
-
-  // CORR_CAR1: golden-section search minimizing sum w_pair * (r_j r_k - alpha^|dt|)^2.
-  const double* tp = time.memptr();
-  const int threads = resolve_threads(n_threads, static_cast<std::size_t>(M), 16);
-
-  auto car1_obj = [&](const double a_val) -> double {
-    const double log_a = std::log(a_val);
-    double sse = 0.0;
-#ifdef _OPENMP
-    #pragma omp parallel for num_threads(threads) schedule(static) reduction(+:sse) if(threads > 1)
-#endif
-    for (uword i = 0; i < M; ++i) {
-      const uword a = sp[i];
-      const uword nj = sp[i + 1] - a;
-      if (nj < 2) continue;
-      for (uword j = 0; j < nj; ++j) {
-        const double rj = r0p[a + j];
-        const double tj = tp[a + j];
-        const double wj = use_weights ? wp[a + j] : 1.0;
-        for (uword k = j + 1; k < nj; ++k) {
-          const double dt = std::abs(tj - tp[a + k]);
-          const double wpair = use_weights ? std::sqrt(wj * wp[a + k]) : 1.0;
-          const double diff = rj * r0p[a + k] - std::exp(log_a * dt);
-          sse += wpair * diff * diff;
-        }
-      }
-    }
-    return sse;
-  };
-
-  constexpr double PHI_GR = 0.6180339887498948482;
-  double lo = 1e-5;
-  double hi = 1.0 - 1e-5;
-  double x1 = hi - PHI_GR * (hi - lo);
-  double x2 = lo + PHI_GR * (hi - lo);
-  double f1 = car1_obj(x1);
-  double f2 = car1_obj(x2);
-
-  for (int it = 0; it < 55; ++it) {
-    if (f1 < f2) {
-      hi = x2;
-      x2 = x1;
-      f2 = f1;
-      x1 = hi - PHI_GR * (hi - lo);
-      f1 = car1_obj(x1);
-    } else {
-      lo = x1;
-      x1 = x2;
-      f1 = f2;
-      x2 = lo + PHI_GR * (hi - lo);
-      f2 = car1_obj(x2);
+    double f_neg = 0.0, rate_neg = 0.0;
+    bool upper_neg = false;
+    search_rate(lags, C, n_threads, f_neg, rate_neg, upper_neg);
+    if (f_neg < f) {
+      wc.rate = rate_neg;
+      wc.negative = true;
+      upper = upper_neg;
     }
   }
-  return 0.5 * (lo + hi);
+  if (upper) {
+    wc.boundary = wc.negative ? -1 : 1;
+  } else if (!std::isfinite(wc.rate) && !signed_alpha) {
+    wc.boundary = -1;
+  }
+  wc.alpha = wc.negative ? -std::exp(-wc.rate) : std::exp(-wc.rate);
+  return wc;
+}
+
+// Largest change of the fitted correlation over the shortest, median and
+// longest lags, a criterion that does not depend on the time unit.
+inline double corr_change(
+    const WorkCorr& a, const WorkCorr& b, const LagTable& lags, const int corr_id) {
+  if (corr_id == CORR_EXC || lags.lag.empty()) return std::abs(a.alpha - b.alpha);
+  double d = 0.0;
+  for (const double l : {lags.lag.front(), lags.gap_med, lags.lag.back()}) {
+    d = std::max(d, std::abs(a.at(l) - b.at(l)));
+  }
+  return d;
 }
 
 struct GeeAssembly {
@@ -454,7 +632,7 @@ inline GeeAssembly assemble_gee(
     const vec& time,
     const vec& weights,
     const int corr_id,
-    const double alpha,
+    const WorkCorr& wc,
     const int n_threads,
     const bool need_gamma,
     const bool need_final) {
@@ -469,7 +647,7 @@ inline GeeAssembly assemble_gee(
   const double* Xp = X.memptr();
   const double* Zp = Z.memptr();
   const uword* sp = starts.memptr();
-  const double* tp = (corr_id == CORR_CAR1) ? time.memptr() : nullptr;
+  const double* tp = (time.n_elem == N) ? time.memptr() : nullptr;
   const double* wp = use_weights ? weights.memptr() : nullptr;
   const double* r0p = st.r0.memptr();
   const double* dsip = st.dmu_sqrtI.memptr();
@@ -529,7 +707,7 @@ inline GeeAssembly assemble_gee(
         }
       }
 
-      apply_Rinv(B_mat, Y_mat, nj, corr_id, alpha, tp ? (tp + a) : nullptr);
+      apply_Rinv(B_mat, Y_mat, nj, corr_id, wc, tp ? (tp + a) : nullptr);
 
       const double* yr = Y_mat.colptr(0);
       for (uword c = 0; c < p; ++c) {
@@ -669,8 +847,45 @@ inline GeeAssembly assemble_gee(
   return out;
 }
 
-// Dispersion-only NLL (up to constants) holding deviance vector fixed,
-// used for globally convergent Armijo backtracking on gamma.
+// Observed Jacobian -d psi_beta / d beta' at fixed alpha and phi. `lo` and `hi`
+// are the states at eta -+ h, which give central differences of the residual r
+// and of the factor c = dmu/deta sqrt(I) in psi = sum (c X)' R^{-1} r.
+inline mat beta_jacobian(
+    const MarginalState& st,
+    const MarginalState& lo,
+    const MarginalState& hi,
+    const double h,
+    const mat& X,
+    const uvec& starts,
+    const vec& time,
+    const vec& weights,
+    const int corr_id,
+    const WorkCorr& wc) {
+  const uword p = X.n_cols;
+  const vec sw = (weights.n_elem == X.n_rows)
+      ? vec(arma::sqrt(weights)) : vec(X.n_rows, arma::fill::ones);
+  const vec dr = (hi.r0 - lo.r0) / (2.0 * h);
+  const vec dc = (hi.dmu_sqrtI - lo.dmu_sqrtI) / (2.0 * h);
+  const double* tp = (time.n_elem == X.n_rows) ? time.memptr() : nullptr;
+  mat J(p, p, arma::fill::zeros);
+  mat B, Y;
+  for (uword i = 0; i + 1 < starts.n_elem; ++i) {
+    const uword a = starts[i], b = starts[i + 1] - 1;
+    const mat Xi = X.rows(a, b);
+    const vec si = sw.subvec(a, b);
+    B.set_size(b - a + 1, p + 1);
+    B.col(0) = si % st.r0.subvec(a, b);
+    B.cols(1, p) = Xi.each_col() % (si % dr.subvec(a, b));
+    apply_Rinv(B, Y, b - a + 1, corr_id, wc, tp ? tp + a : nullptr);
+    J -= Xi.t() * (Xi.each_col() % (si % dc.subvec(a, b) % Y.col(0)));
+    J -= (Xi.each_col() % (si % st.dmu_sqrtI.subvec(a, b))).t() * Y.cols(1, p);
+  }
+  return J;
+}
+
+// Dispersion-only objective (up to constants) at fixed deviances dev_scale * d,
+// whose gradient is the dispersion estimating function; used for Armijo
+// backtracking on gamma.
 inline bool eval_disp_nll(
     const vec& gamma,
     const vec& dev,
@@ -678,6 +893,7 @@ inline bool eval_disp_nll(
     const vec& off_phi,
     const vec& weights,
     const int disp_link,
+    const double dev_scale,
     const int n_threads,
     double& out_nll) {
 
@@ -711,7 +927,7 @@ inline bool eval_disp_nll(
       continue;
     }
     const double wt = use_weights ? wp[i] : 1.0;
-    const double term = wt * (0.5 * log_phi + 0.5 * devp[i] * inv_phi);
+    const double term = wt * (0.5 * log_phi + 0.5 * dev_scale * devp[i] * inv_phi);
     if (!std::isfinite(term)) {
       invalid = 1;
       continue;
@@ -765,9 +981,19 @@ Rcpp::List simplex_gee_fit_cpp(
   }
 
   simplex_gee::check_gee_starts(starts, N);
-  if (corr_id == simplex_gee::CORR_CAR1) {
+  if (corr_id == simplex_gee::CORR_AR1 || corr_id == simplex_gee::CORR_CAR1) {
     if (time.n_elem != N || !time.is_finite()) {
-      Rcpp::stop("Finite 'time' vector of length N is required for CAR1 correlation.");
+      Rcpp::stop("Finite 'time' vector of length N is required for AR1 and CAR1 correlation.");
+    }
+    for (uword m = 0; m + 1 < starts.n_elem; ++m) {
+      for (uword j = starts[m]; j + 1 < starts[m + 1]; ++j) {
+        if (!(time[j + 1] > time[j])) {
+          Rcpp::stop("'time' must be strictly increasing within clusters.");
+        }
+      }
+    }
+    if (corr_id == simplex_gee::CORR_AR1 && arma::any(time != arma::floor(time))) {
+      Rcpp::stop("'time' must be integer-valued for AR1 correlation.");
     }
   }
 
@@ -791,20 +1017,40 @@ Rcpp::List simplex_gee_fit_cpp(
     inv_yv[i] = 1.0 / v;
   }
 
+  // Constant dispersion (one constant Z column, no varying offset) uses the
+  // bias-corrected moment estimator sum(d) / (N - p), eq. (10) of Zhang, Qiu and
+  // Shi (2016), by scaling d by N / (N - p) in the estimating function. Dispersion
+  // submodels use eq. (6) of Song, Qiu and Tan (2004) with S_i = 2 sigma^4.
+  const uword n_pos = (weights.n_elem == N)
+      ? static_cast<uword>(arma::accu(weights > 0.0)) : N;
+  const bool const_disp = (q == 1) && (Z(0, 0) != 0.0) &&
+      arma::all(Z.col(0) == Z(0, 0)) &&
+      (off_phi.n_elem == 0 || arma::all(off_phi == off_phi[0]));
+  if (const_disp && n_pos <= p) {
+    Rcpp::stop("More observations than mean parameters are required.");
+  }
+  const double dev_scale = const_disp
+      ? static_cast<double>(n_pos) / static_cast<double>(n_pos - p) : 1.0;
+
   const uword max_nj = simplex_gee::max_cluster_size(starts);
   vec beta = start.head(p);
   vec gamma = start.tail(q);
-  double alpha = 0.0;
+  simplex_gee::WorkCorr wc;
+  const simplex_gee::LagTable lags =
+      (corr_id == simplex_gee::CORR_AR1 || corr_id == simplex_gee::CORR_CAR1)
+          ? simplex_gee::build_lags(starts, time, weights)
+          : simplex_gee::LagTable();
 
   auto st = simplex_gee::evaluate_marginal(
       beta, gamma, y, log_yv, inv_yv, X, Z, off_mu, off_phi,
-      mean_link, disp_link, n_threads);
+      mean_link, disp_link, dev_scale, n_threads);
   if (!st.valid) {
     Rcpp::stop("Initial parameter vector produces a non-finite GEE evaluation.");
   }
 
   int convergence = 1;
   int iter_done = 0;
+  double ridge_max = 0.0;  // largest ridge used in the Fisher-scoring steps
   std::string message = "Maximum number of iterations reached.";
 
   for (int iter = 0; iter < maxit; ++iter) {
@@ -813,61 +1059,85 @@ Rcpp::List simplex_gee_fit_cpp(
 
     const vec beta_prev = beta;
     const vec gamma_prev = gamma;
-    const double alpha_prev = alpha;
+    const simplex_gee::WorkCorr wc_prev = wc;
 
     // 1. Estimate working correlation parameter alpha from current residuals.
-    alpha = simplex_gee::estimate_alpha(
-        st.r0, starts, time, weights, corr_id, p, max_nj, n_threads);
+    wc = simplex_gee::estimate_alpha(
+        st.r0, starts, time, weights, lags, corr_id, max_nj, n_threads);
 
     // 2. Assemble beta estimating equation and sensitivity matrix.
     auto assem = simplex_gee::assemble_gee(
-        st, X, Z, starts, time, weights, corr_id, alpha, n_threads,
+        st, X, Z, starts, time, weights, corr_id, wc, n_threads,
         /*need_gamma=*/false, /*need_final=*/false);
 
     // 3. Damped Gauss-Newton / Fisher-scoring update for beta.
     if (p > 0) {
       vec delta_beta;
-      if (!simplex_gee::solve_spd_ridge(assem.S_bb, assem.psi_beta, delta_beta)) {
+      double ridge = 0.0;
+      if (!simplex_gee::solve_spd_ridge(assem.S_bb, assem.psi_beta, delta_beta, ridge)) {
         convergence = 2;
         message = "Singular sensitivity matrix during mean parameter update.";
         break;
       }
-      const double psi0_norm = arma::norm(assem.psi_beta, 2);
-      double lam = 1.0;
-      bool beta_ok = false;
-      vec best_beta = beta;
-      simplex_gee::MarginalState best_st;
+      ridge_max = std::max(ridge_max, ridge);
+      // Norm of the estimating function in units of its model-based SD at the
+      // same point, which does not vanish as the fitted means reach 0 or 1.
+      auto psi_norm = [](const simplex_gee::GeeAssembly& a) {
+        return arma::norm(a.psi_beta / arma::sqrt(a.S_bb.diag()), 2);
+      };
+      const double psi0_norm = psi_norm(assem);
+      const vec beta0 = beta;
       double best_norm = std::numeric_limits<double>::infinity();
 
-      for (int ls = 0; ls < 25; ++ls) {
-        const vec b_try = beta + lam * delta_beta;
-        auto st_try = simplex_gee::evaluate_marginal(
-            b_try, gamma, y, log_yv, inv_yv, X, Z, off_mu, off_phi,
-            mean_link, disp_link, n_threads);
-        if (st_try.valid) {
-          auto a_try = simplex_gee::assemble_gee(
-              st_try, X, Z, starts, time, weights, corr_id, alpha, n_threads,
+      // Backtracking along `delta`; keeps the point with the smallest norm.
+      auto search = [&](const vec& delta, const int max_halving) {
+        double lam = 1.0;
+        for (int ls = 0; ls < max_halving; ++ls, lam *= 0.5) {
+          const vec b_try = beta0 + lam * delta;
+          auto st_try = simplex_gee::evaluate_marginal(
+              b_try, gamma, y, log_yv, inv_yv, X, Z, off_mu, off_phi,
+              mean_link, disp_link, dev_scale, n_threads);
+          if (!st_try.valid) continue;
+          const auto a_try = simplex_gee::assemble_gee(
+              st_try, X, Z, starts, time, weights, corr_id, wc, n_threads,
               /*need_gamma=*/false, /*need_final=*/false);
-          const double n_try = arma::norm(a_try.psi_beta, 2);
-          if (std::isfinite(n_try) && n_try < best_norm) {
+          const double n_try = psi_norm(a_try);
+          if (!std::isfinite(n_try)) continue;
+          const bool ok = n_try <= psi0_norm * (1.0 - 1e-4 * lam) ||
+              n_try <= std::max(tol * 0.1, 1e-11);
+          if (n_try < best_norm) {
             best_norm = n_try;
-            best_beta = b_try;
-            best_st = st_try;
-          }
-          if (std::isfinite(n_try) &&
-              (n_try <= psi0_norm * (1.0 - 1e-4 * lam) ||
-               n_try <= std::max(tol * 0.1, 1e-11))) {
             beta = b_try;
             st = std::move(st_try);
-            beta_ok = true;
-            break;
+          }
+          if (ok) return true;
+        }
+        return false;
+      };
+
+      // When scoring needs strong damping, R_i is far from the correlation of
+      // the residuals and S is a poor Jacobian: use a Newton step instead.
+      const simplex_gee::MarginalState st0 = st;
+      if (!search(delta_beta, 3)) {
+        constexpr double h = 1e-5;
+        const vec base = (off_mu.n_elem == N) ? off_mu : vec(N, arma::fill::zeros);
+        const auto lo = simplex_gee::evaluate_marginal(
+            beta0, gamma, y, log_yv, inv_yv, X, Z, base - h, off_phi,
+            mean_link, disp_link, dev_scale, n_threads);
+        const auto hi = simplex_gee::evaluate_marginal(
+            beta0, gamma, y, log_yv, inv_yv, X, Z, base + h, off_phi,
+            mean_link, disp_link, dev_scale, n_threads);
+        vec newton;
+        bool done = false;
+        if (lo.valid && hi.valid) {
+          const mat J = simplex_gee::beta_jacobian(
+              st0, lo, hi, h, X, starts, time, weights, corr_id, wc);
+          if (arma::solve(newton, J, assem.psi_beta, arma::solve_opts::no_approx) &&
+              newton.is_finite()) {
+            done = search(newton, 12);
           }
         }
-        lam *= 0.5;
-      }
-      if (!beta_ok && std::isfinite(best_norm)) {
-        beta = best_beta;
-        st = std::move(best_st);
+        if (!done) search(delta_beta, 25);
       }
     }
 
@@ -875,19 +1145,21 @@ Rcpp::List simplex_gee_fit_cpp(
     //    the marginal dispersion NLL (safeguards sqrt/identity domain phi > 0).
     if (q > 0) {
       auto assem_g = simplex_gee::assemble_gee(
-          st, X, Z, starts, time, weights, corr_id, alpha, n_threads,
+          st, X, Z, starts, time, weights, corr_id, wc, n_threads,
           /*need_gamma=*/true, /*need_final=*/false);
 
       vec delta_gamma;
-      if (!simplex_gee::solve_spd_ridge(assem_g.S_gg, assem_g.psi_gamma, delta_gamma)) {
+      double ridge = 0.0;
+      if (!simplex_gee::solve_spd_ridge(assem_g.S_gg, assem_g.psi_gamma, delta_gamma, ridge)) {
         convergence = 2;
         message = "Singular sensitivity matrix during dispersion parameter update.";
         break;
       }
+      ridge_max = std::max(ridge_max, ridge);
 
       double dnll0 = 0.0;
       simplex_gee::eval_disp_nll(
-          gamma, st.dev, Z, off_phi, weights, disp_link, n_threads, dnll0);
+          gamma, st.dev, Z, off_phi, weights, disp_link, dev_scale, n_threads, dnll0);
       const double slope = -arma::dot(assem_g.psi_gamma, delta_gamma);
 
       double lam = 1.0;
@@ -896,7 +1168,7 @@ Rcpp::List simplex_gee_fit_cpp(
         const vec g_try = gamma + lam * delta_gamma;
         double dnll_try = 0.0;
         if (simplex_gee::eval_disp_nll(
-                g_try, st.dev, Z, off_phi, weights, disp_link, n_threads, dnll_try)) {
+                g_try, st.dev, Z, off_phi, weights, disp_link, dev_scale, n_threads, dnll_try)) {
           if (dnll_try <= dnll0 + 1e-4 * lam * std::min(0.0, slope) + 1e-12) {
             gamma = g_try;
             gamma_ok = true;
@@ -908,7 +1180,7 @@ Rcpp::List simplex_gee_fit_cpp(
       if (gamma_ok) {
         auto st_new = simplex_gee::evaluate_marginal(
             beta, gamma, y, log_yv, inv_yv, X, Z, off_mu, off_phi,
-            mean_link, disp_link, n_threads);
+            mean_link, disp_link, dev_scale, n_threads);
         if (st_new.valid) {
           st = std::move(st_new);
         }
@@ -922,12 +1194,12 @@ Rcpp::List simplex_gee_fit_cpp(
         (p > 0) ? arma::abs(beta).max() : 0.0,
         (q > 0) ? arma::abs(gamma).max() : 0.0);
     const double rel_step = step_th / (1.0 + max_th);
-    const double d_alpha = std::abs(alpha - alpha_prev);
+    const double d_alpha = simplex_gee::corr_change(wc, wc_prev, lags, corr_id);
 
     if (trace) {
       Rcpp::Rcout << "gee_iter=" << iter_done
                   << std::setprecision(8)
-                  << " alpha=" << alpha
+                  << " alpha=" << wc.alpha
                   << " rel_step=" << rel_step
                   << " d_alpha=" << d_alpha << '\n';
     }
@@ -935,16 +1207,23 @@ Rcpp::List simplex_gee_fit_cpp(
     const bool alpha_done = (corr_id == simplex_gee::CORR_IND) || (iter >= 1 && d_alpha <= tol);
     if (alpha_done && rel_step <= tol) {
       // Confirm estimating equation residuals are also small.
-      const double alpha_chk = simplex_gee::estimate_alpha(
-          st.r0, starts, time, weights, corr_id, p, max_nj, n_threads);
+      const simplex_gee::WorkCorr wc_chk = simplex_gee::estimate_alpha(
+          st.r0, starts, time, weights, lags, corr_id, max_nj, n_threads);
       auto chk = simplex_gee::assemble_gee(
-          st, X, Z, starts, time, weights, corr_id, alpha_chk, n_threads,
+          st, X, Z, starts, time, weights, corr_id, wc_chk, n_threads,
           /*need_gamma=*/true, /*need_final=*/false);
-      const double psi_inf = std::max(
-          (p > 0) ? arma::abs(chk.psi_beta).max() : 0.0,
-          (q > 0) ? arma::abs(chk.psi_gamma).max() : 0.0);
-      if (psi_inf <= std::max(tol * 10.0, 1e-8) || rel_step <= tol * 1e-2) {
-        alpha = alpha_chk;
+      // The undamped scoring step must also be small: a step shortened by the
+      // line search does not show that the equations are solved.
+      vec full_b, full_g;
+      double rd = 0.0;
+      const bool solved =
+          (p == 0 || simplex_gee::solve_spd_ridge(chk.S_bb, chk.psi_beta, full_b, rd)) &&
+          (q == 0 || simplex_gee::solve_spd_ridge(chk.S_gg, chk.psi_gamma, full_g, rd));
+      const double full_step = std::max(
+          (p > 0 && solved) ? arma::abs(full_b).max() : 0.0,
+          (q > 0 && solved) ? arma::abs(full_g).max() : 0.0) / (1.0 + max_th);
+      if (solved && full_step <= 10.0 * tol) {
+        wc = wc_chk;
         convergence = 0;
         message = "Converged: parameter and correlation tolerances satisfied.";
         break;
@@ -952,21 +1231,30 @@ Rcpp::List simplex_gee_fit_cpp(
     }
   }
 
-  // Final pass at converged (beta, gamma, alpha): bread, meat, sandwich vcov,
-  // independence logLik & expected info, QIC, QICu, and empirical lag ACF.
-  alpha = simplex_gee::estimate_alpha(
-      st.r0, starts, time, weights, corr_id, p, max_nj, n_threads);
+  // Final pass at the estimates: bread, meat, sandwich vcov, independence
+  // logLik and expected information, QIC, and QICu.
+  wc = simplex_gee::estimate_alpha(
+      st.r0, starts, time, weights, lags, corr_id, max_nj, n_threads);
   auto fin = simplex_gee::assemble_gee(
-      st, X, Z, starts, time, weights, corr_id, alpha, n_threads,
+      st, X, Z, starts, time, weights, corr_id, wc, n_threads,
       /*need_gamma=*/true, /*need_final=*/true);
 
   mat S(d, d, arma::fill::zeros);
   if (p > 0) S.submat(0, 0, p - 1, p - 1) = fin.S_bb;
   if (q > 0) S.submat(p, p, d - 1, d - 1) = fin.S_gg;
 
+  // A singular sensitivity matrix yields a pseudo-inverse, flagged for R.
   mat S_inv;
-  if (!arma::inv_sympd(S_inv, S)) {
-    S_inv = arma::pinv(S);
+  bool vcov_pseudo = false;
+  // Singularity is judged with a unit diagonal, free of the covariate units.
+  const vec s_d = 1.0 / arma::sqrt(arma::clamp(S.diag(), 1e-300, arma::datum::inf));
+  const double s_rc = arma::rcond(S % (s_d * s_d.t()));
+  if (!(s_rc > 1e-14) || !arma::inv_sympd(S_inv, S)) {
+    vcov_pseudo = true;
+    if (!arma::pinv(S_inv, S, 1e-13 * arma::norm(S, 2))) {
+      S_inv.set_size(d, d);
+      S_inv.fill(NA_REAL);
+    }
   }
   S_inv = 0.5 * (S_inv + S_inv.t());
 
@@ -981,30 +1269,6 @@ Rcpp::List simplex_gee_fit_cpp(
   const double qic = -2.0 * fin.logLik_ind + 2.0 * trace_term;
   const double qicu = -2.0 * fin.logLik_ind + 2.0 * static_cast<double>(d);
 
-  // Empirical standardized-score lag autocorrelations for lags 1..min(10, max_nj-1).
-  const uword max_lag = (max_nj > 1) ? std::min<uword>(10, max_nj - 1) : 0;
-  vec acf(max_lag, arma::fill::zeros);
-  if (max_lag > 0) {
-    const double mean_r2 = std::max(1e-12, arma::mean(arma::square(st.r0)));
-    const uword M = starts.n_elem - 1;
-    const uword* sp = starts.memptr();
-    const double* r0p = st.r0.memptr();
-    for (uword lag = 1; lag <= max_lag; ++lag) {
-      double num = 0.0;
-      double cnt = 0.0;
-      for (uword i = 0; i < M; ++i) {
-        const uword a = sp[i];
-        const uword nj = sp[i + 1] - a;
-        if (nj <= lag) continue;
-        for (uword j = 0; j + lag < nj; ++j) {
-          num += r0p[a + j] * r0p[a + j + lag];
-          cnt += 1.0;
-        }
-      }
-      acf[lag - 1] = (cnt > 0.0) ? ((num / cnt) / mean_r2) : 0.0;
-    }
-  }
-
   vec par(d);
   if (p > 0) par.head(p) = beta;
   if (q > 0) par.tail(q) = gamma;
@@ -1013,7 +1277,9 @@ Rcpp::List simplex_gee_fit_cpp(
     Named("par") = par,
     Named("beta") = beta,
     Named("gamma") = gamma,
-    Named("alpha") = alpha,
+    Named("alpha") = wc.alpha,
+    Named("log_alpha") = (corr_id == simplex_gee::CORR_CAR1) ? -wc.rate : NA_REAL,
+    Named("alpha_boundary") = wc.boundary,
     Named("vcov_robust") = vcov_robust,
     Named("vcov_naive") = S_inv,
     Named("bread") = S,
@@ -1022,7 +1288,8 @@ Rcpp::List simplex_gee_fit_cpp(
     Named("info_ind") = info_ind,
     Named("QIC") = qic,
     Named("QICu") = qicu,
-    Named("acf") = acf,
+    Named("ridge_max") = ridge_max,
+    Named("vcov_pseudo") = vcov_pseudo,
     Named("fitted_mu") = st.mu,
     Named("fitted_phi") = st.phi,
     Named("eta_mu") = st.eta_mu,

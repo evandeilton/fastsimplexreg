@@ -19,8 +19,8 @@ the result.}
 \item{...}{Additional arguments, currently ignored.}
 }
 \value{
-A \code{data.frame} with \code{nsim} columns (\code{sim_1}, \code{sim_2}, ...), each a
-simulated response of length \code{nobs(object)}.
+A \code{data.frame} with \code{nsim} columns (\code{sim_1}, \code{sim_2}, ...) and one row
+per fitted value; rows dropped by \code{na.action = na.exclude} are \code{NA}.
 }
 \description{
 Simulates new response vectors from a fitted \code{"simplex_fast"} model by drawing

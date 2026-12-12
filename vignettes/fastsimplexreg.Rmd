@@ -199,7 +199,8 @@ c(alpha = gfit$alpha, QIC = gfit$QIC)
 ```
 
 * **`fastsimplexzois()`** handles proportions on $[0, 1]$ with exact `0`s
-  and/or `1`s (Ospina and Ferrari, 2012):
+  and/or `1`s, in the spirit of the inflated beta models of Ospina and Ferrari
+  (2010, 2012):
 
 ```{r zois-quick}
 set.seed(11)
@@ -219,8 +220,9 @@ hybrid Fisher-scoring/Newton and scaled BFGS optimizers, residuals, deviance,
 prediction, and distribution functions — runs in C++17 with optional OpenMP
 parallelism (`n_threads = 1L` by default; `n_threads = 0L` uses all available
 threads). Pass `inference = FALSE` when you only need point estimates on large
-data sets, or `information = "expected"` for the exact block-diagonal Fisher
-information (Efron and Hinkley, 1978).
+data sets, or `information = "expected"` for standard errors from the
+block-diagonal Fisher information. The default, `information = "observed"`,
+follows the recommendation of Efron and Hinkley (1978).
 
 ## References
 
@@ -241,6 +243,10 @@ Efron, B. and Hinkley, D. V. (1978). Assessing the accuracy of the maximum
 likelihood estimator: observed versus expected Fisher information.
 *Biometrika*, **65**(3), 457--483.
 <https://doi.org/10.1093/biomet/65.3.457>
+
+Ospina, R. and Ferrari, S. L. P. (2010). Inflated beta distributions.
+*Statistical Papers*, **51**(1), 111--126.
+<https://doi.org/10.1007/s00362-008-0125-4>
 
 Ospina, R. and Ferrari, S. L. P. (2012). A general class of zero-or-one
 inflated beta regression models. *Computational Statistics & Data Analysis*,

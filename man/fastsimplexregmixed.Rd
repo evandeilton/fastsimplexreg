@@ -26,7 +26,8 @@ fastsimplexregmixed(
   x = FALSE,
   y = TRUE,
   control = NULL,
-  weights = NULL
+  weights = NULL,
+  type = c("ML", "REML")
 )
 }
 \arguments{
@@ -42,19 +43,22 @@ response, covariates and grouping factor.}
 \item{random}{A one-sided formula giving the random-effects design and the
 grouping factor, \code{~ z1 + z2 | group} (lme4-style bar). \code{~ 1 | group} is a
 random intercept; \code{~ 1 + x1 | group} a random intercept and slope. Offset
-terms are not permitted in \code{random}.}
+terms are not permitted in \code{random}. The call stops when a column of the
+random-effects design is a linear combination of the others, because
+\eqn{\Sigma} is then not identified.}
 
 \item{link}{Mean link: one of \code{"logit"}, \code{"probit"}, \code{"cloglog"}, \code{"neglog"},
 \code{"loglog"} (alias for \code{"neglog"}) or \code{"cauchit"}. The dispersion uses a log
 link.}
 
 \item{nAGQ}{Number of adaptive Gauss-Hermite quadrature points per random-
-effect dimension. Values below 5 are accepted with a warning (\code{nAGQ = 1} is
-the Laplace approximation). The default is \code{11L}; the tensor grid has
-\code{nAGQ^q} nodes per cluster, and the call stops when that exceeds \code{1e5}.}
+effect dimension; \code{nAGQ = 1} is the Laplace approximation. The default is
+\code{11L} and the maximum \code{200L}; the tensor grid has \code{nAGQ^q} nodes per cluster,
+and the call stops when that exceeds \code{1e5}.}
 
 \item{start}{Optional starting vector \code{c(beta, gamma, omega)}. When \code{NULL},
-offset-aware link-specific starting values are used. \code{beta} and \code{gamma}
+offset-aware link-specific starting values are used, and further ones when
+needed (see Details). \code{beta} and \code{gamma}
 correspond to the non-aliased columns of \code{X} and \code{W}, so the length is
 \code{ncol(X) + ncol(W) + q * (q + 1) / 2} of the reduced designs.}
 
@@ -63,8 +67,9 @@ correspond to the non-aliased columns of \code{X} and \code{W}, so the length is
 \item{rel_tol}{Tolerance on the relative change of the objective between two
 BFGS iterations, \eqn{|f_{k-1} - f_k| / (1 + |f_{k-1}|)}.}
 
-\item{grad_tol}{Absolute tolerance on the infinity norm of the gradient of
-the negative marginal log-likelihood.}
+\item{grad_tol}{Tolerance on the Newton decrement \eqn{g^\top H^{-1} g} when
+the Hessian \eqn{H} is positive definite, and on \eqn{\max_j |g_j|}
+otherwise (see Details).}
 
 \item{n_threads}{Number of OpenMP threads; the loop over clusters is
 parallelized. Use \code{0L} to request all threads available to the backend.
@@ -75,13 +80,15 @@ to one thread during optimization to prevent oversubscription.}
 \item{inference}{Logical; compute the Hessian, covariance matrix and standard
 errors.}
 
-\item{hessian_rel_step}{Relative step for the finite-difference Hessian of
-the marginal score.}
+\item{hessian_rel_step}{Relative step for the central-difference Hessian
+computed from the exact gradient of the marginal log-likelihood (for
+\code{type = "REML"}, of its \eqn{\beta} block \eqn{H_{\beta\beta}}).}
 
 \item{inner_maxit}{Maximum iterations of the per-cluster inner solver.
 Must be at least \code{10L} so the inner solver reaches the posterior mode.}
 
-\item{inner_tol}{Convergence tolerance of the inner solver.}
+\item{inner_tol}{Convergence tolerance of the inner Fisher-scoring solver;
+the mode is then refined by Newton steps on the observed curvature.}
 
 \item{trace}{Logical; print optimizer progress.}
 
@@ -105,7 +112,13 @@ call.}
 \item{weights}{Optional non-negative finite prior observation weights with
 strictly positive sum, evaluated inside \code{data} first and then in the
 calling frame (matching \code{\link[stats:lm]{stats::lm()}} and \code{\link[stats:glm]{stats::glm()}}) and aligned with
-\code{subset} and \code{na.action}.}
+\code{subset} and \code{na.action}. Rows with zero weight are left out of the
+estimation, of the detection of aliased columns, and of \code{nobs}, \code{ngrps},
+\code{df.residual} and \code{BIC}, but they have fitted values.}
+
+\item{type}{Character string selecting the estimation criterion: \code{"ML"}
+(default, maximum marginal likelihood) or \code{"REML"} (restricted maximum
+likelihood; see Details).}
 }
 \value{
 An object of S3 class \code{"simplex_fast_mixed"}: a list whose main
@@ -115,7 +128,7 @@ with \code{NA} for aliased coefficients), \code{aliased} (a named logical over t
 fixed-effect parameters, \code{TRUE} where aliased), \code{omega} (the packed
 log-Cholesky parameters), \code{D} (the Cholesky factor) and \code{Sigma} (the
 estimated random-effect covariance), \code{ranef} (the empirical-Bayes modes, a
-groups-by-\code{q} matrix) with \code{ranef.postvar}, \code{standard_errors} (full length,
+groups-by-\code{q} matrix) with \code{ranef.postvar}, both evaluated at \code{par}, \code{standard_errors} (full length,
 \code{NA} for aliased coefficients), \code{vcov} and \code{hessian} (over the estimable
 parameters only), \code{inference}, \code{fitted.values} (means conditional on the
 random-effect modes), \code{dispersion.values}, \code{linear.predictors},
@@ -123,17 +136,27 @@ random-effect modes), \code{dispersion.values}, \code{linear.predictors},
 between \eqn{g(y)} and the conditional mean linear predictor
 \eqn{\hat\eta_\mu}, following Ferrari and Cribari-Neto, 2004; \code{0} when
 \eqn{\hat\eta_\mu} is constant), \code{logLik} (the marginal log-likelihood),
-\code{AIC}, \code{BIC}, \code{nobs}, \code{ngrps}, \code{groups}, \code{nAGQ}, \code{q}, \code{df} (the number of
-estimable parameters), \code{df.residual}, \code{convergence}, \code{message},
-\code{iterations}, \code{gradient}, the \code{offset} applied to each submodel and the
+\code{estimation_type} (\code{"ML"} or \code{"REML"}), \code{reml_logLik} (the maximized
+\eqn{\ell_R} for REML fits, \code{NULL} otherwise), \code{reml_laplace_rise} (the
+diagnostic of the Laplace approximation over \eqn{\beta} described in
+Details, \code{NULL} for ML fits), \code{AIC}, \code{BIC}, \code{nobs} and \code{ngrps} (the numbers
+of observations with positive weight and of clusters that have any),
+\code{groups}, \code{nAGQ}, \code{q}, \code{n_multimodal} (the number of clusters
+whose conditional log-density has more than one local maximum at the
+estimates), \code{df} (the number of estimable parameters),
+\code{df.residual}, \code{convergence}, \code{message}, \code{iterations}, \code{gradient} (of the
+negative marginal log-likelihood; for REML fits, its \eqn{\beta} block
+followed by the gradient of \eqn{-\ell_R} in \eqn{\psi}), the \code{offset}
+applied to each submodel and the
 stored \code{terms}/\code{design} metadata used for prediction. The same inference
 diagnostics as \code{\link[=fastsimplexreg]{fastsimplexreg()}} are stored: \code{vcov_rank}, \code{vcov_pseudo},
 \code{vcov_eigenvalues}, \code{vcov_condition} and \code{n_saturated}.
 }
 \description{
 Fits a two-level (nested) simplex mixed model for continuous proportions in
-the open interval \eqn{(0, 1)} by maximum marginal likelihood, using adaptive
-Gauss-Hermite quadrature (AGHQ). Conditional on a cluster random effect
+the open interval \eqn{(0, 1)} by maximum marginal likelihood (ML) or
+restricted maximum likelihood (REML), using adaptive Gauss-Hermite
+quadrature (AGHQ). Conditional on a cluster random effect
 \eqn{b_j \sim N_q(0, \Sigma)},
 \deqn{y_{ij} \mid b_j \sim \mathrm{Simplex}(\mu_{ij}, \phi_{ij}), \quad
       g(\mu_{ij}) = x_{ij}^\top\beta + z_{ij}^\top b_j, \quad
@@ -144,15 +167,163 @@ grouping factor are given through \code{random}.
 }
 \details{
 The marginal likelihood integrates the cluster random effects out with AGHQ
-(\code{nAGQ} points per dimension). \code{nAGQ = 1} is the Laplace approximation and
-is accepted with a warning: because the analytic score is the score of the
-exact marginal likelihood rather than of the \code{nAGQ}-point quadrature,
-\code{nAGQ >= 5} is recommended and \code{nAGQ >= 11} should be used for inference.
-The per-cluster inner mode-finding, quadrature and analytic score are
+(Pinheiro and Bates, 1995) with \code{nAGQ} points per dimension. With
+\eqn{\Sigma = D D^\top}, \eqn{b_j = D v_j} and \eqn{v_j \sim N_q(0, I)},
+the integral is computed over the standardized effects \eqn{v_j}. The nodes
+are \eqn{\hat v_j + \sqrt{2}\, C_j t_k}, where \eqn{\hat v_j(\theta)} is the
+mode of the log-integrand in \eqn{v}, \eqn{R_j} is the upper-triangular
+Cholesky factor of its observed curvature
+\eqn{Q_j(\theta) = R_j^\top R_j} at the mode, and \eqn{C_j = R_j^{-1}} (so
+\eqn{C_j C_j^\top = Q_j^{-1}}). No inverse of \eqn{\Sigma} is needed, and a
+singular \eqn{\Sigma} is a regular point. \code{nAGQ = 1} is the Laplace
+approximation. The fit maximizes the \code{nAGQ}-point approximation that is
+reported as \code{logLik}, using its exact gradient: the derivative of the
+quadrature sum at fixed nodes plus the movement of the nodes through
+\eqn{\hat v_j(\theta)} (implicit function theorem) and through
+\eqn{C_j}, which involves third derivatives of the simplex log-density in
+the linear predictor (Stringer, 2023). The Hessian used for standard errors
+is the central-difference Jacobian of this gradient.
+
+The integration error of the approximation depends on the cluster sizes and
+on the dispersion: it is small for large clusters with moderate dispersion,
+and small clusters with large dispersion may need many quadrature points.
+Check that the estimates are stable by refitting with a larger \code{nAGQ}, for
+example \code{update(fit, nAGQ = 25)}. The nodes and weights are accurate to
+rounding for every allowed \code{nAGQ} (1 to 200); very small weights are kept on
+the logarithmic scale.
+
+The conditional mode maximizes the log-integrand \eqn{h_j(b)}. When every
+response of a cluster lies in a link-specific central range (for the logit
+link, about 0.03 to 0.97), the simplex log-density is concave in the linear
+predictor and \eqn{h_j} has a single maximum. Otherwise \eqn{h_j} can have
+several local maxima; the mode is then the highest local maximum found by
+Newton ascents started from a grid over the region that can contain it
+(\eqn{q \le 2}) or from several points (\eqn{q \ge 3}). Where two maxima
+have similar heights, the approximate log-likelihood is discontinuous in
+\eqn{\theta} at the points where the highest maximum changes from one to the
+other. The jump is largest for small \code{nAGQ} and shrinks as \code{nAGQ} grows,
+because the exact marginal likelihood is continuous. A fit with several
+maxima in some cluster at the estimates gives a warning and stores the number
+of such clusters in \code{n_multimodal}; use \code{nAGQ} of 25 or more in that case.
+
+\strong{Units of the covariates.} Each column of the three designs is divided by
+its root mean square before the optimization, and the estimates, covariance
+matrix, Hessian, gradient, log-likelihoods and random effects are returned in
+the units of the data. Rescaling a covariate therefore changes only the units
+of the results (and \eqn{\ell_R}, below, by a constant). \code{start} is also
+given in the units of the data.
+
+\strong{Convergence.} At the returned estimate, with gradient \eqn{g} and Hessian
+\eqn{H} of the minimized objective for the scaled columns, \code{convergence = 0}
+means that the Newton decrement \eqn{g^\top H^{-1} g \le} \code{grad_tol} when
+\eqn{H} is positive definite, and that \eqn{\max_j |g_j| \le} \code{grad_tol} when
+it is not. The Newton decrement does not depend on the units of the covariates;
+it is proportional to the weights, as the information is. Its square root
+bounds the distance to the optimum of the local quadratic approximation in
+standard errors. For REML, \eqn{g} holds the score of \eqn{\beta} and the
+gradient of \eqn{-\ell_R(\psi)}, with the corresponding diagonal blocks of
+\eqn{H}. \code{convergence = 1} means that \code{maxit} iterations were used without
+meeting this condition, and \code{convergence = 2} that the optimizer stopped at a
+point that does not meet it; \code{message} states the final \eqn{\max_j |g_j|} in
+the original units and the Newton decrement.
+
+\strong{Singular covariance.} The maximum can lie on the boundary, where
+\eqn{\Sigma} is singular: a variance component at zero or a correlation of
+one. The gradient in the log-Cholesky parameters \eqn{\omega} then vanishes
+whatever the likelihood does. When \eqn{\Sigma} has a direction with standard
+deviation below \eqn{e^{-4}} on the scale of the linear predictor, the
+log-likelihood is therefore evaluated at larger variances in that direction,
+together with its one-sided derivative in the variance, and the iterations
+are restarted from any better point. The fit has code 0 at the boundary only
+when the log-likelihood does not rise from it, and the better of the
+solutions is returned. Directions in which \eqn{H} is flat for this reason
+are left out of the Newton decrement, which is then the one for the other
+directions. The parameters in \eqn{\omega} that define them have no standard
+error, and the other standard errors are conditional on the singular
+\eqn{\Sigma}, with a warning.
+
+\strong{Several maxima.} The log-likelihood can have several local maxima, mainly
+when some responses lie outside the central range described above, and the
+estimates are a local maximum. Unless \code{start} is given, two more runs from
+the fit without random effects, with standard deviations \eqn{e^{-3}} and
+\eqn{e}, are made when the first one does not converge or, with at most 1000
+observations, when some response lies outside that range. The converged
+solution with the highest log-likelihood is returned. With few quadrature
+points the approximate log-likelihood can rise without bound next to
+parameter values where a conditional mode is degenerate, so higher values
+reached by runs that did not converge are not used. When the model without
+random effects has a higher log-likelihood, the iterations are also started
+from it. A global maximum is not guaranteed.
+
+The per-cluster inner mode-finding, quadrature and gradient are
 implemented in C++ (\code{RcppArmadillo}, \code{BLAS}) and parallelized over clusters
 with OpenMP, so the fit scales to large nested data sets. The random-effect
 covariance \eqn{\Sigma = D D^\top} is estimated on an unconstrained
 log-Cholesky scale, guaranteeing a positive-definite estimate.
+
+With \code{type = "REML"}, the dispersion coefficients and the variance
+components, \eqn{\psi = (\gamma, \omega)}, maximize the restricted
+log-likelihood
+\deqn{\ell_R(\psi) = \ell_m\{\hat\beta(\psi), \psi\} -
+      \frac{1}{2} \log \det H_{\beta\beta}\{\hat\beta(\psi), \psi\},}
+where \eqn{\ell_m} is the AGHQ marginal log-likelihood,
+\eqn{\hat\beta(\psi)} maximizes \eqn{\ell_m(\beta, \psi)} over
+\eqn{\beta}, and \eqn{H_{\beta\beta} = -\partial^2 \ell_m / \partial\beta
+\partial\beta^\top} is the observed fixed-effect information, obtained by
+central differences of the exact gradient of \eqn{\ell_m}. \eqn{\ell_R} is the
+restricted likelihood obtained by integrating the mean coefficients out of
+the AGHQ marginal likelihood with the Laplace approximation under a flat
+prior on \eqn{\beta}, i.e. the Laplace approximation of
+\eqn{\log \int L_m(\beta, \psi)\, d\beta}; in the linear mixed model
+this integral gives the REML criterion of Patterson and Thompson (1971).
+The constant
+\eqn{(p/2) \log(2\pi)} is omitted, as in \code{\link[=fastsimplexreg]{fastsimplexreg()}}. The random
+effects remain integrated by AGHQ; only \eqn{\beta} is integrated by the
+Laplace approximation. \eqn{\ell_R} is defined at \eqn{\psi} when
+\eqn{\hat\beta(\psi)} solves the score equation and
+\eqn{H_{\beta\beta}} is positive definite; the line search rejects other
+points. The estimates are a local maximum of \eqn{\ell_R}, which is
+unbounded above where \eqn{H_{\beta\beta}} approaches singularity. With few
+quadrature points and clusters with several modes, \eqn{\ell_R} can be too
+irregular to have a local maximum near the ML estimates; the search then stops
+after 12 consecutive, or 40 in total, trial points without progress, with code 2, and a
+larger \code{nAGQ} is needed. The accuracy of the Laplace
+approximation over \eqn{\beta} is measured at the estimates: along each
+eigenvector \eqn{v} of \eqn{H_{\beta\beta}} with eigenvalue
+\eqn{\lambda}, with the columns of the mean design scaled to unit root mean
+square, \code{reml_laplace_rise} is the mean increase of
+\eqn{-\ell_m} at \eqn{\hat\beta \pm v / \sqrt{\lambda}}, which is 0.5
+when \eqn{\ell_m} is quadratic in \eqn{\beta}. Values outside 0.25 to 0.75
+give a warning. Unless \code{start} is given, the iterations start from each
+converged ML solution, with a singular \eqn{\Sigma} moved to the interior, and,
+when none of these runs converges, from the ML estimates obtained with more
+quadrature points and then from the default starting values (also used when
+ML needed the additional starts). The converged run with the largest
+\eqn{\ell_R} is returned, after the same check at the boundary as for ML.
+Multiplying a mean covariate by \eqn{c > 0} lowers \eqn{\ell_R} by the constant
+\eqn{\log c}, so values of \eqn{\ell_R} are comparable only between fits with
+the same mean design. \eqn{\ell_R} is maximized by BFGS over \eqn{\psi},
+followed by Newton refinement, solving for \eqn{\hat\beta(\psi)} by Newton
+iterations at each step. Its gradient is the total derivative of
+\eqn{\ell_R} along \eqn{\hat\beta(\psi)}: the exact gradient of
+\eqn{\ell_m}, with \eqn{\partial\hat\beta / \partial\psi^\top} from
+the implicit function theorem, plus central differences of
+\eqn{\log \det H_{\beta\beta}} along the tangent of the profile path.
+The reported \eqn{\hat\beta} is \eqn{\hat\beta(\hat\psi)}.
+The covariance of \eqn{\hat\psi}, \eqn{V_\psi}, is the inverse of a
+finite-difference Hessian of \eqn{-\ell_R}. With
+\eqn{J = \partial\hat\beta / \partial\psi^\top =
+-H_{\beta\beta}^{-1} H_{\beta\psi}} at \eqn{\hat\psi}, where
+\eqn{H_{\beta\psi} = -\partial^2 \ell_m / \partial\beta \partial\psi^\top}
+is obtained by central differences of the exact gradient, the delta method gives
+\eqn{\mathrm{Var}(\hat\beta) = H_{\beta\beta}^{-1} + J V_\psi J^\top} and
+\eqn{\mathrm{Cov}(\hat\beta, \hat\psi) = J V_\psi}, which account for
+the estimation of \eqn{\psi}. ML estimates of the variance components can
+be biased in small samples (Bonat et al., 2018), and REML adjusts for the
+estimation of \eqn{\beta}. \code{logLik}, \code{AIC} and \code{BIC} use the marginal
+log-likelihood at the REML estimates, and the value of \eqn{\ell_R} is
+stored as \code{reml_logLik}.
+A REML fit takes markedly longer than an ML fit of the same model.
 
 This function supports a single grouping factor (two-level nesting), Gaussian
 random effects in the mean submodel, and fixed-effect (variable) dispersion.
@@ -161,7 +332,9 @@ Columns of the mean or dispersion design that are linear combinations of
 earlier columns (aliased) are detected using pivoted QR as in \code{\link[stats:lm]{stats::lm()}},
 reported in a warning and omitted from the numerical optimization. Their
 coefficients and standard errors are reported as \code{NA}, while \code{vcov} and
-\code{hessian} cover the estimable parameters only.
+\code{hessian} cover the estimable parameters only. For REML fits \code{hessian} is
+the information matrix whose inverse is the delta-method covariance
+described above.
 }
 \examples{
 set.seed(1)
@@ -179,6 +352,11 @@ fit <- fastsimplexregmixed(y ~ x1 | z1, random = ~ 1 | g, data = dat,
 summary(fit)
 VarCorr(fit)
 
+# Restricted maximum likelihood for the dispersion and variance components.
+fit_reml <- fastsimplexregmixed(y ~ x1 | z1, random = ~ 1 | g, data = dat,
+                                nAGQ = 7, n_threads = 1, type = "REML")
+VarCorr(fit_reml)
+
 # Real data: gasoline yield with a random intercept per crude-oil batch.
 if (requireNamespace("betareg", quietly = TRUE)) {
   data("GasolineYield", package = "betareg")
@@ -193,15 +371,27 @@ Barndorff-Nielsen, O. E. and Jorgensen, B. (1991). Some parametric models on
 the simplex. \emph{Journal of Multivariate Analysis}, \strong{39}(1), 106--116.
 \doi{10.1016/0047-259X(91)90008-P}
 
+Bonat, W. H., Lopes, J. E., Shimakura, S. E. and Ribeiro Jr., P. J. (2018).
+Likelihood analysis for a class of simplex mixed models.
+\emph{Chilean Journal of Statistics}, \strong{9}(2), 3--17.
+
 Ferrari, S. L. P. and Cribari-Neto, F. (2004).
 Beta regression for modelling rates and proportions.
 \emph{Journal of Applied Statistics}, \strong{31}(7), 799--815.
 \doi{10.1080/0266476042000214501}
 
+Patterson, H. D. and Thompson, R. (1971). Recovery of inter-block
+information when block sizes are unequal. \emph{Biometrika}, \strong{58}(3),
+545--554. \doi{10.1093/biomet/58.3.545}
+
 Pinheiro, J. C. and Bates, D. M. (1995). Approximations to the log-likelihood
 function in the nonlinear mixed-effects model. \emph{Journal of Computational and
 Graphical Statistics}, \strong{4}(1), 12--35.
 \doi{10.1080/10618600.1995.10474663}
+
+Stringer, A. (2023). Exact gradient evaluation for adaptive quadrature
+approximate marginal likelihood in mixed models for grouped data.
+\emph{arXiv preprint} arXiv:2310.01589.
 }
 \seealso{
 \code{\link[=fastsimplexreg]{fastsimplexreg()}}, \code{\link[=fastsimplexreg.control]{fastsimplexreg.control()}}, \code{\link[=fixef]{fixef()}},

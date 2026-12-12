@@ -19,7 +19,9 @@ The object \code{x}, invisibly.
 \description{
 Compactly prints a fitted \code{"simplex_zois"} object: model type, formula,
 links, boundary observation counts, joint log-likelihood, AIC, BIC,
-convergence status, and component coefficient vectors.
+convergence status, and component coefficient vectors. The boundary
+coefficients are on the scale \eqn{\log(\pi_0/\pi_{int})} or
+\eqn{\log(\pi_1/\pi_{int})}, with \eqn{\pi_{int} = 1 - \pi_0 - \pi_1}.
 }
 \examples{
 set.seed(42)

@@ -4,6 +4,43 @@
 # submodel and a boundary binary/multinomial logit submodel.
 
 
+# Internal: name of the boundary link. With both classes present, the linear
+# predictors are log(pi0 / pi_int) and log(pi1 / pi_int); with one class this is
+# the logit of its probability.
+.zois_link_label <- function(has_zero, has_one) {
+  if (isTRUE(has_zero) && isTRUE(has_one)) "baseline-category logit" else "logit"
+}
+
+
+# Internal: TRUE when a RHS part is intercept-only without an offset.
+.zois_placeholder_part <- function(fml, rhs) {
+  tt <- stats::terms(stats::formula(fml, lhs = 0L, rhs = rhs))
+  length(attr(tt, "term.labels")) == 0L && is.null(attr(tt, "offset"))
+}
+
+
+# Internal: number of positive-weight observations showing (quasi-)complete
+# separation of one boundary class: the fitted probability is within `tol` of 0
+# or 1 and its linear predictor eta is undetermined, se(eta) > |eta|. An extreme
+# but well-determined eta is not counted. `H` is the boundary information
+# matrix and `idx` the columns of the class with design `M`.
+.zois_n_separated <- function(prob, eta, M, H, idx, weights = NULL,
+                              tol = 1e-8) {
+  hit <- is.finite(prob) & (prob < tol | prob > 1 - tol)
+  if (!is.null(weights)) hit <- hit & weights > 0
+  if (!any(hit)) return(0L)
+  sc <- sqrt(diag(H))
+  R <- if (all(is.finite(sc)) && all(sc > 0)) {
+    tryCatch(chol(H / outer(sc, sc)), error = function(e) NULL)
+  }
+  if (is.null(R)) return(sum(hit))
+  V <- chol2inv(R) / outer(sc, sc)
+  Mh <- M[hit, , drop = FALSE]
+  se_eta <- sqrt(rowSums((Mh %*% V[idx, idx, drop = FALSE]) * Mh))
+  sum(!(se_eta <= abs(eta[hit])))
+}
+
+
 # Internal: assemble aligned response, designs (mean, dispersion, zero, one),
 # offsets, and weights from one shared model frame for fastsimplexzois().
 .build_simplex_zois_matrices <- function(formula, data, weights_val = NULL,
@@ -58,12 +95,15 @@
   }
   weights_clean <- .simplex_check_weights(w_mf, n_obs)
 
+  # Zero-weight observations do not contribute to the likelihood, so a boundary
+  # class is present only if some observation in it has positive weight.
   is_zero <- response == 0
   is_one <- response == 1
   idx_int <- !is_zero & !is_one
-  n_zero <- sum(is_zero)
-  n_one <- sum(is_one)
-  n_int <- sum(idx_int)
+  pos_w <- if (is.null(weights_clean)) rep(TRUE, n_obs) else weights_clean > 0
+  n_zero <- sum(is_zero & pos_w)
+  n_one <- sum(is_one & pos_w)
+  n_int <- sum(idx_int & pos_w)
   has_zero <- n_zero > 0L
   has_one <- n_one > 0L
 
@@ -107,19 +147,26 @@
     offset_phi <- NULL
   }
 
-  # Map RHS parts 3 and 4 to zero- and one-inflation submodels.
-  # For a 3-part formula y ~ x | z | w when only ones exist (no zeros), part 3
-  # specifies the one-inflation submodel.
+  # RHS part 3 always models the zeros and part 4 the ones. For a class absent
+  # from the data only the placeholder `1` is accepted.
   rhs_zero <- NULL
   rhs_one <- NULL
-  if (dims[2L] == 4L) {
-    if (has_zero) rhs_zero <- 3L
-    if (has_one) rhs_one <- 4L
-  } else if (dims[2L] == 3L) {
-    if (!has_zero && has_one) {
-      rhs_one <- 3L
-    } else if (has_zero) {
+  if (dims[2L] >= 3L) {
+    if (has_zero) {
       rhs_zero <- 3L
+    } else if (!.zois_placeholder_part(fml, 3L)) {
+      stop("Part 3 of the formula models P(Y = 0), but the response has no ",
+           "exact 0 with positive weight; write `1` there, as in ",
+           "y ~ x | z | 1 | w for one-inflated data.", call. = FALSE)
+    }
+  }
+  if (dims[2L] == 4L) {
+    if (has_one) {
+      rhs_one <- 4L
+    } else if (!.zois_placeholder_part(fml, 4L)) {
+      stop("Part 4 of the formula models P(Y = 1), but the response has no ",
+           "exact 1 with positive weight; drop that part or write `1`.",
+           call. = FALSE)
     }
   }
 
@@ -205,18 +252,18 @@
   if (!is.null(X0)) storage.mode(X0) <- "double"
   if (!is.null(X1)) storage.mode(X1) <- "double"
 
-  if (n_int == 0L) {
+  if (!any(idx_int)) {
     stop("No interior observations strictly inside (0, 1).", call. = FALSE)
+  }
+  if (n_int == 0L) {
+    stop("At least one interior observation in (0, 1) must have strictly ",
+         "positive weight.", call. = FALSE)
   }
   min_int <- max(2L, ncol(X))
   if (n_int < min_int) {
     stop("At least max(2, ncol(X)) = ", min_int,
          " interior observations strictly inside (0, 1) are required (found ",
          n_int, ").", call. = FALSE)
-  }
-  if (!is.null(weights_clean) && !any(weights_clean[idx_int] > 0)) {
-    stop("At least one interior observation in (0, 1) must have strictly ",
-         "positive weight.", call. = FALSE)
   }
 
   list(
@@ -264,8 +311,10 @@
 #' @description
 #' Fits a zero-inflated, one-inflated, or zero-one-inflated simplex (ZOIS)
 #' regression model for continuous proportions taking values in the closed
-#' interval \eqn{[0, 1]} (Barndorff-Nielsen and Jorgensen, 1991; Ospina and
-#' Ferrari, 2012). The distribution is a three-component mixture placing point
+#' interval \eqn{[0, 1]} (Barndorff-Nielsen and Jorgensen, 1991). The inflated
+#' structure follows the inflated beta regressions of Ospina and Ferrari (2010)
+#' for both boundaries and Ospina and Ferrari (2012) for one boundary. The
+#' distribution is a three-component mixture placing point
 #' masses \eqn{\pi_0 = P(Y = 0)} at zero and \eqn{\pi_1 = P(Y = 1)} at one, and
 #' a continuous \eqn{\mathrm{Simplex}(\mu, \phi)} density on the interior
 #' \eqn{(0, 1)} with weight \eqn{1 - \pi_0 - \pi_1}:
@@ -291,10 +340,12 @@
 #'         a binary logistic regression models \eqn{\mathrm{logit}(\pi_0)}.
 #'       \item When only exact ones occur (`has_zero = FALSE, has_one = TRUE`),
 #'         a binary logistic regression models \eqn{\mathrm{logit}(\pi_1)}.
-#'       \item When both exact zeros and ones occur (`has_zero = TRUE,
-#'         has_one = TRUE`), a three-category multinomial logistic regression
-#'         with the interior \eqn{(0, 1)} as reference category guarantees
-#'         \eqn{\pi_0 + \pi_1 < 1} identically:
+#'       \item When both occur, a three-category multinomial logistic
+#'         regression with the interior \eqn{(0, 1)} as reference category
+#'         (baseline-category logits) guarantees \eqn{\pi_0 + \pi_1 < 1}:
+#'         \deqn{\eta_{0,i} = \log\frac{\pi_{0,i}}{\pi_{int,i}}, \quad
+#'               \eta_{1,i} = \log\frac{\pi_{1,i}}{\pi_{int,i}}, \quad
+#'               \pi_{int,i} = 1 - \pi_{0,i} - \pi_{1,i},}
 #'         \deqn{\pi_{0,i} = \frac{e^{\eta_{0,i}}}{1 + e^{\eta_{0,i}} + e^{\eta_{1,i}}}, \quad
 #'               \pi_{1,i} = \frac{e^{\eta_{1,i}}}{1 + e^{\eta_{0,i}} + e^{\eta_{1,i}}}.}
 #'       \item When neither zeros nor ones occur in the response, a warning is
@@ -302,18 +353,46 @@
 #'     }
 #' }
 #'
+#' In every case the boundary coefficients are on the scale
+#' \eqn{\log(\pi_0/\pi_{int})} or \eqn{\log(\pi_1/\pi_{int})}, so
+#' \eqn{e^{\alpha}} is the ratio of the probability of that boundary value to
+#' the probability of an interior value; it is an odds ratio of \eqn{\pi_0}
+#' or \eqn{\pi_1} itself only with one boundary class. This is the
+#' parameterization of the `BEINF` family of \pkg{gamlss} (log links for its
+#' \eqn{\nu} and \eqn{\tau}). It differs from that of Ospina and Ferrari
+#' (2010), who model \eqn{P(Y \in \{0, 1\})} and \eqn{P(Y = 1 \mid Y \in
+#' \{0, 1\})}, so boundary coefficients of the two are not comparable.
+#'
 #' Because the interior parameters \eqn{(\beta, \gamma)} and the boundary
 #' parameters \eqn{(\alpha_0, \alpha_1)} are variation-independent, the joint
-#' MLE equals the exact combination of the two submodel fits, the joint
-#' log-likelihood is their exact sum, and the joint variance-covariance matrix
-#' is block diagonal.
+#' log-likelihood is the sum of the two submodel log-likelihoods and the joint
+#' information matrix is block diagonal. With `type = "ML"` the two submodel
+#' fits together are the joint maximum likelihood estimator. With
+#' `type = "REML"` the interior submodel is fitted by REML and the boundary
+#' submodel by maximum likelihood, so the combined estimate is not a joint
+#' maximum likelihood estimate.
 #'
-#' In a three-part formula `y ~ mu_terms | phi_terms | boundary_terms`, part 3
-#' models the zero-inflation component when zeros are present; if the response
-#' contains exact ones and no exact zeros, part 3 is automatically used for the
-#' one-inflation component. Any omitted boundary part defaults to an
-#' intercept-only logit submodel (`~ 1`) whenever that boundary class is
-#' observed.
+#' The right-hand-side parts have fixed meanings: part 1 is the mean, part 2 the
+#' dispersion, part 3 \eqn{P(Y = 0)} and part 4 \eqn{P(Y = 1)}. An omitted
+#' boundary part is an intercept-only submodel (`~ 1`) when that class occurs.
+#' For a class that does not occur, only the placeholder `1` is accepted, and
+#' any other part is an error; write `y ~ x | z | 1 | w` for one-inflated data.
+#' A class occurs when some observation in it has positive prior weight.
+#'
+#' A boundary submodel is (quasi-)separated when its covariates predict a class
+#' perfectly for some observations; its estimates then do not exist. A warning
+#' is issued when a fitted \eqn{\pi_0} or \eqn{\pi_1} is within
+#' \eqn{10^{-8}} of 0 or 1 while the standard error of its linear predictor
+#' exceeds the absolute value of that predictor; the number of such
+#' observations is stored in `n_separated`. The check is numerical: an extreme
+#' but finite estimate with a large standard error can also trigger it.
+#'
+#' The interior submodel follows the convergence rule of [fastsimplexreg()]. The
+#' boundary submodel follows the same rule with a tolerance of at most
+#' \eqn{10^{-10}} and its positive weights scaled to mean one, so its
+#' convergence does not depend on the scale of the weights. Both submodels are
+#' fitted with covariates scaled to unit root mean square and reported in the
+#' original units.
 #'
 #' @param formula A multi-part formula with one to four RHS components:
 #'   `y ~ mu_terms | phi_terms | zero_terms | one_terms`. Each part may carry
@@ -328,14 +407,18 @@
 #'   the interior simplex component: `"log"` (default), `"sqrt"`, or
 #'   `"identity"`.
 #' @param weights Optional non-negative prior observation weights, evaluated
-#'   inside `data` first and then in the calling environment.
+#'   inside `data` first and then in the calling environment. A coefficient that
+#'   cannot be estimated from the observations with positive weight is `NA`.
 #' @param type Character string selecting `"ML"` (default) or `"REML"` for the
-#'   interior simplex submodel.
+#'   interior simplex submodel (Cox--Reid REML as in [fastsimplexreg()]). With
+#'   `"REML"`, `logLik`, `AIC` and `BIC` are evaluated at the REML estimates,
+#'   and `AIC()`, `BIC()` and `glance()` warn.
 #' @param maxit Integer; maximum optimizer iterations for the interior and
 #'   boundary submodels (default `300L`).
 #' @param rel_tol Numeric; relative objective tolerance for the interior
 #'   optimizer.
-#' @param grad_tol Numeric; gradient infinity-norm tolerance.
+#' @param grad_tol Numeric; convergence tolerance on the Newton decrement or the
+#'   gradient (see the Details of [fastsimplexreg()]).
 #' @param n_threads Integer number of OpenMP threads (`0L` requests all
 #'   available threads; default `1L`).
 #' @param inference Logical; if `TRUE` (default), computes the block-diagonal
@@ -360,7 +443,9 @@
 #'   `mu` (conditional interior mean), `dispersion.values` (conditional
 #'   interior dispersion), `pi0`, `pi1`, `linear.predictors`, `residuals`
 #'   (\eqn{y - \hat E[Y]}), `logLik`, `logLik_components`, `AIC`, `BIC`,
-#'   `nobs`, `df`, `df.residual`, `n_boundary`, `has_zero`, `has_one`, `type`,
+#'   `nobs` (observations with positive weight), `df`, `df.residual`,
+#'   `n_boundary` (positive-weight counts of zeros, interior values and ones),
+#'   `n_separated`, `has_zero`, `has_one`, `type`,
 #'   `convergence`, `message`, `iterations`, `n_saturated`, `prior.weights`,
 #'   `offset`, `terms`, `design`, `n_threads`, `na.action`, and optionally
 #'   `model`, `x`, and `y`.
@@ -370,6 +455,11 @@
 #' Some parametric models on the simplex.
 #' *Journal of Multivariate Analysis*, **39**(1), 106--116.
 #' \doi{10.1016/0047-259X(91)90008-P}
+#'
+#' Ospina, R. and Ferrari, S. L. P. (2010).
+#' Inflated beta distributions.
+#' *Statistical Papers*, **51**(1), 111--126.
+#' \doi{10.1007/s00362-008-0125-4}
 #'
 #' Ospina, R. and Ferrari, S. L. P. (2012).
 #' A general class of zero-or-one inflated beta regression models.
@@ -517,10 +607,13 @@ fastsimplexzois <- function(
 
   # 2. Exact boundary binary/multinomial logit fit over all n rows.
   if (has_zero || has_one) {
-    y_cat <- ifelse(design$is_zero, 1L, ifelse(design$is_one, 2L, 0L))
+    # A class without positive-weight observations is not modeled.
+    y_cat <- integer(n)
+    if (has_zero) y_cat[design$is_zero] <- 1L
+    if (has_one) y_cat[design$is_one] <- 2L
 
-    alias_0 <- if (has_zero) .simplex_aliased(design$X0) else logical(0)
-    alias_1 <- if (has_one) .simplex_aliased(design$X1) else logical(0)
+    alias_0 <- if (has_zero) .simplex_aliased_weighted(design$X0, design$weights) else logical(0)
+    alias_1 <- if (has_one) .simplex_aliased_weighted(design$X1, design$weights) else logical(0)
 
     if (any(alias_0) || any(alias_1)) {
       dropped <- c(
@@ -619,6 +712,26 @@ fastsimplexzois <- function(
 
     pi0_hat <- as.numeric(bnd_fit$pi0)
     pi1_hat <- as.numeric(bnd_fit$pi1)
+    k0 <- if (has_zero) ncol(X0_est) else 0L
+    n_sep <- c(
+      zero = if (has_zero) {
+        .zois_n_separated(pi0_hat, as.numeric(bnd_fit$eta0), X0_est, bnd_hess,
+                          seq_len(k0), design$weights)
+      } else 0L,
+      one = if (has_one) {
+        .zois_n_separated(pi1_hat, as.numeric(bnd_fit$eta1), X1_est, bnd_hess,
+                          k0 + seq_len(ncol(X1_est)), design$weights)
+      } else 0L
+    )
+    if (any(n_sep > 0L)) {
+      parts <- c(zero = "P(Y = 0)", one = "P(Y = 1)")[n_sep > 0L]
+      warning("fastsimplexzois(): fitted ", paste(parts, collapse = " and "),
+              " numerically 0 or 1 for ", paste(n_sep[n_sep > 0L], collapse = " and "),
+              " observation(s). The boundary submodel appears to be ",
+              "(quasi-)separated by its covariates: its coefficients and ",
+              "standard errors are then not reliable. Use fewer boundary covariates or a bias-reduced ",
+              "(Firth) logistic fit for that part.", call. = FALSE)
+    }
     eta0_hat <- if (has_zero) stats::setNames(as.numeric(bnd_fit$eta0), obs_names) else NULL
     eta1_hat <- if (has_one) stats::setNames(as.numeric(bnd_fit$eta1), obs_names) else NULL
     logLik_bnd <- -as.numeric(bnd_fit$value)
@@ -641,6 +754,7 @@ fastsimplexzois <- function(
     pi1_hat <- rep(0.0, n)
     eta0_hat <- NULL
     eta1_hat <- NULL
+    n_sep <- c(zero = 0L, one = 0L)
     logLik_bnd <- 0.0
     df_bnd <- 0L
     bnd_conv <- 0L
@@ -691,7 +805,9 @@ fastsimplexzois <- function(
   df_int <- sum(!alias_int)
   df_total <- as.integer(df_int + df_bnd)
   aic_total <- -2 * logLik_total + 2 * df_total
-  bic_total <- -2 * logLik_total + log(n) * df_total
+  # Zero-weight observations are not counted, as in stats::glm().
+  n_pos <- if (is.null(design$weights)) n else sum(design$weights > 0)
+  bic_total <- -2 * logLik_total + log(n_pos) * df_total
 
   overall_fitted <- pi1_hat + (1 - pi0_hat - pi1_hat) * mu_hat
   resid_hat <- response - overall_fitted
@@ -721,8 +837,8 @@ fastsimplexzois <- function(
     link = list(
       mean = link_spec$name,
       dispersion = disp_spec$name,
-      zero = if (has_zero) "logit" else NULL,
-      one = if (has_one) "logit" else NULL
+      zero = if (has_zero) .zois_link_label(has_zero, has_one) else NULL,
+      one = if (has_one) .zois_link_label(has_zero, has_one) else NULL
     ),
     type = type,
     has_zero = has_zero,
@@ -764,9 +880,9 @@ fastsimplexzois <- function(
     logLik_components = c(interior = logLik_int, boundary = logLik_bnd),
     AIC = aic_total,
     BIC = bic_total,
-    nobs = as.integer(n),
+    nobs = as.integer(n_pos),
     df = df_total,
-    df.residual = as.integer(n - df_total),
+    df.residual = as.integer(n_pos - df_total),
     convergence = conv_total,
     convergence_components = c(interior = int_conv, boundary = bnd_conv),
     message = msg_total,
@@ -775,6 +891,7 @@ fastsimplexzois <- function(
       boundary = bnd_iter
     ),
     n_saturated = as.integer(int_fit$n_saturated),
+    n_separated = n_sep,
     prior.weights = if (is.null(design$weights)) NULL
                     else stats::setNames(design$weights, obs_names),
     offset = list(

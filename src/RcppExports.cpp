@@ -592,6 +592,67 @@ BEGIN_RCPP
     return rcpp_result_gen;
 END_RCPP
 }
+// simplex_mixed_reml_cpp
+Rcpp::List simplex_mixed_reml_cpp(const arma::vec& start, const arma::vec& y, const arma::mat& X, const arma::mat& Z, const arma::mat& W, const arma::uvec& starts, const int q, const int mean_link, const int nAGQ, const int maxit, const double rel_tol, const double grad_tol, const int n_threads, const int inner_maxit, const double inner_tol, const bool trace, Rcpp::Nullable<Rcpp::NumericVector> off_mu_, Rcpp::Nullable<Rcpp::NumericVector> off_phi_, Rcpp::Nullable<Rcpp::NumericVector> weights_, const double rel_step, const double psi_step, const bool hessian, const double psi_hess_step);
+RcppExport SEXP _fastsimplexreg_simplex_mixed_reml_cpp(SEXP startSEXP, SEXP ySEXP, SEXP XSEXP, SEXP ZSEXP, SEXP WSEXP, SEXP startsSEXP, SEXP qSEXP, SEXP mean_linkSEXP, SEXP nAGQSEXP, SEXP maxitSEXP, SEXP rel_tolSEXP, SEXP grad_tolSEXP, SEXP n_threadsSEXP, SEXP inner_maxitSEXP, SEXP inner_tolSEXP, SEXP traceSEXP, SEXP off_mu_SEXP, SEXP off_phi_SEXP, SEXP weights_SEXP, SEXP rel_stepSEXP, SEXP psi_stepSEXP, SEXP hessianSEXP, SEXP psi_hess_stepSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::vec& >::type start(startSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type Z(ZSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type W(WSEXP);
+    Rcpp::traits::input_parameter< const arma::uvec& >::type starts(startsSEXP);
+    Rcpp::traits::input_parameter< const int >::type q(qSEXP);
+    Rcpp::traits::input_parameter< const int >::type mean_link(mean_linkSEXP);
+    Rcpp::traits::input_parameter< const int >::type nAGQ(nAGQSEXP);
+    Rcpp::traits::input_parameter< const int >::type maxit(maxitSEXP);
+    Rcpp::traits::input_parameter< const double >::type rel_tol(rel_tolSEXP);
+    Rcpp::traits::input_parameter< const double >::type grad_tol(grad_tolSEXP);
+    Rcpp::traits::input_parameter< const int >::type n_threads(n_threadsSEXP);
+    Rcpp::traits::input_parameter< const int >::type inner_maxit(inner_maxitSEXP);
+    Rcpp::traits::input_parameter< const double >::type inner_tol(inner_tolSEXP);
+    Rcpp::traits::input_parameter< const bool >::type trace(traceSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type off_mu_(off_mu_SEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type off_phi_(off_phi_SEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type weights_(weights_SEXP);
+    Rcpp::traits::input_parameter< const double >::type rel_step(rel_stepSEXP);
+    Rcpp::traits::input_parameter< const double >::type psi_step(psi_stepSEXP);
+    Rcpp::traits::input_parameter< const bool >::type hessian(hessianSEXP);
+    Rcpp::traits::input_parameter< const double >::type psi_hess_step(psi_hess_stepSEXP);
+    rcpp_result_gen = Rcpp::wrap(simplex_mixed_reml_cpp(start, y, X, Z, W, starts, q, mean_link, nAGQ, maxit, rel_tol, grad_tol, n_threads, inner_maxit, inner_tol, trace, off_mu_, off_phi_, weights_, rel_step, psi_step, hessian, psi_hess_step));
+    return rcpp_result_gen;
+END_RCPP
+}
+// simplex_mixed_reml_eval_cpp
+Rcpp::List simplex_mixed_reml_eval_cpp(const arma::vec& theta, const arma::vec& y, const arma::mat& X, const arma::mat& Z, const arma::mat& W, const arma::uvec& starts, const int q, const int mean_link, const int nAGQ, const int n_threads, const int inner_maxit, const double inner_tol, Rcpp::Nullable<Rcpp::NumericVector> off_mu_, Rcpp::Nullable<Rcpp::NumericVector> off_phi_, Rcpp::Nullable<Rcpp::NumericVector> weights_, const double rel_step, const double psi_step, const bool need_grad);
+RcppExport SEXP _fastsimplexreg_simplex_mixed_reml_eval_cpp(SEXP thetaSEXP, SEXP ySEXP, SEXP XSEXP, SEXP ZSEXP, SEXP WSEXP, SEXP startsSEXP, SEXP qSEXP, SEXP mean_linkSEXP, SEXP nAGQSEXP, SEXP n_threadsSEXP, SEXP inner_maxitSEXP, SEXP inner_tolSEXP, SEXP off_mu_SEXP, SEXP off_phi_SEXP, SEXP weights_SEXP, SEXP rel_stepSEXP, SEXP psi_stepSEXP, SEXP need_gradSEXP) {
+BEGIN_RCPP
+    Rcpp::RObject rcpp_result_gen;
+    Rcpp::RNGScope rcpp_rngScope_gen;
+    Rcpp::traits::input_parameter< const arma::vec& >::type theta(thetaSEXP);
+    Rcpp::traits::input_parameter< const arma::vec& >::type y(ySEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type X(XSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type Z(ZSEXP);
+    Rcpp::traits::input_parameter< const arma::mat& >::type W(WSEXP);
+    Rcpp::traits::input_parameter< const arma::uvec& >::type starts(startsSEXP);
+    Rcpp::traits::input_parameter< const int >::type q(qSEXP);
+    Rcpp::traits::input_parameter< const int >::type mean_link(mean_linkSEXP);
+    Rcpp::traits::input_parameter< const int >::type nAGQ(nAGQSEXP);
+    Rcpp::traits::input_parameter< const int >::type n_threads(n_threadsSEXP);
+    Rcpp::traits::input_parameter< const int >::type inner_maxit(inner_maxitSEXP);
+    Rcpp::traits::input_parameter< const double >::type inner_tol(inner_tolSEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type off_mu_(off_mu_SEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type off_phi_(off_phi_SEXP);
+    Rcpp::traits::input_parameter< Rcpp::Nullable<Rcpp::NumericVector> >::type weights_(weights_SEXP);
+    Rcpp::traits::input_parameter< const double >::type rel_step(rel_stepSEXP);
+    Rcpp::traits::input_parameter< const double >::type psi_step(psi_stepSEXP);
+    Rcpp::traits::input_parameter< const bool >::type need_grad(need_gradSEXP);
+    rcpp_result_gen = Rcpp::wrap(simplex_mixed_reml_eval_cpp(theta, y, X, Z, W, starts, q, mean_link, nAGQ, n_threads, inner_maxit, inner_tol, off_mu_, off_phi_, weights_, rel_step, psi_step, need_grad));
+    return rcpp_result_gen;
+END_RCPP
+}
 
 static const R_CallMethodDef CallEntries[] = {
     {"_fastsimplexreg_dsimplex_cpp", (DL_FUNC) &_fastsimplexreg_dsimplex_cpp, 5},
@@ -624,6 +685,8 @@ static const R_CallMethodDef CallEntries[] = {
     {"_fastsimplexreg_simplex_mixed_predict_new_cpp", (DL_FUNC) &_fastsimplexreg_simplex_mixed_predict_new_cpp, 12},
     {"_fastsimplexreg_simplex_mixed_D_from_omega_cpp", (DL_FUNC) &_fastsimplexreg_simplex_mixed_D_from_omega_cpp, 2},
     {"_fastsimplexreg_simplex_mixed_omega_from_D_cpp", (DL_FUNC) &_fastsimplexreg_simplex_mixed_omega_from_D_cpp, 1},
+    {"_fastsimplexreg_simplex_mixed_reml_cpp", (DL_FUNC) &_fastsimplexreg_simplex_mixed_reml_cpp, 23},
+    {"_fastsimplexreg_simplex_mixed_reml_eval_cpp", (DL_FUNC) &_fastsimplexreg_simplex_mixed_reml_eval_cpp, 18},
     {NULL, NULL, 0}
 };
 

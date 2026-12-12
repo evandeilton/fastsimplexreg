@@ -354,12 +354,24 @@ fig_realdata <- function() {
 }
 
 ## =====================================================================
-## FIGURE 6 -- Mixed model scaling (no CRAN competitor exists)
+## FIGURE 6 -- Mixed model scaling (fastsimplexregmixed only)
 ## =====================================================================
 fig_mixed <- function() {
-  d <- results %>% filter(scenario == "mixed") %>%
+  cells <- results %>% filter(scenario == "mixed") %>%
     group_by(package, J, nAGQ) %>%
-    summarise(med = median(time_sec), conv = all(converged), .groups = "drop") %>%
+    summarise(med = median(time_sec), conv = all(converged), .groups = "drop")
+  # Cells that did not converge are excluded; the caption
+  # lists them from the data.
+  excl <- cells %>% filter(!conv) %>% distinct(J, nAGQ) %>% arrange(J, nAGQ)
+  excl_txt <- if (nrow(excl) > 0L) {
+    paste0("Excluded (not converged): ",
+           paste0("J = ", format(excl$J, big.mark = ","), " / nAGQ = ",
+                  excl$nAGQ, collapse = "; "), ". ")
+  } else {
+    ""
+  }
+  d <- cells %>%
+    filter(conv) %>%
     mutate(threads = ifelse(grepl("4 threads", package),
                             "4 threads", "1 thread"),
            threads = factor(threads, levels = c("1 thread","4 threads")),
@@ -370,32 +382,26 @@ fig_mixed <- function() {
 
   ggplot(d, aes(J, med, colour = threads)) +
     geom_line(aes(linetype = threads), linewidth = 0.9) +
-    geom_point(aes(shape = conv), size = 2.8) +
+    geom_point(size = 2.8) +
     facet_wrap(~ nAGQ_lab) +
     scale_colour_manual(values = tcol) +
     scale_linetype_manual(values = c("1 thread"="solid","4 threads"="22"),
                           guide = "none") +
-    scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 4),
-                       labels = c(`TRUE` = "converged",
-                                  `FALSE` = "not converged"),
-                       name = NULL, drop = FALSE) +
     scale_x_log10(breaks = c(50, 200, 1000)) +
     scale_y_log10(labels = label_number(accuracy = 0.01)) +
     labs(
-      title = "The simplex mixed model is tractable — where nothing else exists",
+      title = "Scaling of the simplex mixed model",
       subtitle = paste0("fastsimplexregmixed fit time vs number of clusters J, ",
-                        "by quadrature order (no CRAN simplex/beta GLMM exists)"),
+                        "by quadrature order"),
       x = "Number of clusters  J  (log10; n = 400 / 1,600 / 8,000)",
       y = "Fit time  (seconds, log10)",
       caption = wrap_cap(
-        "No CRAN package fits a simplex mixed model, so this is ",
-        "fastsimplexregmixed's own scaling. 4 threads ~ halves the time; the ",
-        "J = 1,000 / nAGQ = 1 cell did not converge (marked ✕) — higher nAGQ ",
-        "is more stable. ", sci_source)
+        "fastsimplexregmixed's own scaling (other simplex GLMM fitters, such ",
+        "as gamlss with re() and GLMMadaptive with a custom family, were not ",
+        "timed). ", excl_txt, sci_source)
     ) +
     theme_bench() +
-    guides(colour = guide_legend(order = 1),
-           shape  = guide_legend(order = 2))
+    guides(colour = guide_legend(order = 1))
 }
 
 ## =====================================================================

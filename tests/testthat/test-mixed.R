@@ -64,7 +64,7 @@ test_that("the AGHQ marginal reduces to the fixed-effects fit as Sigma -> 0", {
   expect_equal(mix_nll, fe_nll, tolerance = 1e-4)
 })
 
-test_that("analytic AGHQ gradient matches numerical differentiation", {
+test_that("the exact AGHQ gradient matches numerical differentiation", {
   skip_if_not_installed("numDeriv")
   dat <- sim_mixed(J = 30L, nj = 8L)
   ns <- getNamespace("fastsimplexreg")
@@ -276,15 +276,13 @@ test_that("non-convergence is signaled and standard errors are withheld", {
   # sensible region cannot take a single step, which is the case the stopping
   # rule must still refuse to call convergence.
   dat <- sim_mixed(J = 40L, nj = 6L, seed = 7L)
-  # The stall is driven through the dispersion: exp(-700) underflows, so the
-  # objective is non-finite along every direction and no step size rescues it.
-  # (A saturated MEAN start is no longer a stall -- from 0.2.4 the scaled first
-  # trial step escapes it -- so it can no longer serve as this test's fixture.)
+  # The stall is driven through the dispersion: with phi = exp(-600) every
+  # trial step makes the objective non-finite, so no step size rescues it.
   expect_warning(
     fit <- withCallingHandlers(
       fastsimplexregmixed(y ~ x1 | z1, random = ~ 1 | g, data = dat,
                           nAGQ = 5L, n_threads = 1L, maxit = 1L,
-                          start = c(0, 0, -700, 0, 0)),
+                          start = c(0, 0, -600, 0, 0)),
       warning = function(w) if (grepl("saturated", conditionMessage(w)))
         invokeRestart("muffleWarning")),
     "did not converge")
@@ -327,22 +325,15 @@ test_that("unbalanced clusters (including singletons) are handled", {
 })
 
 
-# Convergence reporting at a modest nAGQ. Before 0.2.3 the optimizer terminated
-# with code 2 ("line search failed") on ~26% of mixed fits over a grid of
-# 240 (J, nj, nAGQ, seed) combinations -- and, because standard errors are only
-# computed at a converged fit, those perfectly good fits silently lost their
-# inference. Restarting from the reported stopping point gained ~1e-11 in
-# log-likelihood: it was an optimum, not a failure.
-#
-# The cause is that the analytic score is the exact score of the TRUE marginal
-# likelihood (Fisher's identity), not of its nAGQ-point quadrature
-# approximation, so `grad_tol` is unreachable when nAGQ is small.
+# Convergence at a modest nAGQ: the optimizer uses the exact gradient of the
+# reported objective, so it stops at a stationary point with code 0.
 test_that("a modest nAGQ converges instead of reporting a spurious failure", {
   dat <- sim_mixed(J = 30L, nj = 4L, seed = 7L)
   fit <- fastsimplexregmixed(y ~ x1 | z1, random = ~ 1 | g, data = dat,
                              nAGQ = 5L, n_threads = 1L)
   expect_identical(fit$convergence, 0L)
-  expect_match(fit$message, "floor|tolerance satisfied")
+  expect_match(fit$message, "^Converged: ")
+  expect_lt(max(abs(fit$gradient)), 1e-3)
   # The point of converging is that inference is no longer withheld.
   expect_true(all(is.finite(fit$standard_errors)))
   expect_false(is.null(fit$vcov))
@@ -444,18 +435,15 @@ test_that("the AGHQ sequence converges as nAGQ grows (q = 2)", {
   expect_true(all(diff(steps) < 0))
 })
 
-test_that("nAGQ below 5 warns that the standard errors are unreliable", {
+test_that("small nAGQ fits without a warning; a fractional nAGQ is truncated", {
   dat <- sim_mixed(J = 20L, nj = 5L, seed = 2L)
-  expect_warning(
+  expect_no_warning(
     fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat, nAGQ = 1L,
-                        n_threads = 1L, inference = FALSE),
-    "below the supported minimum")
-  # nAGQ = 2.7 trips BOTH guards: it is truncated to 2, and 2 is below 5.
-  w <- testthat::capture_warnings(
-    fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat, nAGQ = 2.7,
                         n_threads = 1L, inference = FALSE))
-  expect_match(w, "truncated", all = FALSE)
-  expect_match(w, "below the supported minimum", all = FALSE)
+  expect_warning(
+    fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat, nAGQ = 2.7,
+                        n_threads = 1L, inference = FALSE),
+    "truncated")
 })
 
 test_that("inner_maxit below 10 is refused", {

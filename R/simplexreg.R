@@ -43,8 +43,9 @@
 #' @param maxit Integer; maximum number of outer optimizer iterations.
 #' @param rel_tol Numeric; positive tolerance on the relative change of the
 #'   objective between consecutive iterations.
-#' @param grad_tol Numeric; positive absolute tolerance on the infinity norm
-#'   of the gradient of the negative log-likelihood.
+#' @param grad_tol Numeric; positive convergence tolerance on the Newton
+#'   decrement or the gradient (see the Details of [fastsimplexreg()] and
+#'   [fastsimplexregmixed()]).
 #' @param n_threads Integer; number of OpenMP threads (`0L` requests all
 #'   available threads; default `1L`).
 #' @param inference Logical; if `TRUE`, computes the information matrix,
@@ -501,19 +502,33 @@ fastsimplexreg.control <- function(
 }
 
 
+# Internal: aliased columns judged from the rows with positive prior weight, as
+# stats::glm() does.
+.simplex_aliased_weighted <- function(M, weights = NULL) {
+  if (!is.null(weights) && any(weights == 0)) {
+    M <- M[weights > 0, , drop = FALSE]
+  }
+  .simplex_aliased(M)
+}
+
+
 # Internal: detect aliased columns of the mean design X and the dispersion
 # design Z, warn naming them, and stop when a whole design is aliased. Shared by
-# fastsimplexreg(), fastsimplexreg.fit() and fastsimplexregmixed().
-.simplex_check_alias <- function(X, Z) {
-  alias_x <- .simplex_aliased(X)
-  alias_z <- .simplex_aliased(Z)
+# the fixed-effects, mixed-effects and GEE fitters.
+.simplex_check_alias <- function(X, Z, weights = NULL) {
+  alias_x <- .simplex_aliased_weighted(X, weights)
+  alias_z <- .simplex_aliased_weighted(Z, weights)
   if (any(alias_x) || any(alias_z)) {
     warning("Design is rank deficient: ",
             paste(c(colnames(X)[alias_x], colnames(Z)[alias_z]),
                   collapse = ", "),
             " ", if (sum(alias_x, alias_z) == 1L) "is" else "are",
-            " a linear combination of the other columns and cannot be ",
-            "estimated. Coefficient(s) reported as NA.", call. = FALSE)
+            " a linear combination of the other columns",
+            if (!is.null(weights) && any(weights == 0)) {
+              " in the rows with positive weight"
+            },
+            " and cannot be estimated. Coefficient(s) reported as NA.",
+            call. = FALSE)
   }
   if (all(alias_x) || all(alias_z)) {
     stop("Every column of the ", if (all(alias_x)) "mean" else "dispersion",
@@ -543,6 +558,150 @@ fastsimplexreg.control <- function(
 }
 
 
+# Internal helper: REML starting values. The REML iterations start from the ML
+# fit when it converges; with a constant dispersion and no dispersion offset, gamma starts at the
+# closed-form REML estimate sum(w d) / (sum(w) - p) evaluated at the ML means.
+.simplex_reml_start <- function(start, y, X, Z, link_spec, disp_spec, ctrl,
+                                n_threads, off_mu, off_phi, w) {
+  ml <- tryCatch(
+    simplex_bfgs_cpp(
+      start = start, y = y, X = X, Z = Z, mean_link = link_spec$id,
+      maxit = ctrl$maxit, rel_tol = ctrl$rel_tol, grad_tol = ctrl$grad_tol,
+      n_threads = n_threads, trace = FALSE, off_mu_ = off_mu,
+      off_phi_ = off_phi, disp_link = disp_spec$id, weights_ = w
+    ),
+    error = function(e) NULL
+  )
+  if (is.null(ml) || !identical(as.integer(ml$convergence), 0L) ||
+      !all(is.finite(ml$par))) {
+    return(start)
+  }
+  start <- as.numeric(ml$par)
+
+  p <- ncol(X)
+  z1 <- if (ncol(Z) == 1L) Z[1L, 1L] else NA_real_
+  constant_disp <- ncol(Z) == 1L && is.finite(z1) && z1 != 0 &&
+    all(Z[, 1L] == z1) && !length(off_phi)
+  if (constant_disp) {
+    eta <- if (p > 0L) drop(X %*% start[seq_len(p)]) else rep(0, length(y))
+    if (length(off_mu)) eta <- eta + off_mu
+    mu <- simplex_linkinv(eta, link = link_spec$name)
+    dev <- (y - mu)^2 / (y * (1 - y) * mu^2 * (1 - mu)^2)
+    ww <- if (is.null(w)) rep(1, length(y)) else w
+    phi <- sum(ww * dev) / (sum(ww) - p)
+    eta_phi <- switch(disp_spec$name, log = log(phi), sqrt = sqrt(phi),
+                      identity = phi)
+    if (is.finite(eta_phi) && is.finite(phi) && phi > 0) {
+      start[p + 1L] <- eta_phi / z1
+    }
+  }
+  start
+}
+
+
+# Internal: ML fit with constant dispersion, as starting values c(beta, gamma) of
+# a REML run. NULL when Z has no constant column or the fit does not converge.
+.simplex_constant_disp_start <- function(start, y, X, Z, link_spec, disp_spec,
+                                         ctrl, n_threads, off_mu, off_phi, w) {
+  p <- ncol(X)
+  rows <- if (is.null(w)) seq_along(y) else which(w > 0)
+  is_const <- apply(Z[rows, , drop = FALSE], 2L, function(z) {
+    z[1L] != 0 && all(z == z[1L])
+  })
+  j <- match(TRUE, is_const)
+  if (is.na(j)) return(NULL)
+  res <- tryCatch(
+    simplex_bfgs_cpp(
+      start = start[c(seq_len(p), p + j)], y = y, X = X, Z = Z[, j, drop = FALSE],
+      mean_link = link_spec$id, maxit = ctrl$maxit, rel_tol = ctrl$rel_tol,
+      grad_tol = ctrl$grad_tol, n_threads = n_threads, trace = FALSE,
+      off_mu_ = off_mu, off_phi_ = off_phi, disp_link = disp_spec$id, weights_ = w
+    ),
+    error = function(e) NULL
+  )
+  if (is.null(res) || !identical(as.integer(res$convergence), 0L)) return(NULL)
+  out <- numeric(p + ncol(Z))
+  out[c(seq_len(p), p + j)] <- as.numeric(res$par)
+  out
+}
+
+
+# Internal: run the REML optimizer from each starting vector. The restricted
+# likelihood can have several local maxima and can be unbounded near a singular
+# mean information matrix. With `all = TRUE` every start is run and the converged
+# run with the largest restricted log-likelihood is returned (the first one in a
+# tie); with `all = FALSE` the first converged run is returned. When no run
+# converges, the start given by `fallback()` is tried. Failing that, the run closest to stationarity (smallest gradient of the scaled
+# problem) is returned; an error is raised only if no run produced estimates.
+.simplex_reml_multistart <- function(run, starts, all = TRUE,
+                                     fallback = function() NULL) {
+  best <- NULL
+  fits <- list()
+  errs <- character(0)
+  tried <- list()
+  for (i in seq_len(length(starts) + 1L)) {
+    last <- i > length(starts)
+    if (last && !is.null(best)) break
+    st <- if (last) fallback() else starts[[i]]
+    if (is.null(st) || any(vapply(tried, identical, logical(1), st))) next
+    tried <- c(tried, list(st))
+    res <- tryCatch(run(st), error = function(e) {
+      errs <<- c(errs, conditionMessage(e))
+      NULL
+    })
+    if (is.null(res)) next
+    if (identical(as.integer(res$convergence), 0L)) {
+      if (!all) return(res)
+      tie <- 1e-8 * (1 + abs(res$reml_value))
+      if (is.null(best) || res$reml_value < best$reml_value - tie) best <- res
+    }
+    fits <- c(fits, list(res))
+  }
+  if (!is.null(best)) return(best)
+  if (!length(fits)) stop(errs[1L], call. = FALSE)
+  g <- vapply(fits, function(f) f$max_scaled_gradient, numeric(1))
+  g[!is.finite(g)] <- Inf
+  fits[[which.min(g)]]
+}
+
+
+# Internal: detect a fitted dispersion that collapses toward zero. Returns NULL
+# when there is none, otherwise `note` (text for the user) and `unbounded`
+# (affine dispersion predictor at zero: the log-likelihood has no maximum).
+.simplex_dispersion_collapse <- function(phi, eta_phi, link.phi,
+                                         weights = NULL) {
+  keep <- is.finite(phi) & is.finite(eta_phi)
+  if (!is.null(weights)) keep <- keep & weights > 0
+  phi <- phi[keep]
+  eta_phi <- eta_phi[keep]
+  if (length(phi) < 2L) return(NULL)
+  affine <- link.phi %in% c("sqrt", "identity")
+  at_zero <- if (affine) {
+    eta_phi < sqrt(.Machine$double.eps) * max(eta_phi)
+  } else {
+    rep(FALSE, length(phi))
+  }
+  hit <- at_zero | phi < 1e-10 * max(phi)
+  if (!any(hit)) return(NULL)
+  list(
+    unbounded = any(at_zero),
+    note = paste0(
+      "The fitted dispersion collapses toward 0 at ", sum(hit),
+      " observation(s) (min phi = ", format(min(phi), digits = 3),
+      ", max phi = ", format(max(phi), digits = 3), "): ",
+      if (affine) {
+        paste0("the likelihood is unbounded as the dispersion linear ",
+               "predictor approaches 0. Consider a simpler dispersion ",
+               "submodel or link.phi = \"log\".")
+      } else {
+        paste0("the likelihood can be unbounded when observations are fitted ",
+               "almost exactly. Consider a simpler dispersion submodel.")
+      }
+    )
+  )
+}
+
+
 # Internal core fitter shared by fastsimplexreg() and fastsimplexreg.fit().
 .simplex_fit_core <- function(
     y, X, Z, link_spec, start, ctrl, n_threads,
@@ -552,7 +711,8 @@ fastsimplexreg.control <- function(
     type = "ML",
     weights = NULL) {
 
-  alias <- .simplex_check_alias(X, Z)
+  w <- if (is.null(weights)) NULL else .as_double_fast(weights)
+  alias <- .simplex_check_alias(X, Z, w)
   alias_x <- alias$x
   alias_z <- alias$z
   X_full <- X
@@ -564,8 +724,21 @@ fastsimplexreg.control <- function(
 
   off_mu <- if (is.null(offset_mu)) numeric(0) else offset_mu
   off_phi <- if (is.null(offset_phi)) numeric(0) else offset_phi
-  w <- if (is.null(weights)) NULL else .as_double_fast(weights)
 
+  if (type == "REML") {
+    # The restricted likelihood has the term ((sum(w) - p) / 2) log(phi), so it
+    # is unbounded or flat unless the weights exceed the mean coefficients.
+    sum_w <- if (is.null(w)) length(y) else sum(w)
+    n_pos <- if (is.null(w)) length(y) else sum(w > 0)
+    if (!(sum_w - p > 0) || n_pos <= p) {
+      stop("REML is undefined here: the sum of the prior weights (",
+           format(sum_w), ") and the number of observations with positive ",
+           "weight (", n_pos, ") must exceed the number of estimable mean ",
+           "coefficients (", p, "). Use type = \"ML\".", call. = FALSE)
+    }
+  }
+
+  user_start <- !is.null(start)
   if (is.null(start)) {
     start <- .simplex_start(
       y, X_est, Z_est,
@@ -585,22 +758,43 @@ fastsimplexreg.control <- function(
   }
 
   if (type == "REML") {
-    opt <- simplex_reml_cpp(
-      start = start,
-      y = y,
-      X = X_est,
-      Z = Z_est,
-      mean_link = link_spec$id,
-      maxit = ctrl$maxit,
-      rel_tol = ctrl$rel_tol,
-      grad_tol = ctrl$grad_tol,
-      n_threads = n_threads,
-      trace = isTRUE(trace),
-      off_mu_ = off_mu,
-      off_phi_ = off_phi,
-      disp_link = disp_spec$id,
-      weights_ = w
-    )
+    run_reml <- function(st) {
+      simplex_reml_cpp(
+        start = st,
+        y = y,
+        X = X_est,
+        Z = Z_est,
+        mean_link = link_spec$id,
+        maxit = ctrl$maxit,
+        rel_tol = ctrl$rel_tol,
+        grad_tol = ctrl$grad_tol,
+        n_threads = n_threads,
+        trace = isTRUE(trace),
+        off_mu_ = off_mu,
+        off_phi_ = off_phi,
+        disp_link = disp_spec$id,
+        weights_ = w
+      )
+    }
+    opt <- if (user_start) {
+      run_reml(start)
+    } else {
+      .simplex_reml_multistart(
+        run_reml,
+        starts = list(
+          .simplex_reml_start(start, y, X_est, Z_est, link_spec, disp_spec,
+                              ctrl, n_threads, off_mu, off_phi, w),
+          start
+        ),
+        # Multiple stationary points are mainly a small-sample feature.
+        all = n_pos <= 200L,
+        fallback = function() {
+          .simplex_constant_disp_start(start, y, X_est, Z_est, link_spec,
+                                       disp_spec, ctrl, n_threads, off_mu,
+                                       off_phi, w)
+        }
+      )
+    }
     reml_logLik <- -as.numeric(opt$reml_value)
   } else {
     opt <- simplex_bfgs_cpp(
@@ -641,13 +835,28 @@ fastsimplexreg.control <- function(
   )
   logLik_value <- -as.numeric(opt$value)
   k <- length(theta_est)
-  n <- length(y)
+  # Zero-weight observations are not counted, as in stats::glm().
+  n <- if (is.null(w)) length(y) else sum(w > 0)
 
-  converged <- as.integer(opt$convergence) == 0L
+  conv_code <- as.integer(opt$convergence)
+  conv_msg <- as.character(opt$message)
+  collapse <- .simplex_dispersion_collapse(
+    phi = as.numeric(pred$phi), eta_phi = as.numeric(pred$eta_phi),
+    link.phi = disp_spec$name, weights = w
+  )
+  if (!is.null(collapse)) {
+    # An affine dispersion predictor that reaches zero has no interior maximum.
+    if (collapse$unbounded && conv_code == 0L) conv_code <- 2L
+    if (conv_code == 0L) {
+      warning(what, ": ", collapse$note, call. = FALSE)
+    } else {
+      conv_msg <- paste(conv_msg, collapse$note)
+    }
+  }
+  converged <- conv_code == 0L
   if (!converged) {
-    warning(what, " did not converge (code ", opt$convergence, ": ",
-            opt$message, "). Estimates and standard errors are unreliable.",
-            call. = FALSE)
+    warning(what, " did not converge (code ", conv_code, ": ", conv_msg,
+            "). Estimates and standard errors are unreliable.", call. = FALSE)
   }
 
   vc <- NULL
@@ -691,7 +900,8 @@ fastsimplexreg.control <- function(
     }
     dimnames(hessian) <- list(est_names, est_names)
 
-    inf <- .simplex_vcov(hessian, est_names, what = what)
+    inf <- .simplex_vcov(hessian, est_names, what = what,
+                         reml = type == "REML")
     vc <- inf$vcov
     se <- inf$se
     vcov_rank <- inf$rank
@@ -769,8 +979,8 @@ fastsimplexreg.control <- function(
     BIC = -2 * logLik_value + log(n) * k,
     nobs = n,
     df.residual = n - k,
-    convergence = as.integer(opt$convergence),
-    message = as.character(opt$message),
+    convergence = conv_code,
+    message = conv_msg,
     iterations = as.integer(opt$iterations),
     function_evaluations = as.integer(opt$function_evaluations),
     gradient_evaluations = as.integer(opt$gradient_evaluations),
@@ -804,6 +1014,87 @@ fastsimplexreg.control <- function(
 #' analytic observed and expected information matrices, link transformations and
 #' native optimizer run entirely in C++ with optional OpenMP parallelism.
 #'
+#' @details
+#' With prior weights \eqn{w_i}, the log-likelihood is
+#' \eqn{\ell(\beta, \gamma) = \sum_i w_i \{-\frac{1}{2}\log(2\pi\phi_i) -
+#' \frac{3}{2}\log[y_i(1 - y_i)] - d(y_i; \mu_i)/(2\phi_i)\}}, with unit
+#' deviance \eqn{d(y; \mu) = (y - \mu)^2 / \{y(1 - y)\mu^2(1 - \mu)^2\}}.
+#'
+#' **REML.** With `type = "REML"`, the dispersion coefficients maximize the
+#' Cox--Reid (1987) adjusted profile log-likelihood
+#' \deqn{\ell_R(\gamma) = \ell(\hat\beta_\gamma, \gamma) -
+#'   \frac{1}{2} \log\det J_{\beta\beta}(\hat\beta_\gamma, \gamma),}
+#' where \eqn{\hat\beta_\gamma} is the maximum likelihood estimate of
+#' \eqn{\beta} for fixed \eqn{\gamma} and
+#' \deqn{J_{\beta\beta} = -\frac{\partial^2 \ell}{\partial\beta\,
+#'   \partial\beta^\top} = X^\top \mathrm{diag}\{w_i c_i / \phi_i\} X,
+#'   \qquad c_i = \frac{1}{2} \frac{\partial^2 d(y_i; \mu_i)}{\partial
+#'   \eta_i^2} = \frac{1}{2}\{d_{\mu\mu}(\mu_i')^2 + d_\mu \mu_i''\},}
+#' is the observed information of the mean coefficients (\eqn{\mu_i'} and
+#' \eqn{\mu_i''} are derivatives of the inverse mean link). The mean and
+#' dispersion parameters are orthogonal, so the adjustment accounts for the
+#' \eqn{p} estimable mean coefficients. The reported mean coefficients are
+#' \eqn{\hat\beta_{\hat\gamma}}. \eqn{\ell_R} is maximized by BFGS on its
+#' analytic gradient, which includes the dependence of \eqn{\hat\beta_\gamma}
+#' on \eqn{\gamma}. \eqn{\ell_R} is defined only where
+#' \eqn{J_{\beta\beta}} is positive definite, and it can be unbounded above
+#' near dispersion values where \eqn{J_{\beta\beta}} becomes singular, so the
+#' reported estimate is an interior local maximum of \eqn{\ell_R}. Trial
+#' points where \eqn{J_{\beta\beta}} is not positive definite are rejected by
+#' the line search. Unless `start` is supplied, the optimizer starts from the
+#' maximum likelihood estimates and, if that run does not converge, restarts
+#' from the default starting values and then from the maximum likelihood fit with
+#' constant dispersion; when no run reaches a stationary point, the fit is
+#' returned with `convergence = 2`. With at most 200
+#' observations of positive weight, the first two runs are always made and the stationary
+#' point with the larger \eqn{\ell_R} is returned. Other local maxima can exist;
+#' supply `start` to check for them.
+#'
+#' **Units of the covariates.** The optimizer works with the columns of both
+#' design matrices divided by their root mean squares, and all results are
+#' returned in the original units. Multiplying a covariate by \eqn{s} divides its
+#' coefficient and standard error by \eqn{s} and leaves the fitted values and the
+#' log-likelihood unchanged. The restricted log-likelihood \eqn{\ell_R} contains
+#' \eqn{\log\det J_{\beta\beta}} in the units of the data, so it decreases by
+#' \eqn{\log s} when the covariate is in the mean submodel.
+#'
+#' **Convergence.** At the returned estimate, with gradient \eqn{g} and
+#' Hessian \eqn{H} of the minimized objective (the negative log-likelihood or,
+#' for the REML dispersion coefficients, \eqn{-\ell_R}), `convergence = 0`
+#' means that the Newton decrement \eqn{g^\top H^{-1} g \le} `grad_tol` when
+#' \eqn{H} is positive definite, and that \eqn{\max_j |g_j| \le} `grad_tol`,
+#' with the columns of the designs scaled to unit root mean square, when it is
+#' not. The Newton decrement does not depend on the units of the covariates; it
+#' is proportional to the weights, as the information is. To first order,
+#' \eqn{|\hat\theta_j - \theta^*_j| \le
+#' (g^\top H^{-1} g)^{1/2}\,\mathrm{SE}(\hat\theta_j)}, with the standard
+#' error from \eqn{H^{-1}}, so with a positive definite \eqn{H} the default
+#' bounds the error by \eqn{10^{-3}} standard errors. Weights with a very small
+#' sum give large standard errors and therefore a loose bound.
+#' `convergence = 1` means that `maxit` iterations were used without meeting
+#' this condition, and `convergence = 2` that the optimizer stopped at a
+#' point that does not meet it; `message` states the final
+#' \eqn{\max_j |g_j|} in the original units and the Newton decrement.
+#'
+#' With the `sqrt` and `identity` dispersion links, the likelihood is unbounded
+#' when the dispersion linear predictor of an observation fitted almost exactly
+#' can approach zero, and then no maximum likelihood estimate exists. A fitted
+#' dispersion that collapses toward zero produces a warning; with these two
+#' links it is also reported as `convergence = 2`.
+#'
+#' With constant dispersion (intercept-only dispersion submodel without a
+#' dispersion offset), \eqn{J_{\beta\beta} \propto 1/\phi} and
+#' \eqn{\hat\beta} does not depend on \eqn{\phi}, so the REML estimate has
+#' the closed form
+#' \deqn{\hat\phi_{\mathrm{REML}} = \frac{\sum_i w_i\, d(y_i;
+#'   \hat\mu_i)}{\sum_i w_i - p},}
+#' with \eqn{\hat\mu_i} the maximum likelihood fitted means. For REML fits,
+#' standard errors come from the information matrix of \eqn{\ell} (observed
+#' or expected, as set by `information`) evaluated at the REML estimates, and
+#' `logLik`, `AIC` and `BIC` use \eqn{\ell} evaluated at the REML estimates,
+#' which is not a maximized log-likelihood. `AIC()`, `BIC()` and `glance()`
+#' warn for REML fits; compare models by AIC or BIC with `type = "ML"` fits.
+#'
 #' @param formula A multi-part formula, for example `y ~ x1 + x2 | z1 + z2`.
 #'   Each part may carry its own `offset()` term: in
 #'   `y ~ x1 + offset(a) | z1 + offset(b)`, `a` is added to the mean linear
@@ -820,8 +1111,9 @@ fastsimplexreg.control <- function(
 #' @param maxit Integer; the maximum number of optimizer iterations.
 #' @param rel_tol Numeric; tolerance on the relative change of the objective
 #'   between iterations, \eqn{|f_{k-1} - f_k| / (1 + |f_{k-1}|)}.
-#' @param grad_tol Numeric; absolute tolerance on the infinity norm of the
-#'   gradient of the negative log-likelihood.
+#' @param grad_tol Numeric; convergence tolerance on the Newton decrement
+#'   \eqn{g^\top H^{-1} g} when the Hessian \eqn{H} is positive definite, and on
+#'   \eqn{\max_j |g_j|} otherwise (see Details).
 #' @param n_threads Integer number of OpenMP threads. Use `0L` to request all
 #'   threads available to the backend. Defaults to `1L` (serial). Results are
 #'   reproducible for a fixed `n_threads`; across different thread counts,
@@ -830,14 +1122,13 @@ fastsimplexreg.control <- function(
 #'   variance-covariance matrix and the standard errors.
 #' @param information Character; which information matrix to invert for the
 #'   standard errors. `"observed"` (default) uses the exact analytic observed
-#'   information (negative Hessian of the log-likelihood). `"expected"` uses the
+#'   information (negative Hessian of the log-likelihood), as recommended by
+#'   Efron and Hinkley (1978). `"expected"` uses the
 #'   exact closed-form Fisher information, which for the simplex distribution is
 #'   block diagonal in \eqn{(\beta, \gamma)} and positive definite by
 #'   construction.
-#' @param hessian_rel_step Numeric; positive scalar retained for interface
-#'   compatibility. Observed information for fixed-effects models is evaluated
-#'   analytically.
-#' @param trace Logical; if `TRUE`, prints optimizer progress.
+#' @param trace Logical; if `TRUE`, prints optimizer progress. The gradient shown
+#'   refers to covariates scaled to unit root mean square.
 #' @param subset Optional expression selecting a subset of observations,
 #'   evaluated inside `data` as in [stats::lm()] -- for example
 #'   `subset = x1 > 0`. A plain index, logical or row-name vector also works.
@@ -857,19 +1148,20 @@ fastsimplexreg.control <- function(
 #'   offset vectors for the mean and dispersion linear predictors.
 #' @param control Optional control list created by [fastsimplexreg.control()].
 #'   When supplied, its entries supply defaults for `maxit`, `rel_tol`,
-#'   `grad_tol`, `n_threads`, `inference`, `information`, `hessian_rel_step`
-#'   and `trace` unless overridden by explicit arguments in the call.
+#'   `grad_tol`, `n_threads`, `inference`, `information` and `trace` unless
+#'   overridden by explicit arguments in the call.
 #' @param link.phi Character string selecting the dispersion link: `"log"`
 #'   (default), `"sqrt"` or `"identity"`.
 #' @param type Character string selecting the estimation criterion: `"ML"`
-#'   (default, maximum likelihood) or `"REML"` (restricted maximum likelihood,
-#'   adjusting dispersion estimation for the degrees of freedom used by the mean
-#'   submodel).
+#'   (default, maximum likelihood) or `"REML"` (Cox--Reid restricted maximum
+#'   likelihood for the dispersion coefficients, based on the observed
+#'   information of the mean coefficients; see Details).
 #' @param weights Optional non-negative finite prior observation weights with
 #'   strictly positive sum. In `fastsimplexreg()`, evaluated inside `data` first
 #'   and then in the calling frame (matching [stats::lm()] and [stats::glm()])
 #'   and aligned with `subset` and `na.action`. In `fastsimplexreg.fit()`, a
-#'   numeric vector of length `length(y)`.
+#'   numeric vector of length `length(y)`. A coefficient that cannot be estimated
+#'   from the observations with positive weight is `NA`, as in [stats::glm()].
 #'
 #' @return For `fastsimplexreg()`, an object of S3 class `"simplex_fast"`: a
 #'   list whose main components are `coefficients` (a list with `mean` and
@@ -879,12 +1171,17 @@ fastsimplexreg.control <- function(
 #'   `dispersion.values` (fitted dispersions), `linear.predictors`, `residuals`
 #'   (response residuals), `pseudo.r.squared` (squared correlation between
 #'   \eqn{g(y)} and \eqn{\hat\eta_\mu}, following Ferrari and Cribari-Neto,
-#'   2004; `0` for intercept-only fits), `logLik`, `AIC`, `BIC`, `nobs`,
-#'   `df.residual`, `convergence`, `message`, `iterations`, `gradient` and the
-#'   stored `terms`/`design` metadata used for prediction. Inference
-#'   diagnostics are also stored: `vcov_rank`, `vcov_pseudo`,
+#'   2004; `0` for intercept-only fits), `logLik`, `AIC`, `BIC`,
+#'   `estimation_type` (`"ML"` or `"REML"`), `reml_logLik` (for `type = "REML"`,
+#'   the restricted log-likelihood \eqn{\ell_R(\hat\gamma)} at the estimate, in
+#'   the units of the data; `NULL` otherwise), `nobs` (number of observations with positive weight,
+#'   also used by `df.residual` and `BIC`), `df.residual`, `convergence`,
+#'   `message`, `iterations`, `gradient` and the stored `terms`/`design`
+#'   metadata used for prediction. Inference diagnostics are also stored: `vcov_rank`, `vcov_pseudo`,
 #'   `vcov_eigenvalues`, `vcov_condition` and `n_saturated`. Standard errors of
-#'   unidentified parameters are `NA`, never `0`.
+#'   unidentified parameters are `NA`, never `0`. For `type = "REML"`,
+#'   `logLik`, `AIC` and `BIC` are computed from the log-likelihood evaluated
+#'   at the REML estimates, not from the maximized log-likelihood.
 #'
 #'   For `fastsimplexreg.fit()`, a plain list containing the estimation and
 #'   inference components without formula/model-frame metadata.
@@ -962,7 +1259,6 @@ fastsimplexreg <- function(
     n_threads = 1L,
     inference = TRUE,
     information = c("observed", "expected"),
-    hessian_rel_step = 1e-5,
     trace = FALSE,
     subset = NULL,
     na.action = stats::na.omit,
@@ -982,7 +1278,6 @@ fastsimplexreg <- function(
     if (missing(n_threads)) n_threads <- control$n_threads
     if (missing(inference)) inference <- control$inference
     if (missing(information)) information <- control$information
-    if (missing(hessian_rel_step)) hessian_rel_step <- control$hessian_rel_step
     if (missing(trace)) trace <- control$trace
   }
 
@@ -994,8 +1289,7 @@ fastsimplexreg <- function(
   ctrl <- .simplex_check_control(
     maxit = maxit,
     rel_tol = rel_tol,
-    grad_tol = grad_tol,
-    hessian_rel_step = hessian_rel_step
+    grad_tol = grad_tol
   )
   data <- .simplex_check_data(data)
 

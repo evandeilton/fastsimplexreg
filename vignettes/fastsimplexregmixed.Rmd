@@ -26,7 +26,8 @@ while keeping variable dispersion.
 ## 2. The two-level simplex mixed model
 
 For observation $i$ in cluster $j$, conditional on a random effect
-$b_j \sim N_q(0, \Sigma)$,
+$b_j \sim N_q(0, \Sigma)$, the response follows the simplex distribution of
+Barndorff-Nielsen and Jorgensen (1991),
 $$
 y_{ij} \mid b_j \sim \mathrm{Simplex}(\mu_{ij}, \phi_{ij}), \qquad
 g(\mu_{ij}) = x_{ij}^\top\beta + z_{ij}^\top b_j, \qquad
@@ -34,7 +35,8 @@ g(\mu_{ij}) = x_{ij}^\top\beta + z_{ij}^\top b_j, \qquad
 $$
 The mean link $g$ can be `logit`, `probit`, `cloglog`, `neglog` (alias
 `loglog`), or `cauchit`; dispersion uses a log link and carries fixed effects.
-Case `weights` and per-submodel `offset()` terms are also supported.
+Case `weights` and per-submodel `offset()` terms are also supported; rows with
+zero weight are predicted but do not count as observations.
 
 Because $b_j$ is unobserved, estimation maximizes the marginal likelihood
 $$
@@ -43,8 +45,8 @@ $$
   N(b; 0, \Sigma)\, \mathrm{d}b,
 $$
 approximated by **adaptive Gauss-Hermite quadrature** (AGHQ; Pinheiro and
-Bates, 1995). Each cluster integral is centered at its posterior mode and
-scaled by its curvature before applying an `nAGQ`-point Gauss-Hermite rule.
+Bates, 1995). Each cluster integral is taken over standardized
+random effects, centered at its posterior mode and scaled by its curvature before applying an `nAGQ`-point Gauss-Hermite rule.
 The covariance $\Sigma = D D^\top$ is parameterized on an unconstrained
 log-Cholesky scale so it stays positive definite.
 
@@ -138,13 +140,58 @@ plot(fit, which = 1:4)
 
 ## 4. Choosing `nAGQ` and performance
 
-`nAGQ` trades accuracy for cost, and `nAGQ = 1` (Laplace) is not recommended
-for inference: use `nAGQ >= 5` always, and `nAGQ >= 11` when reporting standard
-errors or confidence intervals. Because the quadrature grid has
+`nAGQ` trades accuracy for cost. `nAGQ = 1` maximizes the Laplace
+approximation. The integration error depends on the cluster sizes and the
+dispersion: it is small for large clusters with moderate dispersion, while
+small clusters with large dispersion may need many quadrature points. Check
+that the estimates are stable by refitting with a larger `nAGQ`, for example
+`update(fit, nAGQ = 25)`, and comparing the coefficients (up to 200 points are
+allowed). Because the quadrature grid has
 $\mathtt{nAGQ}^q$ nodes per cluster, keep the random-effects dimension small
 ($q \le 3$). For $q \le 3$, the entire per-cluster solver runs in stack
 arithmetic with no BLAS calls inside OpenMP, so cluster parallelism
 (`n_threads`) scales cleanly.
+
+When responses lie close to 0 or 1, the conditional density of a cluster's
+random effect can have several local maxima. The quadrature is centered at the
+highest one, so with few points the approximate log-likelihood is discontinuous
+where the highest maximum changes. Such fits give a warning and report the
+number of clusters in `n_multimodal`; refit them with `nAGQ` of 25 or more.
+
+### Convergence and REML
+
+`convergence = 0` means that the Newton decrement $g^\top H^{-1} g$ is at most
+`grad_tol`, with $g$ and $H$ the gradient and Hessian of the minimized objective
+at the returned point. When $H$ is not positive definite, the largest absolute
+gradient component is compared with `grad_tol` instead. The covariates are
+scaled internally, and the Newton decrement does not depend on their units. The
+message gives the final values:
+
+```{r convergence}
+fit$message
+```
+
+A variance component can be estimated at zero, and a correlation at one. The fit
+then compares the log-likelihood with larger variances, so that code 0 is given
+only when it does not rise from the boundary, and no standard error is reported
+for the corresponding log-Cholesky parameter. When the responses lie close to 0 or
+1, the log-likelihood can also have several local maxima; a few starting points
+are tried in small samples, but a global maximum is not guaranteed.
+
+With `type = "REML"`, the dispersion coefficients and the variance components
+maximize the restricted log-likelihood (Patterson and Thompson, 1971), in which
+the mean coefficients are integrated out of the marginal likelihood by the
+Laplace approximation:
+
+```{r reml}
+fit_reml <- update(fit, type = "REML")
+c(ML = VarCorr(fit)[1, 1], REML = VarCorr(fit_reml)[1, 1])
+fit_reml$reml_laplace_rise
+```
+
+`reml_laplace_rise` measures the accuracy of that approximation: it is 0.5 in
+every direction when the marginal log-likelihood is quadratic in the mean
+coefficients, and values outside 0.25 to 0.75 give a warning.
 
 ## 5. Scope
 
@@ -160,6 +207,10 @@ see `fastsimplexgee()` in the
 Barndorff-Nielsen, O. E. and Jorgensen, B. (1991). Some parametric models on
 the simplex. *Journal of Multivariate Analysis*, **39**(1), 106--116.
 <https://doi.org/10.1016/0047-259X(91)90008-P>
+
+Patterson, H. D. and Thompson, R. (1971). Recovery of inter-block information
+when block sizes are unequal. *Biometrika*, **58**(3), 545--554.
+<https://doi.org/10.1093/biomet/58.3.545>
 
 Pinheiro, J. C. and Bates, D. M. (1995). Approximations to the log-likelihood
 function in the nonlinear mixed-effects model. *Journal of Computational and

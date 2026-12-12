@@ -64,8 +64,9 @@ exponentiated.}
 \item{...}{Additional arguments, currently ignored.}
 
 \item{data}{Optional \code{data.frame} used as the base table in \code{augment()} when
-\code{newdata} is \code{NULL}. Defaults to \code{model.frame(x)}. Its row count must
-match either \code{nobs(x)} or the \code{na.exclude}-padded length.}
+\code{newdata} is \code{NULL}. Defaults to \code{model.frame(x)}. It must have one row
+per fitted observation, including those with zero weight (which \code{nobs(x)}
+does not count), or the \code{na.exclude}-padded length.}
 
 \item{newdata}{Optional \code{data.frame} of new observations for prediction in
 \code{augment()}. When supplied, residual and diagnostic columns are omitted.}
