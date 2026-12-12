@@ -187,7 +187,7 @@ summary(mfit)
 #> 
 #> Log-likelihood: 53.17 | AIC: -98.34 | BIC: -92.48 
 #> Pseudo R-squared: 0.9613 | Observations: 32 | Groups: 10 | nAGQ: 15 | Iterations: 42 
-#> Convergence: 0 - Converged: Newton decrement <= grad_tol (max |gradient| = 2.5e-09, Newton decrement = 7.86e-24).
+#> Convergence: 0 - Converged: Newton decrement <= grad_tol (max |gradient| = 2.5e-09, Newton decrement = 7.84e-24).
 VarCorr(mfit)
 #> Random effects covariance (group: batch)
 #>             Variance Std.Dev.

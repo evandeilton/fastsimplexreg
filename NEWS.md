@@ -40,6 +40,9 @@
 * Mixed fits no longer stop at a zero variance component when the
   log-likelihood rises from zero variance, or when a better positive value is
   found.
+* Mixed models integrate over standardized random effects, so the likelihood is
+  accurate at zero variances and correlations of one. With two or more random
+  effects and few quadrature points the log-likelihood can change slightly.
 * When the conditional density of a cluster has several modes, the mixed model
   uses the highest one found and reports the count in `n_multimodal`.
 * `fastsimplexgee()` estimates a constant dispersion by `sum(d) / (N - p)`, and

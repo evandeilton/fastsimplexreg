@@ -430,6 +430,19 @@ struct ModeOpts {
 // Reads warm-start modes from Bhat_in (J x Q) and writes updated modes to
 // Bhat_out (J x Q). Optionally fills postvar_out (Q x Q x J).
 // ---------------------------------------------------------------------------
+// Both evaluators work with standardized effects v ~ N(0, I), random effects D v
+// and design Z D, so no inverse of Sigma = D D' is formed and a singular Sigma is
+// a regular point. In the cluster code below, `b` denotes v.
+//
+// Standardized starting modes (J x q) for random effects B; the ridge keeps
+// them moderate where D is close to singular. False when D is not usable.
+inline bool whitened_start(mat& V, const mat& D, const mat& B) {
+  mat A = D.t() * D;
+  A.diag() += 1e-10 * A.diag().max();
+  return arma::solve(V, A, D.t() * B.t(), arma::solve_opts::no_approx) &&
+         (arma::inplace_trans(V), V.is_finite());
+}
+
 template <int Q, int Link>
 EvalResult mixed_core_q(
     const vec& theta,
@@ -488,37 +501,13 @@ EvalResult mixed_core_q(
   for (int c = 0; c < Q; ++c) {
     if (!(D_mat(c, c) > 0.0) || !std::isfinite(D_mat(c, c))) return fail();
   }
-  mat Dinv;
-  if (!arma::inv(Dinv, arma::trimatl(D_mat))) return fail();
-  const mat Sigma_inv_m = Dinv.t() * Dinv;
-  if (!Sigma_inv_m.is_finite()) return fail();
+  mat W0;
+  if (!whitened_start(W0, D_mat, Bhat_in)) return fail();
 
-  double logdetSigma = 0.0;
-  {
-    int idx = 0;
-    for (int c = 0; c < Q; ++c) {
-      logdetSigma += 2.0 * omega[idx];
-      idx += (Q - c);
-    }
-  }
-  if (!std::isfinite(logdetSigma)) return fail();
-
-  // Copy small Q x Q matrices to row-major arrays.
+  // Row-major copy of D.
   double D_arr[Q * Q];
-  double Sinv_arr[Q * Q];
-  double SinvD[Q * Q];
   for (int rr = 0; rr < Q; ++rr) {
-    for (int cc = 0; cc < Q; ++cc) {
-      D_arr[rr * Q + cc] = D_mat(rr, cc);
-      Sinv_arr[rr * Q + cc] = Sigma_inv_m(rr, cc);
-    }
-  }
-  for (int rr = 0; rr < Q; ++rr) {
-    for (int cc = 0; cc < Q; ++cc) {
-      double s = 0.0;
-      for (int kk = 0; kk < Q; ++kk) s += Sinv_arr[rr * Q + kk] * D_arr[kk * Q + cc];
-      SinvD[rr * Q + cc] = s;
-    }
+    for (int cc = 0; cc < Q; ++cc) D_arr[rr * Q + cc] = D_mat(rr, cc);
   }
 
   const double sqrt2 = std::sqrt(2.0);
@@ -535,7 +524,7 @@ EvalResult mixed_core_q(
   const double* logWp = logW.memptr();
   const double* t2p = t2.memptr();
   const double* Trp = T_row.data();
-  const double* Bin_p = Bhat_in.memptr();
+  const double* Bin_p = W0.memptr();
   double* Bout_p = Bhat_out.memptr();
   const bool use_off_mu = (off_mu.n_elem == N);
   const bool use_off_phi = (off_phi.n_elem == N);
@@ -572,11 +561,13 @@ EvalResult mixed_core_q(
     std::vector<double> s_mu(static_cast<std::size_t>(max_nj));
     std::vector<double> iinfo(static_cast<std::size_t>(max_nj));
     std::vector<double> zjcs(static_cast<std::size_t>(max_nj * Q));
+    std::vector<double> zu(static_cast<std::size_t>(max_nj * Q));
     std::vector<double> avec(static_cast<std::size_t>(K));
     std::vector<double> smu_buf(need_grad ? static_cast<std::size_t>(max_nj * K) : 0);
     std::vector<double> sphi_buf(need_grad ? static_cast<std::size_t>(max_nj * K) : 0);
     std::vector<double> bnodes((need_grad || need_aghq_moments) ? static_cast<std::size_t>(K * Q) : 0);
     std::vector<double> w_smu(need_grad ? static_cast<std::size_t>(max_nj) : 0);
+    std::vector<double> w_smub(need_grad ? static_cast<std::size_t>(max_nj * Q) : 0);
     std::vector<double> w_sphi(need_grad ? static_cast<std::size_t>(max_nj) : 0);
     std::vector<double> g_acc(need_grad ? static_cast<std::size_t>(dim) : 0, 0.0);
     std::vector<double> g_comp(need_grad ? static_cast<std::size_t>(dim) : 0, 0.0);
@@ -630,6 +621,12 @@ EvalResult mixed_core_q(
         }
         eta_fix[i] = em;
         inv_phi[i] = iphi;
+        const double* zi = Ztp + idx * Q;
+        for (int d = 0; d < Q; ++d) {
+          double s = 0.0;
+          for (int c = d; c < Q; ++c) s += zi[c] * D_arr[c * Q + d];
+          zu[i * Q + d] = s;
+        }
         const double wt_i = use_weights ? wtp[idx] : 1.0;
         cst += wt_i * (-0.5 * (LOG_2PI + ep_c) - 1.5 * lyp[idx]);
       }
@@ -644,7 +641,7 @@ EvalResult mixed_core_q(
         ok = true;
         for (uword i = 0; i < nj; ++i) {
           const uword idx = a + i;
-          const double* zi = Ztp + idx * Q;
+          const double* zi = zu.data() + i * Q;
           double et = eta_fix[i];
           for (int c = 0; c < Q; ++c) et += zi[c] * bv[c];
           double mu = 0.0, dmu = 0.0;
@@ -664,11 +661,7 @@ EvalResult mixed_core_q(
           s += term;
         }
         double quad = 0.0;
-        for (int c = 0; c < Q; ++c) {
-          double sq = 0.0;
-          for (int d = 0; d < Q; ++d) sq += Sinv_arr[c * Q + d] * bv[d];
-          quad += bv[c] * sq;
-        }
+        for (int c = 0; c < Q; ++c) quad += bv[c] * bv[c];
         s -= 0.5 * quad;
         if (!std::isfinite(s)) {
           ok = false;
@@ -709,17 +702,15 @@ EvalResult mixed_core_q(
       auto curv_at = [&]() -> bool {
         sat_curv = 0;
         for (int c = 0; c < Q; ++c) {
-          double sb = 0.0;
-          for (int d = 0; d < Q; ++d) sb += Sinv_arr[c * Q + d] * b[d];
-          gmode[c] = -sb;
-        }
-        for (int idx_q = 0; idx_q < Q * Q; ++idx_q) {
-          Qmat[idx_q] = Sinv_arr[idx_q];
-          Qfmat[idx_q] = Sinv_arr[idx_q];
+          gmode[c] = -b[c];
+          for (int d = 0; d < Q; ++d) {
+            Qmat[c * Q + d] = (c == d) ? 1.0 : 0.0;
+            Qfmat[c * Q + d] = Qmat[c * Q + d];
+          }
         }
         for (uword i = 0; i < nj; ++i) {
           const uword idx = a + i;
-          const double* zi = Ztp + idx * Q;
+          const double* zi = zu.data() + i * Q;
           double et = eta_fix[i];
           for (int c = 0; c < Q; ++c) et += zi[c] * b[c];
           eta_b[i] = et;
@@ -766,17 +757,15 @@ EvalResult mixed_core_q(
       auto ascend = [&]() -> bool {
         for (int it = 0; it < inner_maxit; ++it) {
           double g[Q];
-          for (int c = 0; c < Q; ++c) {
-            double sb = 0.0;
-            for (int d = 0; d < Q; ++d) sb += Sinv_arr[c * Q + d] * b[d];
-            g[c] = -sb;
-          }
           double Qf[Q * Q];
-          for (int idx_q = 0; idx_q < Q * Q; ++idx_q) Qf[idx_q] = Sinv_arr[idx_q];
+          for (int c = 0; c < Q; ++c) {
+            g[c] = -b[c];
+            for (int d = 0; d < Q; ++d) Qf[c * Q + d] = (c == d) ? 1.0 : 0.0;
+          }
 
           for (uword i = 0; i < nj; ++i) {
             const uword idx = a + i;
-            const double* zi = Ztp + idx * Q;
+            const double* zi = zu.data() + i * Q;
             double et = eta_fix[i];
             for (int c = 0; c < Q; ++c) et += zi[c] * b[c];
 
@@ -839,7 +828,7 @@ EvalResult mixed_core_q(
           gscale = 1.0;
           for (int c = 0; c < Q; ++c) gmax = std::max(gmax, std::abs(gmode[c]));
           for (uword i = 0; i < nj; ++i) {
-            const double* zi = Ztp + (a + i) * Q;
+            const double* zi = zu.data() + i * Q;
             double zmax = 0.0;
             for (int c = 0; c < Q; ++c) zmax = std::max(zmax, std::abs(zi[c]));
             gscale += std::abs(s_mu[i]) * zmax;
@@ -924,19 +913,15 @@ EvalResult mixed_core_q(
 
       // Where the conditional log-density may be multimodal (a response outside
       // the range where l is concave in eta) or the ascent failed, search for
-      // the highest local maximum. Since dev >= 0, h(b) <= cst - |D^{-1} b|^2 / 2,
-      // so every b with h(b) >= h_ref lies in the ball |t| <= R, b = D t,
+      // the highest local maximum. Since dev >= 0, h(b) <= cst - |b|^2 / 2,
+      // so every b with h(b) >= h_ref lies in the ball |b| <= R,
       // R^2 = 2 (cst - h_ref).
       if ((at_risk && !mode.local) || !have_mode) {
         double h_ref = std::isfinite(h_seen) ? h_seen : -std::numeric_limits<double>::infinity();
         if (ok_zero) h_ref = std::max(h_ref, h_zero);
         const double R = std::sqrt(2.0 * std::max(cst - h_ref, 0.0));
         auto try_start = [&](const double* t) {
-          for (int c = 0; c < Q; ++c) {
-            double s = 0.0;
-            for (int d = 0; d <= c; ++d) s += D_arr[c * Q + d] * t[d];
-            b[c] = s;
-          }
+          for (int c = 0; c < Q; ++c) b[c] = t[c];
           bool okb = false;
           h0 = hval(b, okb);
           if (!okb) return;
@@ -972,14 +957,8 @@ EvalResult mixed_core_q(
               for (int c = 0; c < Q; ++c) tt += t[c] * t[c];
               grid_h[static_cast<std::size_t>(k)] = ninf;
               if (tt > R * R * (1.0 + 1e-12)) continue;
-              double bv[Q];
-              for (int c = 0; c < Q; ++c) {
-                double s = 0.0;
-                for (int d = 0; d <= c; ++d) s += D_arr[c * Q + d] * t[d];
-                bv[c] = s;
-              }
               bool okg = false;
-              const double hg = hval(bv, okg);
+              const double hg = hval(t, okg);
               if (okg) grid_h[static_cast<std::size_t>(k)] = hg;
             }
             // Up to three grid local maxima, highest first.
@@ -1055,7 +1034,9 @@ EvalResult mixed_core_q(
       local_sat += sat_curv;
 
       for (int c = 0; c < Q; ++c) {
-        Bout_p[static_cast<std::size_t>(c) * J + j] = b[c];
+        double s = 0.0;
+        for (int d = 0; d <= c; ++d) s += D_arr[c * Q + d] * b[d];
+        Bout_p[static_cast<std::size_t>(c) * J + j] = s;
       }
 
       // Cholesky factor R'R = Q of the observed curvature, formed above.
@@ -1069,10 +1050,19 @@ EvalResult mixed_core_q(
       }
 
       if (postvar_out != nullptr) {
+        // Covariance D C C' D' on the scale of the random effects.
+        double DC[Q * Q];
+        for (int rr = 0; rr < Q; ++rr) {
+          for (int cc = 0; cc < Q; ++cc) {
+            double s = 0.0;
+            for (int kk = 0; kk <= rr; ++kk) s += D_arr[rr * Q + kk] * Cmat[kk * Q + cc];
+            DC[rr * Q + cc] = s;
+          }
+        }
         for (int rr = 0; rr < Q; ++rr) {
           for (int cc = rr; cc < Q; ++cc) {
             double s = 0.0;
-            for (int kk = cc; kk < Q; ++kk) s += Cmat[rr * Q + kk] * Cmat[cc * Q + kk];
+            for (int kk = 0; kk < Q; ++kk) s += DC[rr * Q + kk] * DC[cc * Q + kk];
             (*postvar_out)(rr, cc, j) = s;
             (*postvar_out)(cc, rr, j) = s;
           }
@@ -1083,7 +1073,7 @@ EvalResult mixed_core_q(
       double Cs[Q * Q];
       for (int idx_q = 0; idx_q < Q * Q; ++idx_q) Cs[idx_q] = sqrt2 * Cmat[idx_q];
       for (uword i = 0; i < nj; ++i) {
-        const double* zi = Ztp + (a + i) * Q;
+        const double* zi = zu.data() + i * Q;
         double* row_i = zjcs.data() + i * Q;
         for (int d = 0; d < Q; ++d) {
           double s = 0.0;
@@ -1141,18 +1131,14 @@ EvalResult mixed_core_q(
             const double sm = wt_i * P * iyp[idx] * inv_phi[i] * (inv_u2 * inv_u) * dmu;
             smu_k[i] = sm;
             sphi_k[i] = wt_i * (-0.5 + 0.5 * dev_iphi);
-            const double* zi = Ztp + idx * Q;
+            const double* zi = zu.data() + i * Q;
             for (int c = 0; c < Q; ++c) gz_k[c] += sm * zi[c];
           }
         }
         if (!ok_nodes) break;
 
         double quad = 0.0;
-        for (int c = 0; c < Q; ++c) {
-          double sq = 0.0;
-          for (int d = 0; d < Q; ++d) sq += Sinv_arr[c * Q + d] * bk[d];
-          quad += bk[c] * sq;
-        }
+        for (int c = 0; c < Q; ++c) quad += bk[c] * bk[c];
         const double ak = logWp[k] + t2p[k] + cst - 0.5 * devsum - 0.5 * quad;
         avec[k] = ak;
         if (ak > amax) amax = ak;
@@ -1166,7 +1152,7 @@ EvalResult mixed_core_q(
       for (uword k = 0; k < K; ++k) sum_exp += std::exp(avec[k] - amax);
       const double lse = amax + std::log(sum_exp);
       const double loglik_j = half_q_log2 - 0.5 * logdetQ
-                              - half_q_log2pi - 0.5 * logdetSigma + lse;
+                              - half_q_log2pi + lse;
       if (!std::isfinite(loglik_j)) {
         invalid = 1;
         continue;
@@ -1179,15 +1165,22 @@ EvalResult mixed_core_q(
         for (uword k = 0; k < K; ++k) {
           const double wk = std::exp(avec[k] - lse);
           if (wk <= 0.0) continue;
-          const double* bk = bnodes.data() + k * Q;
-          for (int c = 0; c < Q; ++c) bmean[c] += wk * bk[c];
+          const double* vk = bnodes.data() + k * Q;
+          for (int c = 0; c < Q; ++c) {
+            for (int d = 0; d <= c; ++d) bmean[c] += wk * D_arr[c * Q + d] * vk[d];
+          }
         }
         double bcov[Q * Q];
         for (int idx_q = 0; idx_q < Q * Q; ++idx_q) bcov[idx_q] = 0.0;
         for (uword k = 0; k < K; ++k) {
           const double wk = std::exp(avec[k] - lse);
           if (wk <= 0.0) continue;
-          const double* bk = bnodes.data() + k * Q;
+          const double* vk = bnodes.data() + k * Q;
+          double bk[Q];
+          for (int c = 0; c < Q; ++c) {
+            bk[c] = 0.0;
+            for (int d = 0; d <= c; ++d) bk[c] += D_arr[c * Q + d] * vk[d];
+          }
           for (int c = 0; c < Q; ++c) {
             const double dc = bk[c] - bmean[c];
             const double wdc = wk * dc;
@@ -1209,11 +1202,10 @@ EvalResult mixed_core_q(
         //   sum_k w_k [d_theta h(b_k) + g_k' (d b_hat + sqrt(2) dC t_k)] - 0.5 d log|Q|.
         std::fill(w_smu.begin(), w_smu.begin() + static_cast<std::ptrdiff_t>(nj), 0.0);
         std::fill(w_sphi.begin(), w_sphi.begin() + static_cast<std::ptrdiff_t>(nj), 0.0);
-        double Sbb[Q * Q];
+        std::fill(w_smub.begin(), w_smub.begin() + static_cast<std::ptrdiff_t>(nj * Q), 0.0);
         double bbar[Q], gbar[Q];
         double Gt[Q * Q], TB[Q * Q];
         for (int idx_q = 0; idx_q < Q * Q; ++idx_q) {
-          Sbb[idx_q] = 0.0;
           Gt[idx_q] = 0.0;
           TB[idx_q] = 0.0;
         }
@@ -1227,16 +1219,17 @@ EvalResult mixed_core_q(
           if (wk <= 0.0) continue;
           const double* smu_k = smu_buf.data() + k * nj;
           const double* sphi_k = sphi_buf.data() + k * nj;
-          for (uword i = 0; i < nj; ++i) {
-            w_smu[i] += wk * smu_k[i];
-            w_sphi[i] += wk * sphi_k[i];
-          }
           const double* bk = bnodes.data() + k * Q;
+          for (uword i = 0; i < nj; ++i) {
+            const double wsm = wk * smu_k[i];
+            w_smu[i] += wsm;
+            w_sphi[i] += wk * sphi_k[i];
+            for (int d = 0; d < Q; ++d) w_smub[i * Q + d] += wsm * bk[d];
+          }
           const double* gz_k = gkz.data() + k * Q;
           const double* tk = Trp + k * Q;
           for (int c = 0; c < Q; ++c) {
             const double wbc = wk * bk[c];
-            for (int d = c; d < Q; ++d) Sbb[c * Q + d] += wbc * bk[d];
             bbar[c] += wbc;
             gbar[c] += wk * gz_k[c];
             const double wtc = wk * tk[c];
@@ -1246,21 +1239,13 @@ EvalResult mixed_core_q(
             }
           }
         }
-        for (int c = 0; c < Q; ++c) {
-          for (int d = c + 1; d < Q; ++d) Sbb[d * Q + c] = Sbb[c * Q + d];
-        }
-
         // gbar = sum_k w_k g_k and G = sqrt(2) sum_k w_k t_k g_k', where
-        // g_k = Z_j' l'(eta_k) - Sigma^{-1} b_k is the b-score at node k.
+        // g_k = Z_u' l'(eta_k) - b_k is the b-score at node k.
         double Gm[Q * Q];
         for (int c = 0; c < Q; ++c) {
-          double sb = 0.0;
-          for (int d = 0; d < Q; ++d) sb += Sinv_arr[c * Q + d] * bbar[d];
-          gbar[c] -= sb;
+          gbar[c] -= bbar[c];
           for (int d = 0; d < Q; ++d) {
-            double s = 0.0;
-            for (int e = 0; e < Q; ++e) s += TB[c * Q + e] * Sinv_arr[e * Q + d];
-            Gm[c * Q + d] = sqrt2 * (Gt[c * Q + d] - s);
+            Gm[c * Q + d] = sqrt2 * (Gt[c * Q + d] - TB[c * Q + d]);
           }
         }
 
@@ -1302,7 +1287,7 @@ EvalResult mixed_core_q(
         double vv[Q];
         for (int c = 0; c < Q; ++c) vv[c] = 0.0;
         for (uword i = 0; i < nj; ++i) {
-          const double* zi = Ztp + (a + i) * Q;
+          const double* zi = zu.data() + i * Q;
           double xi = 0.0;
           for (int c = 0; c < Q; ++c) {
             double s = 0.0;
@@ -1331,9 +1316,11 @@ EvalResult mixed_core_q(
 
         // Accumulate per-cluster negative gradient into g_clust, then two-sum.
         std::fill(g_clust.begin(), g_clust.end(), 0.0);
+        double GD[Q * Q];
+        for (int idx_q = 0; idx_q < Q * Q; ++idx_q) GD[idx_q] = 0.0;
         for (uword i = 0; i < nj; ++i) {
           const uword idx = a + i;
-          const double* zi = Ztp + idx * Q;
+          const double* zi = zu.data() + i * Q;
           double si = 0.0;
           for (int c = 0; c < Q; ++c) si += zi[c] * uu[c];
           const double ai = -l3_buf[i] * xi_buf[i];
@@ -1343,45 +1330,23 @@ EvalResult mixed_core_q(
           const double* wi = Wtp + idx * r;
           for (uword c = 0; c < p; ++c) g_clust[c] -= xi[c] * cb;
           for (uword c = 0; c < r; ++c) g_clust[p + c] -= wi[c] * cg;
+
+          // Derivative with respect to row i of Z D, then GD = dF / dD.
+          const double* zo = Ztp + idx * Q;
+          for (int d = 0; d < Q; ++d) {
+            double xz = 0.0;
+            for (int c = 0; c < Q; ++c) xz += Xi[d * Q + c] * zi[c];
+            const double gz = w_smub[i * Q + d] + (ai + l2_buf[i] * si) * b[d] -
+                              2.0 * l2_buf[i] * xz + s_mu[i] * uu[d];
+            for (int c = d; c < Q; ++c) GD[c * Q + d] += zo[c] * gz;
+          }
         }
 
-        // Omega gradient: fixed-node part (Sigma^{-1} S_bb - I) Sigma^{-1} D plus
-        // <d Sigma^{-1}, Xw> = -2 <dD, Sigma^{-1} Xw Sigma^{-1} D>, Xw = Xi - sym(u b').
-        double Xw[Q * Q];
-        for (int c = 0; c < Q; ++c) {
-          for (int d = 0; d < Q; ++d) {
-            Xw[c * Q + d] = Xi[c * Q + d] - 0.5 * (uu[c] * b[d] + uu[d] * b[c]);
-          }
-        }
-        double T1[Q * Q];
-        for (int rr = 0; rr < Q; ++rr) {
-          for (int cc = 0; cc < Q; ++cc) {
-            double s = 0.0;
-            for (int kk = 0; kk < Q; ++kk) s += Sinv_arr[rr * Q + kk] * Xw[kk * Q + cc];
-            T1[rr * Q + cc] = s;
-          }
-        }
-        double A_mat[Q * Q];
-        for (int rr = 0; rr < Q; ++rr) {
-          for (int cc = 0; cc < Q; ++cc) {
-            double s = ((rr == cc) ? -1.0 : 0.0) - 2.0 * T1[rr * Q + cc];
-            for (int kk = 0; kk < Q; ++kk) s += Sinv_arr[rr * Q + kk] * Sbb[kk * Q + cc];
-            A_mat[rr * Q + cc] = s;
-          }
-        }
-        double M_mat[Q * Q];
-        for (int rr = 0; rr < Q; ++rr) {
-          for (int cc = 0; cc < Q; ++cc) {
-            double s = 0.0;
-            for (int kk = 0; kk < Q; ++kk) s += A_mat[rr * Q + kk] * SinvD[kk * Q + cc];
-            M_mat[rr * Q + cc] = s;
-          }
-        }
         uword oidx = p + r;
         for (int cc = 0; cc < Q; ++cc) {
-          g_clust[oidx++] = -(D_arr[cc * Q + cc] * M_mat[cc * Q + cc]);
+          g_clust[oidx++] = -(D_arr[cc * Q + cc] * GD[cc * Q + cc]);
           for (int rr = cc + 1; rr < Q; ++rr) {
-            g_clust[oidx++] = -M_mat[rr * Q + cc];
+            g_clust[oidx++] = -GD[rr * Q + cc];
           }
         }
 
@@ -1478,15 +1443,9 @@ EvalResult mixed_core_generic(
   for (int c = 0; c < q; ++c) {
     if (!(D(c, c) > 0.0) || !std::isfinite(D(c, c))) return fail();
   }
-  mat Dinv;
-  if (!arma::inv(Dinv, arma::trimatl(D))) return fail();
-  const mat Sigma_inv = Dinv.t() * Dinv;
-  if (!Sigma_inv.is_finite()) return fail();
-  const mat SinvD = Sigma_inv * D;
-
-  double logdetSigma = 0.0;
-  for (int c = 0; c < q; ++c) logdetSigma += 2.0 * std::log(D(c, c));
-  if (!std::isfinite(logdetSigma)) return fail();
+  mat W0;
+  if (!whitened_start(W0, D, Bhat_in)) return fail();
+  const mat Iq = arma::eye<mat>(q, q);
 
   const double sqrt2 = std::sqrt(2.0);
   const double half_q_log2 = 0.5 * q * LOG_2;
@@ -1529,7 +1488,8 @@ EvalResult mixed_core_generic(
         const uword nj = bb - a;
 
         const auto Xj = X.rows(a, bb - 1);
-        const mat Zj = Z.rows(a, bb - 1);
+        const mat Zo = Z.rows(a, bb - 1);
+        const mat Zj = Zo * D;
         const auto Wj = W.rows(a, bb - 1);
         const auto yj = y.subvec(a, bb - 1);
         const auto lyj = log_yv.subvec(a, bb - 1);
@@ -1558,7 +1518,7 @@ EvalResult mixed_core_generic(
         }
         if (!ok_prep) { invalid = 1; continue; }
 
-        vec b = Bhat_in.row(j).t();
+        vec b = W0.row(j).t();
         auto hval = [&](const vec& bv, bool& ok) -> double {
           const vec eta = eta_mu_fixed + Zj * bv;
           double s = cst;
@@ -1574,7 +1534,7 @@ EvalResult mixed_core_generic(
             if (!std::isfinite(term)) { ok = false; return 0.0; }
             s += term;
           }
-          s -= 0.5 * arma::dot(bv, Sigma_inv * bv);
+          s -= 0.5 * arma::dot(bv, bv);
           if (!std::isfinite(s)) { ok = false; return 0.0; }
           return s;
         };
@@ -1616,8 +1576,8 @@ EvalResult mixed_core_generic(
             l3[i] = wt_i * ld.l3;
             Iinfo[i] = wt_i * ii;
           }
-          gmode = Zj.t() * l1 - Sigma_inv * b;
-          Q = arma::symmatu(Sigma_inv - Zj.t() * (Zj.each_col() % l2));
+          gmode = Zj.t() * l1 - b;
+          Q = arma::symmatu(Iq - Zj.t() * (Zj.each_col() % l2));
           return gmode.is_finite() && Q.is_finite();
         };
 
@@ -1647,10 +1607,10 @@ EvalResult mixed_core_generic(
               s_mu[i] = wt_i * Pterm * iyj[i] * inv_phi[i] * (inv_u * inv_u * inv_u) * dmu;
               Iinfo_f[i] = wt_i * simplex_fisher_eta_mu_fast(dmu, inv_u, inv_phi[i]);
             }
-            const vec g = Zj.t() * s_mu - Sigma_inv * b;
+            const vec g = Zj.t() * s_mu - b;
             if (!(arma::abs(g).max() >= inner_tol)) break;
 
-            mat Qf = arma::symmatu(Sigma_inv + Zj.t() * (Zj.each_col() % Iinfo_f));
+            mat Qf = arma::symmatu(Iq + Zj.t() * (Zj.each_col() % Iinfo_f));
             vec delta;
             if (!arma::solve(delta, Qf, g, arma::solve_opts::likely_sympd + arma::solve_opts::no_approx)) {
               return false;
@@ -1690,7 +1650,7 @@ EvalResult mixed_core_generic(
                 Qs.diag() += tau;
                 shifted = arma::chol(Rtmp, Qs);
               }
-              if (!shifted) Qs = arma::symmatu(Sigma_inv + Zj.t() * (Zj.each_col() % Iinfo));
+              if (!shifted) Qs = arma::symmatu(Iq + Zj.t() * (Zj.each_col() % Iinfo));
             }
             vec delta;
             if (!arma::solve(delta, Qs, gmode,
@@ -1740,13 +1700,13 @@ EvalResult mixed_core_generic(
         bool multi = false;
 
         // Possible multimodality (see mixed_core_q): ascents from the origin and
-        // from +-R/2 along each axis of t, b = D t, keeping the highest maximum.
+        // from +-R/2 along each axis, keeping the highest maximum.
         if ((at_risk && !mode.local) || !have_mode) {
           double h_ref = std::isfinite(h_seen) ? h_seen : -std::numeric_limits<double>::infinity();
           if (ok_zero) h_ref = std::max(h_ref, h_zero);
           const double R = std::sqrt(2.0 * std::max(cst - h_ref, 0.0));
           auto try_start = [&](const vec& t) {
-            b = D * t;
+            b = t;
             bool okb = false;
             h0 = hval(b, okb);
             if (!okb) return;
@@ -1793,7 +1753,7 @@ EvalResult mixed_core_generic(
         }
         if (!ok_curv) { invalid = 1; continue; }
         local_sat += sat_curv;
-        Bhat_out.row(j) = b.t();
+        Bhat_out.row(j) = (D * b).t();
 
         double logdetQ = 0.0;
         for (int d = 0; d < q; ++d) logdetQ += 2.0 * std::log(R(d, d));
@@ -1801,7 +1761,8 @@ EvalResult mixed_core_generic(
         if (!arma::inv(C, arma::trimatu(R))) { invalid = 1; continue; }
         C = arma::trimatu(C);
         if (postvar_out != nullptr) {
-          postvar_out->slice(j) = C * C.t();
+          const mat DC = D * C;
+          postvar_out->slice(j) = DC * DC.t();
         }
 
         const mat Cs = sqrt2 * C;
@@ -1835,14 +1796,14 @@ EvalResult mixed_core_generic(
             }
           }
           if (!ok_nodes) break;
-          const double quad = 0.5 * arma::dot(bk, Sigma_inv * bk);
+          const double quad = 0.5 * arma::dot(bk, bk);
           avec[k] = logW[k] + t2[k] + cst - 0.5 * devsum - quad;
         }
         if (!ok_nodes) { invalid = 1; continue; }
 
         const double lse = log_sum_exp(avec);
         const double loglik_j = half_q_log2 - 0.5 * logdetQ
-                                - half_q_log2pi - 0.5 * logdetSigma + lse;
+                                - half_q_log2pi + lse;
         if (!std::isfinite(loglik_j)) { invalid = 1; continue; }
         two_sum_acc(local_nll, local_nll_c, -loglik_j);
 
@@ -1856,7 +1817,8 @@ EvalResult mixed_core_generic(
             const vec diff_b = Bnodes.col(k) - bmean;
             bcov += wk * (diff_b * diff_b.t());
           }
-          aghq_mean_out->row(j) = bmean.t();
+          aghq_mean_out->row(j) = (D * bmean).t();
+          bcov = D * bcov * D.t();
           aghq_cov_out->slice(j) = 0.5 * (bcov + bcov.t());
         }
 
@@ -1865,14 +1827,10 @@ EvalResult mixed_core_generic(
           const vec Wjk = arma::exp(avec - lse);
           const vec wsmu = Smu * Wjk;
           const vec wsphi = Sphi * Wjk;
-          mat Sbb(q, q, arma::fill::zeros);
-          for (uword k = 0; k < K; ++k) {
-            const double wk = Wjk[k];
-            if (wk <= 0.0) continue;
-            Sbb += wk * (Bnodes.col(k) * Bnodes.col(k).t());
-          }
-          // Node scores g_k = Z_j' l'(eta_k) - Sigma^{-1} b_k (q x K).
-          const mat Gk = Zj.t() * Smu - Sigma_inv * Bnodes;
+          // Row i of WSB is sum_k w_k l'(eta_ik) b_k'.
+          const mat WSB = (Smu.each_row() % Wjk.t()) * Bnodes.t();
+          // Node scores g_k = Z_u' l'(eta_k) - b_k (q x K).
+          const mat Gk = Zj.t() * Smu - Bnodes;
           const vec gbar = Gk * Wjk;
           const mat Gm = sqrt2 * (T.t() * (Gk.each_row() % Wjk.t()).t());
           const mat Am = Gm * C;
@@ -1886,13 +1844,17 @@ EvalResult mixed_core_generic(
           const vec su = Zj * uu;
           const vec gbeta = Xj.t() * (wsmu + av + l2 % su);
           const vec ggamma = Wj.t() * (wsphi + l2 % xi - l1 % su);
-          const mat Xw = Xi - 0.5 * (uu * b.t() + b * uu.t());
-          const mat Mmat = (Sigma_inv * Sbb - arma::eye<mat>(q, q) - 2.0 * Sigma_inv * Xw) * SinvD;
+          // Derivative with respect to the rows of Z D, then GD = dF / dD.
+          mat GZ = WSB + (av + l2 % su) * b.t() + l1 * uu.t();
+          mat ZX = Zj * Xi;
+          ZX.each_col() %= l2;
+          GZ -= 2.0 * ZX;
+          const mat GD = Zo.t() * GZ;
           vec gomega(m);
           int oidx = 0;
           for (int c = 0; c < q; ++c) {
-            gomega[oidx++] = D(c, c) * Mmat(c, c);
-            for (int rr = c + 1; rr < q; ++rr) gomega[oidx++] = Mmat(rr, c);
+            gomega[oidx++] = D(c, c) * GD(c, c);
+            for (int rr = c + 1; rr < q; ++rr) gomega[oidx++] = GD(rr, c);
           }
 
           for (uword c = 0; c < p; ++c) two_sum_acc(lg[c], lg_c[c], -gbeta[c]);
@@ -2079,9 +2041,9 @@ inline EvalResult mixed_core_dispatch(
 
 
 namespace simplex_fast {
-// Next to a singular Sigma the derivatives in log D(c, c) vanish with D(c, c),
-// while their differences are dominated by rounding in Sigma^{-1}: rows of H for
-// D(c, c) < exp(-6) without clear curvature are set to the limit, zero.
+// Next to a singular Sigma the derivatives in log D(c, c) vanish with D(c, c):
+// rows of H for D(c, c) < exp(-6) without clear curvature are set to the limit,
+// zero.
 inline void zero_flat_rows(mat& H, const vec& theta, const int q) {
   uword i = theta.n_elem - static_cast<uword>(q * (q + 1) / 2);
   for (int c = 0; c < q; i += static_cast<uword>(q - c), ++c) {
@@ -2150,36 +2112,14 @@ inline void mixed_set_convergence(Rcpp::List& opt, const vec& g, const mat* H,
 
 // Hessian of the marginal NLL as central differences of its exact gradient,
 // with modes warm-started read-only from B_base; false if a column fails.
-// Rounding in Sigma^{-1} dominates the differences when a log D(c, c) is very
-// negative; with `raise` it is moved to -7 if that leaves the objective unchanged.
 inline bool mixed_fd_hessian(
-    const vec& theta_in, const vec& y, const mat& X, const mat& Z, const mat& W,
+    const vec& theta, const vec& y, const mat& X, const mat& Z, const mat& W,
     const MixedCache& mc, const uvec& starts, const int q, const int mean_link,
     const int n_threads, const int inner_maxit, const double inner_tol,
     const vec& off_mu, const vec& off_phi, const vec& weights,
-    const mat& B_base, const double rel_step, mat& H,
-    const bool raise = false) {
-  const uword d = theta_in.n_elem;
+    const mat& B_base, const double rel_step, mat& H) {
+  const uword d = theta.n_elem;
   mat B_tmp(B_base.n_rows, B_base.n_cols, arma::fill::zeros);
-  vec theta = theta_in;
-  uword io = d - static_cast<uword>(q * (q + 1) / 2);
-  for (int c = 0; raise && c < q; io += static_cast<uword>(q - c), ++c) {
-    theta[io] = std::max(theta[io], -7.0);
-  }
-  if (arma::any(theta != theta_in)) {
-    auto value_at = [&](const vec& th) {
-      const auto res = mixed_core_dispatch(
-          th, y, X, Z, W, mc, starts, q, mean_link, n_threads,
-          inner_maxit, inner_tol, false, B_base, B_tmp,
-          off_mu, off_phi, nullptr, weights, nullptr, nullptr, ModeOpts{true, false});
-      return res.valid ? res.nll : arma::datum::nan;
-    };
-    const double f_up = value_at(theta);
-    const double f_in = value_at(theta_in);
-    // The evaluation itself can fail at theta_in through the same rounding.
-    if (!std::isfinite(f_up) ||
-        (std::isfinite(f_in) && std::abs(f_up - f_in) > 1e-3)) theta = theta_in;
-  }
   auto grad_at = [&](const vec& th, bool& ok) {
     const auto res = mixed_core_dispatch(
         th, y, X, Z, W, mc, starts, q, mean_link, n_threads,
@@ -2357,14 +2297,7 @@ Rcpp::List simplex_mixed_bfgs_cpp(
     if (!accepted) break;
   }
   simplex_fast::mixed_set_convergence(out, g_fin, have_H ? &H_fin : nullptr, grad_tol, n_omega);
-  // With a log D(c, c) below -7 the caller forms the Hessian for the standard
-  // errors by simplex_mixed_hessian_fd_cpp(), which limits the rounding error.
-  bool tiny_sd = false;
-  uword io = par.n_elem - n_omega;
-  for (int c = 0; c < q; io += static_cast<uword>(q - c), ++c) {
-    tiny_sd = tiny_sd || par[io] < -7.0;
-  }
-  if (have_H && !tiny_sd) out["hessian"] = H_fin;
+  if (have_H) out["hessian"] = H_fin;
   out["b"] = Bhat_best;
   out["postvar"] = postvar_best;
   out["n_multimodal"] = best_multi;
@@ -2417,7 +2350,7 @@ arma::mat simplex_mixed_hessian_fd_cpp(
   mat H;
   if (!simplex_fast::mixed_fd_hessian(
           theta, y, X, Z, W, mc, starts, q, mean_link, n_threads, inner_maxit,
-          inner_tol_h, off_mu, off_phi, weights, Bhat_base, rel_step, H, true)) {
+          inner_tol_h, off_mu, off_phi, weights, Bhat_base, rel_step, H)) {
     Rcpp::stop("Non-finite gradient while forming the mixed-model Hessian.");
   }
   return H;

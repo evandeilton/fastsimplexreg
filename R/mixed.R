@@ -1347,8 +1347,7 @@ fastsimplexregmixed <- function(
     }
   } else if (isTRUE(inference) && converged && ctrl$hessian_rel_step == 1e-5 &&
              !is.null(opt$hessian)) {
-    # The optimizer returns the Hessian with this default step, except next to
-    # a singular Sigma.
+    # The optimizer returns the Hessian with this default step.
     hessian <- opt$hessian
   } else if (isTRUE(inference) && converged) {
     hessian <- simplex_mixed_hessian_fd_cpp(

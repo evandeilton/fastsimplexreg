@@ -533,3 +533,43 @@ test_that("a small variance identified by the data has a standard error", {
   # With n_j large relative to phi the SE of log sd is close to 1 / sqrt(2 J).
   expect_equal(f$standard_errors[[4]], 1 / sqrt(80), tolerance = 0.3)
 })
+
+test_that("profile bounds and posterior means exist at a singular covariance matrix", {
+  for (seed in c(8603, 8609)) {
+    d <- bu_logit(seed, 30, c(3, 7), 0.6, c(0.3, -0.6), c(0, 0.3), 0.4, 0.95)
+    f <- quiet(fastsimplexregmixed(y ~ x1 | z1, random = ~ 1 + x1 | g, data = d,
+                                   nAGQ = 9))
+    expect_identical(f$convergence, 0L)
+    expect_lt(f$par[[7]], -9)
+    expect_no_warning(m <- ranef(f, method = "mean", postVar = TRUE))
+    expect_true(all(is.finite(m)))
+    expect_true(all(is.finite(attr(m, "postVar"))))
+    expect_lt(max(abs(m - ranef(f))), 0.1)
+    # Every bound is on the profile cutoff of the constrained maximum.
+    expect_no_warning(ci <- confint(f, parm = 1:2, method = "profile"))
+    st <- c(0L, cumsum(tabulate(d$g)))
+    ev <- function(th) {
+      ns$simplex_mixed_eval_cpp(th, d$y, cbind(1, d$x1), cbind(1, d$x1),
+                                cbind(1, d$z1), st, 2L, 1L, 9L)
+    }
+    for (side in 1:2) {
+      at <- function(u) c(ci[1, side], u, -6)
+      o <- stats::nlminb(unname(f$par[2:6]), function(u) ev(at(u))$value,
+                         function(u) as.numeric(ev(at(u))$gradient)[2:6])
+      expect_equal(o$objective + as.numeric(logLik(f)),
+                   stats::qchisq(0.95, 1) / 2, tolerance = 5e-3)
+    }
+  }
+})
+
+test_that("REML standard errors at a singular covariance matrix are accurate", {
+  skip_on_cran()
+  d <- bu_logit(3, 20, c(4, 8), 0.7, c(0.3, -0.6), c(-0.5, 0.3), 0.5, -1)
+  f <- quiet(fastsimplexregmixed(y ~ x1 | z1, random = ~ 1 + x1 | g, data = d,
+                                 nAGQ = 9, type = "REML"))
+  expect_identical(f$convergence, 0L)
+  # Reference: numDeriv on the REML criterion with the second log SD fixed at -5.
+  expect_equal(unname(f$standard_errors[1:6]),
+               c(0.1611, 0.1157, 0.13908, 0.13915, 0.16706, 0.085493),
+               tolerance = 3e-3)
+})

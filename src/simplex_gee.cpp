@@ -1246,9 +1246,12 @@ Rcpp::List simplex_gee_fit_cpp(
   // A singular sensitivity matrix yields a pseudo-inverse, flagged for R.
   mat S_inv;
   bool vcov_pseudo = false;
-  if (!arma::inv_sympd(S_inv, S)) {
+  // Singularity is judged with a unit diagonal, free of the covariate units.
+  const vec s_d = 1.0 / arma::sqrt(arma::clamp(S.diag(), 1e-300, arma::datum::inf));
+  const double s_rc = arma::rcond(S % (s_d * s_d.t()));
+  if (!(s_rc > 1e-14) || !arma::inv_sympd(S_inv, S)) {
     vcov_pseudo = true;
-    if (!arma::pinv(S_inv, S)) {
+    if (!arma::pinv(S_inv, S, 1e-13 * arma::norm(S, 2))) {
       S_inv.set_size(d, d);
       S_inv.fill(NA_REAL);
     }
