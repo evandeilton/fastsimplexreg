@@ -598,16 +598,19 @@
 #'
 #' @details
 #' The marginal likelihood integrates the cluster random effects out with AGHQ
-#' (Pinheiro and Bates, 1995) with `nAGQ` points per dimension, centered at the
-#' conditional mode \eqn{\hat b_j(\theta)} and scaled by
-#' \eqn{C_j = R_j^{-1}}, where \eqn{R_j} is the upper-triangular Cholesky
-#' factor of the observed curvature \eqn{Q_j(\theta) = R_j^\top R_j} of the
-#' log-integrand at the mode (so \eqn{C_j C_j^\top = Q_j^{-1}}): the nodes
-#' are \eqn{\hat b_j + \sqrt{2}\, C_j t_k}. `nAGQ = 1` is the Laplace
+#' (Pinheiro and Bates, 1995) with `nAGQ` points per dimension. With
+#' \eqn{\Sigma = D D^\top}, \eqn{b_j = D v_j} and \eqn{v_j \sim N_q(0, I)},
+#' the integral is computed over the standardized effects \eqn{v_j}. The nodes
+#' are \eqn{\hat v_j + \sqrt{2}\, C_j t_k}, where \eqn{\hat v_j(\theta)} is the
+#' mode of the log-integrand in \eqn{v}, \eqn{R_j} is the upper-triangular
+#' Cholesky factor of its observed curvature
+#' \eqn{Q_j(\theta) = R_j^\top R_j} at the mode, and \eqn{C_j = R_j^{-1}} (so
+#' \eqn{C_j C_j^\top = Q_j^{-1}}). No inverse of \eqn{\Sigma} is needed, and a
+#' singular \eqn{\Sigma} is a regular point. `nAGQ = 1` is the Laplace
 #' approximation. The fit maximizes the `nAGQ`-point approximation that is
 #' reported as `logLik`, using its exact gradient: the derivative of the
 #' quadrature sum at fixed nodes plus the movement of the nodes through
-#' \eqn{\hat b_j(\theta)} (implicit function theorem) and through
+#' \eqn{\hat v_j(\theta)} (implicit function theorem) and through
 #' \eqn{C_j}, which involves third derivatives of the simplex log-density in
 #' the linear predictor (Stringer, 2023). The Hessian used for standard errors
 #' is the central-difference Jacobian of this gradient.

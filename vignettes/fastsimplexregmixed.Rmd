@@ -45,8 +45,8 @@ $$
   N(b; 0, \Sigma)\, \mathrm{d}b,
 $$
 approximated by **adaptive Gauss-Hermite quadrature** (AGHQ; Pinheiro and
-Bates, 1995). Each cluster integral is centered at its posterior mode and
-scaled by its curvature before applying an `nAGQ`-point Gauss-Hermite rule.
+Bates, 1995). Each cluster integral is taken over standardized
+random effects, centered at its posterior mode and scaled by its curvature before applying an `nAGQ`-point Gauss-Hermite rule.
 The covariance $\Sigma = D D^\top$ is parameterized on an unconstrained
 log-Cholesky scale so it stays positive definite.
 
