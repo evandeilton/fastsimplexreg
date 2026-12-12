@@ -11,7 +11,7 @@ model by drawing boundary indicators from \((\hat\pi_0, 1 - \hat\pi_0 -
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -85,7 +85,9 @@ model by drawing boundary indicators from \((\hat\pi_0, 1 - \hat\pi_0 -
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A <code>data.frame</code> with <code>nsim</code> columns (<code>sim_1</code>, <code>sim_2</code>, ...), each of
-length <code>nobs(object)</code>, with the <code>"seed"</code> attribute attached.</p>
+the length of <code>fitted(object)</code>, with the <code>"seed"</code> attribute attached.
+Observations with zero weight are simulated too, and rows dropped by
+<code><a href="https://rdrr.io/r/stats/na.fail.html" class="external-link">stats::na.exclude()</a></code> are <code>NA</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>

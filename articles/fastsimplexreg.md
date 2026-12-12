@@ -143,7 +143,7 @@ summary(fit)
 #> 
 #> Log-likelihood: 68.01 | AIC:  -126 | BIC: -117.1 
 #> Deviance:  1538 | Pseudo R-squared: 0.5383 | Observations: 44 | Iterations: 9 
-#> Convergence: 0 - Converged: gradient tolerance satisfied.
+#> Convergence: 0 - Converged: Newton decrement <= grad_tol (max |gradient| = 9.59e-07, Newton decrement = 7.04e-15).
 ```
 
 The usual extractors, profile confidence intervals, and nested model
@@ -182,7 +182,7 @@ fit_reml <- fastsimplexreg(accuracy ~ dyslexia + iq | dyslexia,
 rbind(ML = coef(fit, "dispersion"), REML = coef(fit_reml, "dispersion"))
 #>      (Intercept)  dyslexia
 #> ML      1.424190 -2.691746
-#> REML    1.485273 -2.649207
+#> REML    1.500095 -2.657209
 ```
 
 ### Diagnostics and link comparison
@@ -272,15 +272,15 @@ dat_g$y <- rsimplex(120, simplex_linkinv(0.2 + 0.5 * dat_g$x, "logit"), 0.8)
 gfit <- fastsimplexgee(y ~ x, id = id, time = time, data = dat_g, corr = "AR1")
 coef(gfit)
 #>       (Intercept)                 x (phi)_(Intercept) 
-#>         0.1903688         0.4504479        -0.1106844
+#>        0.19023671        0.45100146       -0.09392611
 c(alpha = gfit$alpha, QIC = gfit$QIC)
 #>        alpha          QIC 
-#>    0.1849371 -202.8965041
+#>    0.1726435 -202.9454325
 ```
 
 - **[`fastsimplexzois()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexzois.md)**
-  handles proportions on $`[0, 1]`$ with exact `0`s and/or `1`s (Ospina
-  and Ferrari, 2012):
+  handles proportions on $`[0, 1]`$ with exact `0`s and/or `1`s, in the
+  spirit of the inflated beta models of Ospina and Ferrari (2010, 2012):
 
 ``` r
 
@@ -306,8 +306,9 @@ residuals, deviance, prediction, and distribution functions — runs in
 C++17 with optional OpenMP parallelism (`n_threads = 1L` by default;
 `n_threads = 0L` uses all available threads). Pass `inference = FALSE`
 when you only need point estimates on large data sets, or
-`information = "expected"` for the exact block-diagonal Fisher
-information (Efron and Hinkley, 1978).
+`information = "expected"` for standard errors from the block-diagonal
+Fisher information. The default, `information = "observed"`, follows the
+recommendation of Efron and Hinkley (1978).
 
 ## References
 
@@ -328,6 +329,10 @@ Efron, B. and Hinkley, D. V. (1978). Assessing the accuracy of the
 maximum likelihood estimator: observed versus expected Fisher
 information. *Biometrika*, **65**(3), 457–483.
 <https://doi.org/10.1093/biomet/65.3.457>
+
+Ospina, R. and Ferrari, S. L. P. (2010). Inflated beta distributions.
+*Statistical Papers*, **51**(1), 111–126.
+<https://doi.org/10.1007/s00362-008-0125-4>
 
 Ospina, R. and Ferrari, S. L. P. (2012). A general class of zero-or-one
 inflated beta regression models. *Computational Statistics & Data

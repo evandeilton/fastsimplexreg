@@ -19,13 +19,25 @@ generalized linear models.
 
 - `logLik`:
 
-  Returns the maximized log-likelihood, with attributes `df` (number of
-  estimable parameters; aliased coefficients are not counted) and
-  `nobs`, and class `"logLik"`.
+  Returns the log-likelihood at the estimates, with attributes `df`
+  (number of estimable parameters; aliased coefficients are not counted)
+  and `nobs`, and class `"logLik"`. For `type = "ML"` it is the
+  maximized log-likelihood; for `type = "REML"` it is the log-likelihood
+  evaluated at the REML estimates, and the maximized restricted
+  log-likelihood is stored as `reml_logLik`.
+
+- `AIC`, `BIC`:
+
+  Information criteria computed from `logLik`. For REML fits they use
+  the log-likelihood evaluated at the REML estimates, which is not
+  maximized, and a warning asks to compare models with `type = "ML"`
+  fits.
 
 - `nobs`:
 
-  Returns the number of observations used in the fit.
+  Returns the number of observations with positive prior weight, as
+  [`stats::nobs()`](https://rdrr.io/r/stats/nobs.html) does for `glm`
+  fits. It is also used by `df.residual` and `BIC`.
 
 - `fitted`:
 
@@ -42,7 +54,12 @@ generalized linear models.
   (\\\mathrm{sign}(y-\hat\mu)\sqrt{d(y;\hat\mu)/\hat\phi}\\),
   `"stdPerr"` (standardized Pearson residuals using the exact simplex
   variance), `"stdscor"` (standardized score residuals), and `"adjvar"`
-  (adjusted dependent variable on the mean link scale).
+  (adjusted dependent variable on the mean link scale). With prior
+  weights \\w_i\\, the Pearson, deviance, standardized Pearson and
+  standardized score residuals are multiplied by \\\sqrt{w_i}\\, as in
+  [`stats::residuals.glm()`](https://rdrr.io/r/stats/glm.summaries.html),
+  so that the squared deviance residuals sum to the scaled deviance. The
+  quantile, response and adjusted-dependent residuals are not weighted.
 
 - `confint`:
 
@@ -58,8 +75,9 @@ generalized linear models.
 
 - `deviance`:
 
-  Returns the unscaled deviance \\\sum_i d(y_i;\hat\mu_i)\\, or
-  `type = "scaled"` for \\\sum_i d(y_i;\hat\mu_i)/\hat\phi_i\\.
+  Returns the unscaled deviance \\\sum_i w_i\\ d(y_i;\hat\mu_i)\\, or
+  `type = "scaled"` for \\\sum_i w_i\\ d(y_i;\hat\mu_i)/\hat\phi_i\\,
+  with \\w_i\\ the prior weights (1 when absent).
 
 - `anova`:
 
@@ -68,7 +86,12 @@ generalized linear models.
   `boundary = TRUE` (default) and a consecutive pair differs solely by
   adding one random effect (unchanged fixed-effect degrees of freedom),
   computes the boundary-adjusted chi-bar-squared p-value of Self and
-  Liang (1987) and Stram and Lee (1994).
+  Liang (1987) and Stram and Lee (1994). REML fits are compared through
+  their restricted log-likelihoods `reml_logLik`, and only with other
+  REML fits of the same kind (fixed-effects or mixed) that share the
+  estimable mean design, response, prior weights, mean offset and mean
+  link; any other combination involving a REML fit is an error asking to
+  refit with `type = "ML"`.
 
 - `extractAIC`:
 
@@ -78,14 +101,20 @@ generalized linear models.
 - `hatvalues`:
 
   Returns diagonal leverage values \\h\_{ii} = w\_{\mu,i}\\ x_i^\top
-  (X^\top W\_\mu X)^{-1} x_i\\ from the expected Fisher information
-  weights of the mean submodel.
+  (X^\top W\_\mu X)^{-1} x_i\\, with \\W\_\mu =
+  \mathrm{diag}(w\_{\mu,i})\\ the expected Fisher information weights of
+  the mean submodel, \\w\_{\mu,i} = w_i (\mu_i')^2 \[1/\\\hat\phi_i \hat
+  u_i^3\\ + 3/\hat u_i\]\\, \\\hat u_i = \hat\mu_i(1 - \hat\mu_i)\\,
+  which include the prior weights \\w_i\\. They sum to the number of
+  estimable mean coefficients. A mean saturated at the numerical
+  boundary of the link has leverage 0, as it does not contribute to the
+  score.
 
 - `cooks.distance`:
 
   Returns approximate Cook's distances \\D_i = r\_{S,i}^2 \\ h\_{ii} /
-  \\p\_{\mathrm{est}} (1 - h\_{ii})^2\\\\ combining standardized score
-  residuals and leverages.
+  \\p\_{\mathrm{est}} (1 - h\_{ii})^2\\\\ combining the (weighted)
+  standardized score residuals and the leverages.
 
 - `estfun`, `bread`:
 
@@ -132,6 +161,12 @@ logLik(object, ...)
 
 # S3 method for class 'simplex_fast'
 nobs(object, ...)
+
+# S3 method for class 'simplex_fast'
+AIC(object, ..., k = 2)
+
+# S3 method for class 'simplex_fast'
+BIC(object, ...)
 
 # S3 method for class 'simplex_fast'
 fitted(object, model = c("mean", "dispersion"), ...)
@@ -205,6 +240,11 @@ confint(object, parm, level = 0.95, method = c("wald", "profile"), ...)
   Additional arguments passed to methods (for `anova`, additional fitted
   `"simplex_fast"` or `"simplex_fast_mixed"` models to compare).
 
+- k:
+
+  For `AIC` and `extractAIC`, numeric penalty per parameter (defaults to
+  `2`).
+
 - type:
 
   For `residuals`, one of `"quantile"`, `"response"`, `"pearson"`,
@@ -218,8 +258,8 @@ confint(object, parm, level = 0.95, method = c("wald", "profile"), ...)
 
 - boundary:
 
-  For `anova`, logical; when `TRUE` (default), applies the exact 50:50
-  chi-bar-squared mixture p-value (\\\frac{1}{2}\chi^2_0 +
+  For `anova`, logical; when `TRUE` (default), applies the asymptotic
+  50:50 chi-bar-squared mixture p-value (\\\frac{1}{2}\chi^2_0 +
   \frac{1}{2}\chi^2_1\\ when comparing fixed vs. one random effect, or
   \\\frac{1}{2}\chi^2\_{q_0} + \frac{1}{2}\chi^2\_{q_0+1}\\ when
   comparing \\q_0\\ vs. \\q_0 + 1\\ random effects with identical
@@ -230,10 +270,6 @@ confint(object, parm, level = 0.95, method = c("wald", "profile"), ...)
 
   For `extractAIC`, unused scale parameter retained for generic
   compatibility.
-
-- k:
-
-  For `extractAIC`, numeric penalty per parameter (defaults to `2`).
 
 - formula.:
 
@@ -264,14 +300,14 @@ confint(object, parm, level = 0.95, method = c("wald", "profile"), ...)
 
 ## Value
 
-`coef`, `fitted`, `residuals`, `hatvalues`, `cooks.distance` and `nobs`
-return numeric vectors; `vcov`, `confint`, `model.matrix`, `estfun` and
-`bread` return matrices; `logLik` returns a `"logLik"` object;
-`deviance` returns a single number; `extractAIC` returns a length-2
-numeric vector; `anova` returns an `"anova"` data frame; `terms`,
-`formula` and `model.frame` return the corresponding model-description
-objects; `update` returns a refitted `"simplex_fast"` object or an
-unevaluated call.
+`coef`, `fitted`, `residuals`, `hatvalues`, `cooks.distance`, `AIC`,
+`BIC` and `nobs` return numeric vectors; `vcov`, `confint`,
+`model.matrix`, `estfun` and `bread` return matrices; `logLik` returns a
+`"logLik"` object; `deviance` returns a single number; `extractAIC`
+returns a length-2 numeric vector; `anova` returns an `"anova"` data
+frame; `terms`, `formula` and `model.frame` return the corresponding
+model-description objects; `update` returns a refitted `"simplex_fast"`
+object or an unevaluated call.
 
 ## References
 
@@ -371,5 +407,5 @@ head(model.matrix(fit, model = "mean"))
 #> 6           1 -0.8204684
 formula(fit)
 #> y ~ x1 | z1
-#> <environment: 0x5d2d252d74d0>
+#> <environment: 0x63de76d09030>
 ```

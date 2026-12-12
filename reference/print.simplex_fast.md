@@ -2,7 +2,9 @@
 
 Compactly prints a fitted `"simplex_fast"` object: the formula, links,
 number of observations, fit statistics and the mean and dispersion
-coefficients.
+coefficients. For REML fits, the printed log-likelihood, AIC and BIC are
+evaluated at the REML estimates, and the maximized restricted
+log-likelihood is printed as the REML log-likelihood.
 
 ## Usage
 
@@ -50,7 +52,7 @@ print(fit)
 #> Log-likelihood: 179.6 
 #> AIC: -353.2 
 #> BIC: -343.3 
-#> Convergence: 0 - Converged: relative objective tolerance satisfied. 
+#> Convergence: 0 - Converged: Newton decrement <= grad_tol (max |gradient| = 9.49e-11, Newton decrement = 1.48e-23). 
 #> 
 #> Mean coefficients [logit link]:
 #> (Intercept)          x1 

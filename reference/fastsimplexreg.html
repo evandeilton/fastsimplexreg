@@ -37,7 +37,7 @@ native optimizer run entirely in C++ with optional OpenMP parallelism."><meta pr
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -107,7 +107,6 @@ native optimizer run entirely in C++ with optional OpenMP parallelism.</p>
 <span>  n_threads <span class="op">=</span> <span class="fl">1L</span>,</span>
 <span>  inference <span class="op">=</span> <span class="cn">TRUE</span>,</span>
 <span>  information <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"observed"</span>, <span class="st">"expected"</span><span class="op">)</span>,</span>
-<span>  hessian_rel_step <span class="op">=</span> <span class="fl">1e-05</span>,</span>
 <span>  trace <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  subset <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  na.action <span class="op">=</span> <span class="fu">stats</span><span class="fu">::</span><span class="va"><a href="https://rdrr.io/r/stats/na.fail.html" class="external-link">na.omit</a></span>,</span>
@@ -181,8 +180,9 @@ between iterations, \(|f_{k-1} - f_k| / (1 + |f_{k-1}|)\).</p></dd>
 
 
 <dt id="arg-grad-tol">grad_tol<a class="anchor" aria-label="anchor" href="#arg-grad-tol"></a></dt>
-<dd><p>Numeric; absolute tolerance on the infinity norm of the
-gradient of the negative log-likelihood.</p></dd>
+<dd><p>Numeric; convergence tolerance on the Newton decrement
+\(g^\top H^{-1} g\) when the Hessian \(H\) is positive definite, and on
+\(\max_j |g_j|\) otherwise (see Details).</p></dd>
 
 
 <dt id="arg-n-threads">n_threads<a class="anchor" aria-label="anchor" href="#arg-n-threads"></a></dt>
@@ -200,20 +200,16 @@ variance-covariance matrix and the standard errors.</p></dd>
 <dt id="arg-information">information<a class="anchor" aria-label="anchor" href="#arg-information"></a></dt>
 <dd><p>Character; which information matrix to invert for the
 standard errors. <code>"observed"</code> (default) uses the exact analytic observed
-information (negative Hessian of the log-likelihood). <code>"expected"</code> uses the
+information (negative Hessian of the log-likelihood), as recommended by
+Efron and Hinkley (1978). <code>"expected"</code> uses the
 exact closed-form Fisher information, which for the simplex distribution is
 block diagonal in \((\beta, \gamma)\) and positive definite by
 construction.</p></dd>
 
 
-<dt id="arg-hessian-rel-step">hessian_rel_step<a class="anchor" aria-label="anchor" href="#arg-hessian-rel-step"></a></dt>
-<dd><p>Numeric; positive scalar retained for interface
-compatibility. Observed information for fixed-effects models is evaluated
-analytically.</p></dd>
-
-
 <dt id="arg-trace">trace<a class="anchor" aria-label="anchor" href="#arg-trace"></a></dt>
-<dd><p>Logical; if <code>TRUE</code>, prints optimizer progress.</p></dd>
+<dd><p>Logical; if <code>TRUE</code>, prints optimizer progress. The gradient shown
+refers to covariates scaled to unit root mean square.</p></dd>
 
 
 <dt id="arg-subset">subset<a class="anchor" aria-label="anchor" href="#arg-subset"></a></dt>
@@ -245,8 +241,8 @@ An <code>NA</code> in a logical subset drops that row.</p></dd>
 <dt id="arg-control">control<a class="anchor" aria-label="anchor" href="#arg-control"></a></dt>
 <dd><p>Optional control list created by <code><a href="fastsimplexreg.control.html">fastsimplexreg.control()</a></code>.
 When supplied, its entries supply defaults for <code>maxit</code>, <code>rel_tol</code>,
-<code>grad_tol</code>, <code>n_threads</code>, <code>inference</code>, <code>information</code>, <code>hessian_rel_step</code>
-and <code>trace</code> unless overridden by explicit arguments in the call.</p></dd>
+<code>grad_tol</code>, <code>n_threads</code>, <code>inference</code>, <code>information</code> and <code>trace</code> unless
+overridden by explicit arguments in the call.</p></dd>
 
 
 <dt id="arg-link-phi">link.phi<a class="anchor" aria-label="anchor" href="#arg-link-phi"></a></dt>
@@ -256,9 +252,9 @@ and <code>trace</code> unless overridden by explicit arguments in the call.</p><
 
 <dt id="arg-type">type<a class="anchor" aria-label="anchor" href="#arg-type"></a></dt>
 <dd><p>Character string selecting the estimation criterion: <code>"ML"</code>
-(default, maximum likelihood) or <code>"REML"</code> (restricted maximum likelihood,
-adjusting dispersion estimation for the degrees of freedom used by the mean
-submodel).</p></dd>
+(default, maximum likelihood) or <code>"REML"</code> (Cox–Reid restricted maximum
+likelihood for the dispersion coefficients, based on the observed
+information of the mean coefficients; see Details).</p></dd>
 
 
 <dt id="arg-weights">weights<a class="anchor" aria-label="anchor" href="#arg-weights"></a></dt>
@@ -266,7 +262,8 @@ submodel).</p></dd>
 strictly positive sum. In <code>fastsimplexreg()</code>, evaluated inside <code>data</code> first
 and then in the calling frame (matching <code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">stats::lm()</a></code> and <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">stats::glm()</a></code>)
 and aligned with <code>subset</code> and <code>na.action</code>. In <code>fastsimplexreg.fit()</code>, a
-numeric vector of length <code>length(y)</code>.</p></dd>
+numeric vector of length <code>length(y)</code>. A coefficient that cannot be estimated
+from the observations with positive weight is <code>NA</code>, as in <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">stats::glm()</a></code>.</p></dd>
 
 
 <dt id="arg-x">X<a class="anchor" aria-label="anchor" href="#arg-x"></a></dt>
@@ -294,14 +291,96 @@ aliased columns), <code>aliased</code>, <code>standard_errors</code>, <code>vcov
 <code>dispersion.values</code> (fitted dispersions), <code>linear.predictors</code>, <code>residuals</code>
 (response residuals), <code>pseudo.r.squared</code> (squared correlation between
 \(g(y)\) and \(\hat\eta_\mu\), following Ferrari and Cribari-Neto,
-2004; <code>0</code> for intercept-only fits), <code>logLik</code>, <code>AIC</code>, <code>BIC</code>, <code>nobs</code>,
-<code>df.residual</code>, <code>convergence</code>, <code>message</code>, <code>iterations</code>, <code>gradient</code> and the
-stored <code>terms</code>/<code>design</code> metadata used for prediction. Inference
-diagnostics are also stored: <code>vcov_rank</code>, <code>vcov_pseudo</code>,
+2004; <code>0</code> for intercept-only fits), <code>logLik</code>, <code>AIC</code>, <code>BIC</code>,
+<code>estimation_type</code> (<code>"ML"</code> or <code>"REML"</code>), <code>reml_logLik</code> (for <code>type = "REML"</code>,
+the restricted log-likelihood \(\ell_R(\hat\gamma)\) at the estimate, in
+the units of the data; <code>NULL</code> otherwise), <code>nobs</code> (number of observations with positive weight,
+also used by <code>df.residual</code> and <code>BIC</code>), <code>df.residual</code>, <code>convergence</code>,
+<code>message</code>, <code>iterations</code>, <code>gradient</code> and the stored <code>terms</code>/<code>design</code>
+metadata used for prediction. Inference diagnostics are also stored: <code>vcov_rank</code>, <code>vcov_pseudo</code>,
 <code>vcov_eigenvalues</code>, <code>vcov_condition</code> and <code>n_saturated</code>. Standard errors of
-unidentified parameters are <code>NA</code>, never <code>0</code>.</p>
+unidentified parameters are <code>NA</code>, never <code>0</code>. For <code>type = "REML"</code>,
+<code>logLik</code>, <code>AIC</code> and <code>BIC</code> are computed from the log-likelihood evaluated
+at the REML estimates, not from the maximized log-likelihood.</p>
 <p>For <code>fastsimplexreg.fit()</code>, a plain list containing the estimation and
 inference components without formula/model-frame metadata.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p>With prior weights \(w_i\), the log-likelihood is
+\(\ell(\beta, \gamma) = \sum_i w_i \{-\frac{1}{2}\log(2\pi\phi_i) -
+\frac{3}{2}\log[y_i(1 - y_i)] - d(y_i; \mu_i)/(2\phi_i)\}\), with unit
+deviance \(d(y; \mu) = (y - \mu)^2 / \{y(1 - y)\mu^2(1 - \mu)^2\}\).</p>
+<p><strong>REML.</strong> With <code>type = "REML"</code>, the dispersion coefficients maximize the
+Cox–Reid (1987) adjusted profile log-likelihood
+$$\ell_R(\gamma) = \ell(\hat\beta_\gamma, \gamma) -
+  \frac{1}{2} \log\det J_{\beta\beta}(\hat\beta_\gamma, \gamma),$$
+where \(\hat\beta_\gamma\) is the maximum likelihood estimate of
+\(\beta\) for fixed \(\gamma\) and
+$$J_{\beta\beta} = -\frac{\partial^2 \ell}{\partial\beta\,
+  \partial\beta^\top} = X^\top \mathrm{diag}\{w_i c_i / \phi_i\} X,
+  \qquad c_i = \frac{1}{2} \frac{\partial^2 d(y_i; \mu_i)}{\partial
+  \eta_i^2} = \frac{1}{2}\{d_{\mu\mu}(\mu_i')^2 + d_\mu \mu_i''\},$$
+is the observed information of the mean coefficients (\(\mu_i'\) and
+\(\mu_i''\) are derivatives of the inverse mean link). The mean and
+dispersion parameters are orthogonal, so the adjustment accounts for the
+\(p\) estimable mean coefficients. The reported mean coefficients are
+\(\hat\beta_{\hat\gamma}\). \(\ell_R\) is maximized by BFGS on its
+analytic gradient, which includes the dependence of \(\hat\beta_\gamma\)
+on \(\gamma\). \(\ell_R\) is defined only where
+\(J_{\beta\beta}\) is positive definite, and it can be unbounded above
+near dispersion values where \(J_{\beta\beta}\) becomes singular, so the
+reported estimate is an interior local maximum of \(\ell_R\). Trial
+points where \(J_{\beta\beta}\) is not positive definite are rejected by
+the line search. Unless <code>start</code> is supplied, the optimizer starts from the
+maximum likelihood estimates and, if that run does not converge, restarts
+from the default starting values and then from the maximum likelihood fit with
+constant dispersion; when no run reaches a stationary point, the fit is
+returned with <code>convergence = 2</code>. With at most 200
+observations of positive weight, the first two runs are always made and the stationary
+point with the larger \(\ell_R\) is returned. Other local maxima can exist;
+supply <code>start</code> to check for them.</p>
+<p><strong>Units of the covariates.</strong> The optimizer works with the columns of both
+design matrices divided by their root mean squares, and all results are
+returned in the original units. Multiplying a covariate by \(s\) divides its
+coefficient and standard error by \(s\) and leaves the fitted values and the
+log-likelihood unchanged. The restricted log-likelihood \(\ell_R\) contains
+\(\log\det J_{\beta\beta}\) in the units of the data, so it decreases by
+\(\log s\) when the covariate is in the mean submodel.</p>
+<p><strong>Convergence.</strong> At the returned estimate, with gradient \(g\) and
+Hessian \(H\) of the minimized objective (the negative log-likelihood or,
+for the REML dispersion coefficients, \(-\ell_R\)), <code>convergence = 0</code>
+means that the Newton decrement \(g^\top H^{-1} g \le\) <code>grad_tol</code> when
+\(H\) is positive definite, and that \(\max_j |g_j| \le\) <code>grad_tol</code>,
+with the columns of the designs scaled to unit root mean square, when it is
+not. The Newton decrement does not depend on the units of the covariates; it
+is proportional to the weights, as the information is. To first order,
+\(|\hat\theta_j - \theta^*_j| \le
+(g^\top H^{-1} g)^{1/2}\,\mathrm{SE}(\hat\theta_j)\), with the standard
+error from \(H^{-1}\), so with a positive definite \(H\) the default
+bounds the error by \(10^{-3}\) standard errors. Weights with a very small
+sum give large standard errors and therefore a loose bound.
+<code>convergence = 1</code> means that <code>maxit</code> iterations were used without meeting
+this condition, and <code>convergence = 2</code> that the optimizer stopped at a
+point that does not meet it; <code>message</code> states the final
+\(\max_j |g_j|\) in the original units and the Newton decrement.</p>
+<p>With the <code>sqrt</code> and <code>identity</code> dispersion links, the likelihood is unbounded
+when the dispersion linear predictor of an observation fitted almost exactly
+can approach zero, and then no maximum likelihood estimate exists. A fitted
+dispersion that collapses toward zero produces a warning; with these two
+links it is also reported as <code>convergence = 2</code>.</p>
+<p>With constant dispersion (intercept-only dispersion submodel without a
+dispersion offset), \(J_{\beta\beta} \propto 1/\phi\) and
+\(\hat\beta\) does not depend on \(\phi\), so the REML estimate has
+the closed form
+$$\hat\phi_{\mathrm{REML}} = \frac{\sum_i w_i\, d(y_i;
+  \hat\mu_i)}{\sum_i w_i - p},$$
+with \(\hat\mu_i\) the maximum likelihood fitted means. For REML fits,
+standard errors come from the information matrix of \(\ell\) (observed
+or expected, as set by <code>information</code>) evaluated at the REML estimates, and
+<code>logLik</code>, <code>AIC</code> and <code>BIC</code> use \(\ell\) evaluated at the REML estimates,
+which is not a maximized log-likelihood. <code><a href="https://rdrr.io/r/stats/AIC.html" class="external-link">AIC()</a></code>, <code><a href="https://rdrr.io/r/stats/AIC.html" class="external-link">BIC()</a></code> and <code>glance()</code>
+warn for REML fits; compare models by AIC or BIC with <code>type = "ML"</code> fits.</p>
     </div>
     <div class="section level2">
     <h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a></h2>
@@ -371,8 +450,8 @@ expected Fisher information.
 <span class="r-out co"><span class="r-pr">#&gt;</span> Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Log-likelihood: 778.1 | AIC: -1546 | BIC: -1525 </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Deviance: 227.8 | Pseudo R-squared: 0.8816 | Observations: 500 | Iterations: 8 </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Convergence: 0 - Converged: relative objective tolerance satisfied. </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Deviance: 227.8 | Pseudo R-squared: 0.8816 | Observations: 500 | Iterations: 9 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Convergence: 0 - Converged: Newton decrement &lt;= grad_tol (max |gradient| = 5.01e-05, Newton decrement = 5.72e-13). </span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>       (Intercept)                x1                x2 (phi)_(Intercept) </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>        -0.4022961         0.7988451        -0.5028659        -1.0634889 </span>
@@ -432,7 +511,7 @@ expected Fisher information.
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Log-likelihood: 68.01 | AIC:  -126 | BIC: -117.1 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Deviance:  1538 | Pseudo R-squared: 0.5383 | Observations: 44 | Iterations: 9 </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Convergence: 0 - Converged: gradient tolerance satisfied. </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Convergence: 0 - Converged: Newton decrement &lt;= grad_tol (max |gradient| = 9.59e-07, Newton decrement = 7.04e-15). </span>
 <span class="r-in"><span></span></span>
 </code></pre></div>
     </div>

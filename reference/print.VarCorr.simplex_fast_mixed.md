@@ -48,5 +48,5 @@ fit <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat,
 print(VarCorr(fit))
 #> Random effects covariance (group: g)
 #>             Variance Std.Dev.
-#> (Intercept)   0.1462   0.3824
+#> (Intercept)   0.1463   0.3824
 ```

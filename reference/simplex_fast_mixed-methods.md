@@ -25,17 +25,19 @@ produced by
 
 - `logLik`:
 
-  Maximized marginal log-likelihood, with `df` the number of estimable
-  parameters (aliased coefficients excluded, variance components
-  included) and `nobs`.
+  Marginal log-likelihood at the estimates (maximized for `type = "ML"`;
+  evaluated at the REML estimates for `type = "REML"`), with `df` the
+  number of estimable parameters (aliased coefficients excluded,
+  variance components included) and `nobs`.
 
 - `nobs`:
 
-  Number of observations.
+  Number of observations with positive prior weight; it is the sample
+  size of `BIC` and of the residual degrees of freedom.
 
 - `ngrps`:
 
-  Number of groups.
+  Number of groups with at least one such observation.
 
 - `fitted`:
 
@@ -46,14 +48,19 @@ produced by
 
   Conditional residuals: `"quantile"` (default; Dunn and Smyth, 1996),
   `"response"`, `"pearson"`, `"deviance"`, `"stdPerr"`, `"stdscor"` or
-  `"adjvar"`.
+  `"adjvar"`. With prior weights \\w_i\\, the `"pearson"`, `"deviance"`,
+  `"stdPerr"` and `"stdscor"` residuals include the factor
+  \\\sqrt{w_i}\\, as in `glm` and lme4 fits; the `"response"`,
+  `"quantile"` and `"adjvar"` residuals are unweighted.
 
 - `ranef`:
 
   Empirical-Bayes random-effect modes (`method = "mode"`, default) or
   adaptive Gauss-Hermite posterior means (`method = "mean"`), returned
   as a groups-by-`q` matrix; with `postVar = TRUE`, posterior
-  covariances are attached as the `"postVar"` attribute.
+  covariances are attached as the `"postVar"` attribute. A group whose
+  observations all have zero weight has random effect zero and
+  covariance \\\hat\Sigma\\.
 
 - `VarCorr`:
 
@@ -65,7 +72,9 @@ produced by
   Wald (`method = "wald"`, default) or profile-likelihood
   (`method = "profile"`) confidence intervals over the full parameter
   vector `c(beta, gamma, omega)` (with variance components on the
-  unconstrained log-Cholesky scale).
+  unconstrained log-Cholesky scale). For `type = "REML"` fits the
+  profile intervals use the marginal (ML) log-likelihood, with a
+  warning.
 
 - `weights`:
 
@@ -85,11 +94,17 @@ produced by
   `boundary = TRUE` (default) and a consecutive pair differs solely by
   adding one random effect (unchanged fixed-effect degrees of freedom),
   computes the boundary-adjusted chi-bar-squared p-value of Self and
-  Liang (1987) and Stram and Lee (1994).
+  Liang (1987) and Stram and Lee (1994). `type = "REML"` fits can be
+  compared only with other `type = "REML"` mixed fits that share the
+  response, the weights, the mean link, `nAGQ` and the fixed-effect mean
+  design (including its offset); the REML log-likelihoods are then used.
+  Any other comparison involving a REML mixed fit stops with a request
+  to refit with `type = "ML"`.
 
 - `extractAIC`:
 
-  Returns `c(edf, AIC)` with penalty `k` (default `2`).
+  Returns `c(edf, AIC)` with penalty `k` (default `2`), with the same
+  warning as `AIC` and `BIC` for `type = "REML"` fits.
 
 - `model.matrix`:
 
@@ -121,11 +136,20 @@ produced by
   [`rsimplex()`](https://evandeilton.github.io/fastsimplexreg/reference/simplex-distribution.md),
   either conditional on the estimated random effects (`re.form = NULL`,
   default) or unconditionally by simulating fresh cluster random effects
-  from \\N_q(0, \hat\Sigma)\\ (`re.form = NA`, `~0` or `~-1`).
+  from \\N_q(0, \hat\Sigma)\\ (`re.form = NA`, `~0` or `~-1`). For fits
+  with `na.action = na.exclude` the omitted observations are rows of
+  `NA`, as in [`fitted()`](https://rdrr.io/r/stats/fitted.values.html)
+  and [`residuals()`](https://rdrr.io/r/stats/residuals.html).
 
 ## Usage
 
 ``` r
+# S3 method for class 'simplex_fast_mixed'
+AIC(object, ..., k = 2)
+
+# S3 method for class 'simplex_fast_mixed'
+BIC(object, ...)
+
 # S3 method for class 'simplex_fast_mixed'
 coef(object, model = c("all", "mean", "dispersion"), ...)
 
@@ -198,6 +222,15 @@ VarCorr(x, sigma = 1, ...)
   A fitted `"simplex_fast_mixed"` object (the argument name matches the
   corresponding generic).
 
+- ...:
+
+  Additional arguments passed to methods (for `anova`, additional fitted
+  `"simplex_fast_mixed"` or `"simplex_fast"` models to compare).
+
+- k:
+
+  For `extractAIC`, numeric penalty per parameter (defaults to `2`).
+
 - model:
 
   For `coef` and `fixef`, one of `"all"`, `"mean"` or `"dispersion"`;
@@ -205,11 +238,6 @@ VarCorr(x, sigma = 1, ...)
   `"dispersion"`; for `fitted`, one of `"mean"` or `"dispersion"`; for
   `model.matrix` and `terms`, one of `"mean"`, `"dispersion"` or
   `"random"`.
-
-- ...:
-
-  Additional arguments passed to methods (for `anova`, additional fitted
-  `"simplex_fast_mixed"` or `"simplex_fast"` models to compare).
 
 - parm:
 
@@ -240,8 +268,8 @@ VarCorr(x, sigma = 1, ...)
 
 - boundary:
 
-  For `anova`, logical; when `TRUE` (default), applies the exact 50:50
-  chi-bar-squared mixture p-value (\\\frac{1}{2}\chi^2_0 +
+  For `anova`, logical; when `TRUE` (default), applies the asymptotic
+  50:50 chi-bar-squared mixture p-value (\\\frac{1}{2}\chi^2_0 +
   \frac{1}{2}\chi^2_1\\ when comparing fixed vs. one random effect, or
   \\\frac{1}{2}\chi^2\_{q_0} + \frac{1}{2}\chi^2\_{q_0+1}\\ when
   comparing \\q_0\\ vs. \\q_0 + 1\\ random effects with identical
@@ -252,10 +280,6 @@ VarCorr(x, sigma = 1, ...)
 
   For `extractAIC`, unused scale parameter retained for generic
   compatibility.
-
-- k:
-
-  For `extractAIC`, numeric penalty per parameter (defaults to `2`).
 
 - formula.:
 
@@ -287,7 +311,10 @@ VarCorr(x, sigma = 1, ...)
 
 - postVar:
 
-  For `ranef`, logical; attach posterior covariances.
+  For `ranef`, logical; attach posterior covariances. Modes and
+  covariances are evaluated at the estimates stored in the fit. A
+  cluster whose conditional mode is not found has `NA` in both, with a
+  warning.
 
 - sigma:
 
@@ -343,41 +370,41 @@ fit <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat,
 
 coef(fit)
 #>       (Intercept)                x1 (phi)_(Intercept) 
-#>         0.3410998        -0.5725686         0.1107040 
+#>         0.3410841        -0.5725670         0.1107283 
 vcov(fit)
 #>                     (Intercept)            x1 (phi)_(Intercept)
-#> (Intercept)        1.464846e-02 -5.049426e-06     -2.140378e-05
-#> x1                -5.049426e-06  6.805646e-04     -4.691148e-06
-#> (phi)_(Intercept) -2.140378e-05 -4.691148e-06      7.152857e-03
+#> (Intercept)        1.464806e-02 -5.058474e-06     -2.159685e-05
+#> x1                -5.058474e-06  6.805795e-04     -4.654877e-06
+#> (phi)_(Intercept) -2.159685e-05 -4.654877e-06      7.153339e-03
 vcov(fit, model = "all")
 #>                     (Intercept)            x1 (phi)_(Intercept)
-#> (Intercept)        1.464846e-02 -5.049426e-06     -2.140378e-05
-#> x1                -5.049426e-06  6.805646e-04     -4.691148e-06
-#> (phi)_(Intercept) -2.140378e-05 -4.691148e-06      7.152857e-03
-#> logsd.(Intercept) -3.134710e-05  2.081020e-04     -2.074592e-04
+#> (Intercept)        1.464806e-02 -5.058474e-06     -2.159685e-05
+#> x1                -5.058474e-06  6.805795e-04     -4.654877e-06
+#> (phi)_(Intercept) -2.159685e-05 -4.654877e-06      7.153339e-03
+#> logsd.(Intercept) -3.181293e-05  2.081024e-04     -2.073717e-04
 #>                   logsd.(Intercept)
-#> (Intercept)           -0.0000313471
-#> x1                     0.0002081020
-#> (phi)_(Intercept)     -0.0002074592
-#> logsd.(Intercept)      0.0135188650
+#> (Intercept)           -3.181293e-05
+#> x1                     2.081024e-04
+#> (phi)_(Intercept)     -2.073717e-04
+#> logsd.(Intercept)      1.351850e-02
 VarCorr(fit)
 #> Random effects covariance (group: g)
 #>             Variance Std.Dev.
-#> (Intercept)   0.5618   0.7495
+#> (Intercept)   0.5617   0.7495
 head(ranef(fit))
 #>   (Intercept)
-#> 1   0.8802695
-#> 2   1.0374902
-#> 3   0.5322314
-#> 4  -1.6966390
-#> 5   0.5896623
-#> 6   0.1134490
+#> 1   0.8802828
+#> 2   1.0375039
+#> 3   0.5322452
+#> 4  -1.6966210
+#> 5   0.5896761
+#> 6   0.1134635
 confint(fit)
 #>                         2.5 %      97.5 %
-#> (Intercept)        0.10388379  0.57831584
-#> x1                -0.62369940 -0.52143775
-#> (phi)_(Intercept) -0.05505906  0.27646713
-#> logsd.(Intercept) -0.51622802 -0.06045543
+#> (Intercept)        0.10387121  0.57829691
+#> x1                -0.62369834 -0.52143558
+#> (phi)_(Intercept) -0.05504036  0.27649701
+#> logsd.(Intercept) -0.51623833 -0.06047189
 anova(fit0, fit)
 #> Likelihood Ratio Test Table
 #> 
@@ -391,10 +418,10 @@ anova(fit0, fit)
 ngrps(fit)
 #> [1] 40
 deviance(fit)
-#> [1] 314.2067
+#> [1] 314.2069
 formula(fit)
 #> y ~ x1
-#> <environment: 0x5d2d26c20eb8>
+#> <environment: 0x63de67b960f0>
 head(model.matrix(fit, "random"))
 #>   (Intercept)
 #> 1           1
@@ -405,10 +432,10 @@ head(model.matrix(fit, "random"))
 #> 6           1
 head(simulate(fit, nsim = 2, seed = 1))
 #>       sim_1     sim_2
-#> 1 0.8615928 0.8659726
-#> 2 0.8190639 0.5228214
-#> 3 0.8878081 0.8830728
-#> 4 0.5020949 0.6995729
-#> 5 0.6218017 0.6290023
-#> 6 0.9252699 0.9187383
+#> 1 0.8615928 0.8659729
+#> 2 0.8190643 0.5228179
+#> 3 0.8878083 0.8830729
+#> 4 0.5020941 0.6995746
+#> 5 0.6218005 0.6290025
+#> 6 0.9252704 0.9187389
 ```

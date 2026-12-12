@@ -69,7 +69,7 @@ leverages (.hat) and Cook's distances (.cooksd).
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -216,8 +216,9 @@ exponentiated.</p></dd>
 
 <dt id="arg-data">data<a class="anchor" aria-label="anchor" href="#arg-data"></a></dt>
 <dd><p>Optional <code>data.frame</code> used as the base table in <code>augment()</code> when
-<code>newdata</code> is <code>NULL</code>. Defaults to <code>model.frame(x)</code>. Its row count must
-match either <code>nobs(x)</code> or the <code>na.exclude</code>-padded length.</p></dd>
+<code>newdata</code> is <code>NULL</code>. Defaults to <code>model.frame(x)</code>. It must have one row
+per fitted observation, including those with zero weight (which <code>nobs(x)</code>
+does not count), or the <code>na.exclude</code>-padded length.</p></dd>
 
 
 <dt id="arg-newdata">newdata<a class="anchor" aria-label="anchor" href="#arg-newdata"></a></dt>

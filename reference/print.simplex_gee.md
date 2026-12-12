@@ -52,9 +52,9 @@ print(fit)
 #> Fast simplex GEE regression with variable dispersion
 #> Formula: y ~ x1
 #> Mean link: logit | Dispersion link: log 
-#> Working correlation: AR1 | alpha: 0.0008282 
+#> Working correlation: AR1 | alpha: 0.0005638 
 #> Observations: 80 | Groups: 20 
-#> QIC: -99.95 | QICu: -100.8 
+#> QIC: -100.1 | QICu: -100.7 
 #> Convergence: 0 - Converged: parameter and correlation tolerances satisfied. 
 #> 
 #> Mean coefficients [logit link]:
@@ -63,5 +63,5 @@ print(fit)
 #> 
 #> Dispersion coefficients [log link]:
 #> (Intercept) 
-#>       0.441 
+#>      0.4663 
 ```

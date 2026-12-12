@@ -13,7 +13,7 @@ estimated random-effect covariance."><meta property="og:image" content="https://
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -94,8 +94,9 @@ fixed-effect coefficient tables (<code>mean</code> and <code>dispersion</code>),
 random-effect variance-covariance summary (<code>varcorr</code>), quantile residuals,
 fit statistics (<code>logLik</code>, <code>AIC</code>, <code>BIC</code> and <code>pseudo.r.squared</code>, the squared
 correlation between \(g(y)\) and the conditional linear predictor
-\(\hat\eta_\mu\) following Ferrari and Cribari-Neto, 2004), and
-optimizer diagnostics. The <code>print</code> method returns its argument invisibly.</p>
+\(\hat\eta_\mu\) following Ferrari and Cribari-Neto, 2004), the
+<code>estimation_type</code> and, for REML fits, <code>reml_logLik</code>, and optimizer
+diagnostics. The <code>print</code> method returns its argument invisibly.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
@@ -119,25 +120,25 @@ optimizer diagnostics. The <code>print</code> method returns its argument invisi
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Quantile residuals:</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      Min       1Q   Median       3Q      Max </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> -2.41949 -0.62369 -0.03485  0.56483  2.59889 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> -2.41946 -0.62368 -0.03485  0.56483  2.59886 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Coefficients (mean model with logit link):</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             Estimate Std. Error z value Pr(&gt;|z|)    </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)  0.34110    0.12103   2.818  0.00483 ** </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)  0.34108    0.12103   2.818  0.00483 ** </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> x1          -0.57257    0.02609 -21.948  &lt; 2e-16 ***</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Coefficients (dispersion model with log link):</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             Estimate Std. Error z value Pr(&gt;|z|)</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)  0.11070    0.08457   1.309    0.191</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)  0.11073    0.08458   1.309     0.19</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Random effects:</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Random effects covariance (group: g)</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             Variance Std.Dev.</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)   0.5618   0.7495</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)   0.5617   0.7495</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Log-likelihood: 269.9 | AIC: -531.7 | BIC: -516.7 </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Pseudo R-squared: 0.8358 | Observations: 320 | Groups: 40 | nAGQ: 7 | Iterations: 27 </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Convergence: 0 - Converged: objective stationary (line search reached its floor). </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Pseudo R-squared: 0.8358 | Observations: 320 | Groups: 40 | nAGQ: 7 | Iterations: 17 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Convergence: 0 - Converged: Newton decrement &lt;= grad_tol (max |gradient| = 5.58e-09, Newton decrement = 8.66e-19). </span>
 </code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

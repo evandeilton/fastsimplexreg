@@ -10,14 +10,14 @@ Source:
 [`inst/CITATION`](https://github.com/evandeilton/fastsimplexreg/blob/main/inst/CITATION)
 
 Lopes J (2026). *fastsimplexreg: Fast Simplex Regression with Variable
-Dispersion*. R package version 0.3.1,
+Dispersion*. R package version 0.3.1.9000,
 <https://github.com/evandeilton/fastsimplexreg>.
 
     @Manual{,
       title = {{fastsimplexreg}: Fast Simplex Regression with Variable Dispersion},
       author = {José Evandeilton Lopes},
       year = {2026},
-      note = {R package version 0.3.1},
+      note = {R package version 0.3.1.9000},
       url = {https://github.com/evandeilton/fastsimplexreg},
     }
 

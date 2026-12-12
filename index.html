@@ -29,7 +29,7 @@
 
     <a class="navbar-brand me-2" href="index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -195,7 +195,7 @@ h(\phi_i) = \mathbf{z}_i^\top \boldsymbol\gamma,</annotation></semantics></math>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Log-likelihood: 68.01 | AIC:  -126 | BIC: -117.1 </span></span>
 <span><span class="co">#&gt; Deviance:  1538 | Pseudo R-squared: 0.5383 | Observations: 44 | Iterations: 9 </span></span>
-<span><span class="co">#&gt; Convergence: 0 - Converged: gradient tolerance satisfied.</span></span></code></pre></div>
+<span><span class="co">#&gt; Convergence: 0 - Converged: Newton decrement &lt;= grad_tol (max |gradient| = 9.59e-07, Newton decrement = 7.04e-15).</span></span></code></pre></div>
 <p>Standard extractors, profile confidence intervals, and Cox-Reid REML (<code>type = "REML"</code>) work out of the box:</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span>
@@ -255,8 +255,8 @@ h(\phi_i) = \mathbf{z}_i^\top \boldsymbol\gamma,</annotation></semantics></math>
 <span><span class="co">#&gt; (Intercept)   0.3406   0.5836</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Log-likelihood: 53.17 | AIC: -98.34 | BIC: -92.48 </span></span>
-<span><span class="co">#&gt; Pseudo R-squared: 0.9613 | Observations: 32 | Groups: 10 | nAGQ: 15 | Iterations: 62 </span></span>
-<span><span class="co">#&gt; Convergence: 0 - Converged: relative objective tolerance satisfied.</span></span>
+<span><span class="co">#&gt; Pseudo R-squared: 0.9613 | Observations: 32 | Groups: 10 | nAGQ: 15 | Iterations: 42 </span></span>
+<span><span class="co">#&gt; Convergence: 0 - Converged: Newton decrement &lt;= grad_tol (max |gradient| = 2.5e-09, Newton decrement = 7.84e-24).</span></span>
 <span><span class="fu"><a href="https://rdrr.io/pkg/nlme/man/VarCorr.html" class="external-link">VarCorr</a></span><span class="op">(</span><span class="va">mfit</span><span class="op">)</span></span>
 <span><span class="co">#&gt; Random effects covariance (group: batch)</span></span>
 <span><span class="co">#&gt;             Variance Std.Dev.</span></span>
@@ -289,26 +289,26 @@ h(\phi_i) = \mathbf{z}_i^\top \boldsymbol\gamma,</annotation></semantics></math>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Quantile residuals:</span></span>
 <span><span class="co">#&gt;      Min       1Q   Median       3Q      Max </span></span>
-<span><span class="co">#&gt; -2.36921 -0.71332 -0.03508  0.65527  2.73646 </span></span>
+<span><span class="co">#&gt; -2.35729 -0.71048 -0.03537  0.65160  2.72272 </span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Coefficients (mean model with logit link; robust sandwich SEs):</span></span>
 <span><span class="co">#&gt;             Estimate Std. Error z value Pr(&gt;|z|)    </span></span>
-<span><span class="co">#&gt; (Intercept)  0.18003    0.02868   6.277 3.46e-10 ***</span></span>
-<span><span class="co">#&gt; x            0.55310    0.02820  19.615  &lt; 2e-16 ***</span></span>
+<span><span class="co">#&gt; (Intercept)  0.18012    0.02864   6.288 3.21e-10 ***</span></span>
+<span><span class="co">#&gt; x            0.55324    0.02818  19.634  &lt; 2e-16 ***</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Coefficients (dispersion model with log link; robust sandwich SEs):</span></span>
 <span><span class="co">#&gt;             Estimate Std. Error z value Pr(&gt;|z|)</span></span>
-<span><span class="co">#&gt; (Intercept) -0.00229    0.07971  -0.029    0.977</span></span>
+<span><span class="co">#&gt; (Intercept) 0.007757   0.079703   0.097    0.922</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; Working correlation: AR1 | alpha: -0.0416 </span></span>
+<span><span class="co">#&gt; Working correlation: AR1 | alpha: -0.03858 </span></span>
 <span><span class="co">#&gt; QIC: -337.9 | QICu: -336.3 | Pseudo R-squared: 0.5586 </span></span>
-<span><span class="co">#&gt; Groups: 40 | Observations: 200 | Iterations: 8 </span></span>
+<span><span class="co">#&gt; Groups: 40 | Observations: 200 | Iterations: 5 </span></span>
 <span><span class="co">#&gt; Convergence: 0 - Converged: parameter and correlation tolerances satisfied.</span></span></code></pre></div>
 </div>
 <div class="section level2">
 <h2 id="zeroone-inflated-proportions">Zero/one-inflated proportions<a class="anchor" aria-label="anchor" href="#zeroone-inflated-proportions"></a>
 </h2>
-<p>When responses include exact <code>0</code>s or <code>1</code>s, <code><a href="reference/fastsimplexzois.html">fastsimplexzois()</a></code> jointly models the interior simplex distribution and the boundary probabilities (Ospina and Ferrari, 2012), with standard extractors, randomized quantile residuals, and <code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> diagnostics:</p>
+<p>When responses include exact <code>0</code>s or <code>1</code>s, <code><a href="reference/fastsimplexzois.html">fastsimplexzois()</a></code> jointly models the interior simplex distribution and the boundary probabilities (Ospina and Ferrari, 2010, 2012), with standard extractors, randomized quantile residuals, and <code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> diagnostics:</p>
 <div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">2</span><span class="op">)</span></span>
 <span><span class="va">n</span> <span class="op">&lt;-</span> <span class="fl">300</span></span>
@@ -352,6 +352,7 @@ h(\phi_i) = \mathbf{z}_i^\top \boldsymbol\gamma,</annotation></semantics></math>
 </h2>
 <p>Barndorff-Nielsen, O. E. and Jorgensen, B. (1991). Some parametric models on the simplex. <em>Journal of Multivariate Analysis</em>, <strong>39</strong>(1), 106–116. <a href="https://doi.org/10.1016/0047-259X(91)90008-P" class="external-link uri">https://doi.org/10.1016/0047-259X(91)90008-P</a></p>
 <p>Cox, D. R. and Reid, N. (1987). Parameter orthogonality and approximate conditional inference. <em>Journal of the Royal Statistical Society: Series B (Methodological)</em>, <strong>49</strong>(1), 1–39. <a href="https://doi.org/10.1111/j.2517-6161.1987.tb01422.x" class="external-link uri">https://doi.org/10.1111/j.2517-6161.1987.tb01422.x</a></p>
+<p>Ospina, R. and Ferrari, S. L. P. (2010). Inflated beta distributions. <em>Statistical Papers</em>, <strong>51</strong>(1), 111–126. <a href="https://doi.org/10.1007/s00362-008-0125-4" class="external-link uri">https://doi.org/10.1007/s00362-008-0125-4</a></p>
 <p>Ospina, R. and Ferrari, S. L. P. (2012). A general class of zero-or-one inflated beta regression models. <em>Computational Statistics &amp; Data Analysis</em>, <strong>56</strong>(6), 1609–1623. <a href="https://doi.org/10.1016/j.csda.2011.10.005" class="external-link uri">https://doi.org/10.1016/j.csda.2011.10.005</a></p>
 <p>Pan, W. (2001). Akaike’s information criterion in generalized estimating equations. <em>Biometrics</em>, <strong>57</strong>(1), 120–125. <a href="https://doi.org/10.1111/j.0006-341X.2001.00120.x" class="external-link uri">https://doi.org/10.1111/j.0006-341X.2001.00120.x</a></p>
 <p>Pinheiro, J. C. and Bates, D. M. (1995). Approximations to the log-likelihood function in the nonlinear mixed-effects model. <em>Journal of Computational and Graphical Statistics</em>, <strong>4</strong>(1), 12–35. <a href="https://doi.org/10.1080/10618600.1995.10474663" class="external-link uri">https://doi.org/10.1080/10618600.1995.10474663</a></p>

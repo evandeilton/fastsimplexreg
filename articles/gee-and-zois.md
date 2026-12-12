@@ -36,6 +36,14 @@ covariates by
 ``` math
 g(\mu_{ij}) = x_{ij}^\top \beta, \qquad h(\phi_{ij}) = z_{ij}^\top \gamma.
 ```
+The GEE targets the marginal mean $`\mu_{ij}`$ under this marginal
+simplex law: the estimating equation below has mean zero because
+$`Y_{ij}`$ is simplex with mean $`\mu_{ij}`$, so, unlike in a linear or
+binomial GEE, a correct mean model alone is not enough. The target is
+not, in general, the marginal mean $`E(Y_{ij})`$ implied by a simplex
+mixed model (`predict(type = "marginal")` of a
+[`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)
+fit), whose marginal distribution is not simplex.
 
 Unlike ordinary Gaussian or binomial GLMs, the simplex variance has no
 simple closed form in $`(\mu, \phi)`$, so Song and Tan (2000) and Song,
@@ -72,13 +80,18 @@ matrix**
 V_i(\alpha) = A_i^{1/2}\, R_i(\alpha)\, A_i^{1/2},
 ```
 where $`R_i(\alpha)`$ is an $`n_i \times n_i`$**working correlation
-matrix** parameterized by a scalar $`\alpha`$. Writing
-$`r_i = A_i^{-1/2} s_{\mu,i}`$ and $`\tilde{D}_i = A_i^{1/2} D_i`$, the
-score-based GEE for $`\beta`$ simplifies to
+matrix** parameterized by a scalar $`\alpha`$. Since
+$`E(-\partial s_{\mu,i}/\partial\beta^\top) = A_i D_i`$, the score-based
+GEE for $`\beta`$ (Song, Qiu, and Tan, 2004, eq. 4) is
 ``` math
-\sum_{i=1}^{M} D_i^\top V_i(\alpha)^{-1} s_{\mu,i}
-  = \sum_{i=1}^{M} \tilde{D}_i^\top R_i(\alpha)^{-1} r_i = \mathbf{0}.
+\sum_{i=1}^{M} (A_i D_i)^\top V_i(\alpha)^{-1} s_{\mu,i}
+  = \sum_{i=1}^{M} \tilde{D}_i^\top R_i(\alpha)^{-1} r_i = \mathbf{0},
+\qquad
+\tilde{D}_i = A_i^{1/2} D_i, \quad r_i = A_i^{-1/2} s_{\mu,i}.
 ```
+With prior weights, row $`j`$ of $`\tilde{D}_i`$ and of $`r_i`$ is
+multiplied by $`\sqrt{w_{ij}}`$, and observations with zero weight are
+excluded.
 
 [`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md)
 supports four working correlation matrices $`R_i(\alpha)`$:
@@ -88,10 +101,11 @@ supports four working correlation matrices $`R_i(\alpha)`$:
     ``` math
     R_i = I_{n_i}, \qquad R_i^{-1} = I_{n_i}.
     ```
-    Point estimates match the marginal MLE from
+    The mean estimates match the MLE from
     [`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md),
-    while the sandwich covariance below still adjusts standard errors
-    for clustering.
+    and so do the dispersion estimates of a dispersion submodel, while
+    the sandwich covariance below still adjusts standard errors for
+    clustering.
 
 2.  **Exchangeable / equicorrelated (`corr = "Exc"`)** — assumes every
     pair of observations on the same subject shares the same correlation
@@ -117,8 +131,10 @@ supports four working correlation matrices $`R_i(\alpha)`$:
     ```
 
 3.  **First-order autoregressive (`corr = "AR1"`)** — assumes
-    correlation decays geometrically with lag $`|j - k|`$ on equally
-    spaced visits ($`|\alpha| < 1`$):
+    correlation decays geometrically with the lag $`|t_{ij} - t_{ik}|`$
+    in integer time units ($`|\alpha| < 1`$), so a missing visit leaves
+    a gap of two units; without `time`, $`t_{ij} = j`$. For complete
+    visits,
     ``` math
     R_i(\alpha) = \begin{pmatrix}
       1             & \alpha        & \alpha^2      & \cdots & \alpha^{n_i-1} \\
@@ -128,8 +144,9 @@ supports four working correlation matrices $`R_i(\alpha)`$:
       \alpha^{n_i-1}& \alpha^{n_i-2}& \alpha^{n_i-3}& \cdots & 1
     \end{pmatrix}.
     ```
-    Its inverse is symmetric **tridiagonal**, also applied directly in
-    $`O(n_i)`$ operations:
+    Its inverse is symmetric **tridiagonal**, applied in $`O(n_i)`$
+    operations (with gaps, the entries use
+    $`\alpha^{t_{i,j+1} - t_{ij}}`$ for consecutive visits):
     ``` math
     R_i(\alpha)^{-1} = \frac{1}{1 - \alpha^2}\begin{pmatrix}
       1       & -\alpha       & 0      & \cdots & 0       \\
@@ -141,19 +158,58 @@ supports four working correlation matrices $`R_i(\alpha)`$:
     ```
 
 4.  **Continuous-time AR(1) (`corr = "CAR1"`)** — generalizes `"AR1"` to
-    irregularly spaced timestamps $`t_{ij}`$ ($`0 < \alpha < 1`$):
+    irregularly spaced timestamps $`t_{ij}`$ ($`0 \le \alpha < 1`$):
     ``` math
     \bigl[R_i(\alpha)\bigr]_{jk} = \alpha^{|t_{ij} - t_{ik}|}.
     ```
-    When $`t_{ij} = j`$, `"CAR1"` reduces to `"AR1"` for $`\alpha > 0`$.
-    Because time gaps vary across pairs, $`R_i(\alpha)^{-1}`$ is solved
-    by Cholesky factorization (with a small ridge guard if two
-    timestamps nearly coincide).
+    On integer times with $`\hat\alpha > 0`$ the fit equals that of
+    `"AR1"`, and $`R_i(\alpha)^{-1}`$ has the same tridiagonal form.
+    Times must be distinct within a subject.
 
-Dispersion parameters $`\gamma`$ are updated jointly through the
-marginal dispersion score, and $`\alpha`$ is updated from empirical
-cross-products of $`r_{ij}`$ (method of moments for `"Exc"` and `"AR1"`,
-and least squares for `"CAR1"`).
+Given $`\hat\mu`$, let $`d_{ij} = d(y_{ij}; \hat\mu_{ij})`$ be the unit
+deviance, $`E(d_{ij}) = \phi_{ij}`$, and $`p`$ the number of mean
+parameters. Constant dispersion uses the bias-corrected moment estimator
+$`\hat\phi = \sum_{ij} d_{ij} / (N - p)`$ (Zhang, Qiu, and Shi, 2016,
+eq. 10) or, with weights,
+$`(\sum w_{ij} d_{ij} / \sum w_{ij})\, N/(N - p)`$. A dispersion
+submodel solves
+``` math
+\sum_{i=1}^{M} \sum_{j=1}^{n_i} \frac{\partial \phi_{ij}}{\partial \gamma}\,
+  \frac{d_{ij} - \phi_{ij}}{2 \phi_{ij}^2} = \mathbf{0}
+```
+(Song, Qiu, and Tan, 2004, eq. 6, with
+$`\mathrm{Var}(d_{ij}) = 2\phi_{ij}^2`$), which coincides with the
+marginal dispersion score.
+
+The correlation parameter solves equation (5) of Song, Qiu, and Tan
+(2004), which is equation (17) of Zhang, Qiu, and Shi (2016), with an
+identity working covariance. This is the least-squares fit of the
+correlation function to the products of standardized residuals over all
+pairs of the same subject:
+``` math
+\hat\alpha = \arg\min_\alpha \sum_{i=1}^{M} \sum_{j<k}
+  w_{i,jk}\,\bigl\{r_{ij} r_{ik} - [R_i(\alpha)]_{jk}\bigr\}^2,
+\qquad w_{i,jk} = \sqrt{w_{ij} w_{ik}}.
+```
+For `"Exc"` the solution is the mean product
+$`\hat\alpha = \sum w_{i,jk}\, r_{ij} r_{ik} / \sum w_{i,jk}`$. Since
+$`\mathrm{Var}(r_{ij}) = 1`$, no residual scale is needed. The pair
+weights extend the equation, which is unweighted in the references, and
+equal 1 without prior weights; multiplying all weights by a constant
+does not change $`\hat\alpha`$.
+
+For `"AR1"` and `"CAR1"` the criterion can have several minima, and
+[`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md)
+returns the global one. Here $`\alpha`$ is the correlation at a lag of
+one unit of `time`: measuring time in weeks instead of days turns
+$`\alpha`$ into $`\alpha^7`$ and leaves the estimates and standard
+errors unchanged. When the estimate falls on the boundary of its range
+(for example $`\hat\alpha = 0`$ for `"CAR1"`, when the residuals show no
+positive correlation), the fit gives a warning. When the correlation
+does not decay with the lag and the clusters are long, the equations for
+$`\beta`$ and $`\alpha`$ may have no joint solution under these two
+structures and the fit stops with `convergence = 1`; use `"Exc"` for
+such data.
 
 For inference on the joint parameter vector
 $`\theta = (\beta^\top, \gamma^\top)^\top`$, let $`U_i(\theta)`$ denote
@@ -175,25 +231,34 @@ B = \mathrm{blockdiag}\!\left(
   \sum_{i=1}^{M} Z_i^\top W_{\phi,i} Z_i
 \right),
 \qquad
-M = \sum_{i=1}^{M} U_i(\hat\theta)\, U_i(\hat\theta)^\top.
+M = \sum_{i=1}^{M} U_i(\hat\theta)\, U_i(\hat\theta)^\top,
 ```
-Because $`M`$ accumulates empirical cluster outer products,
-$`B^{-1} M B^{-1}`$ stays consistent even if $`R_i(\alpha)`$ is
-misspecified, while a closer working correlation matrix yields smaller
-variance for $`\hat\beta`$. Competing working structures and covariate
-sets can be compared with Pan’s (2001) quasi-likelihood criteria:
+with
+$`W_{\phi,i} = \mathrm{diag}\{(\partial\phi_{ij}/\partial\eta_{\phi,ij})^2 /
+(2\phi_{ij}^2)\}`$, where $`\eta_{\phi,ij} = z_{ij}^\top\gamma`$; under
+the log link $`W_{\phi,i} = \tfrac{1}{2} I_{n_i}`$. Because $`M`$
+accumulates empirical cluster outer products, $`B^{-1} M B^{-1}`$ stays
+consistent even if $`R_i(\alpha)`$ is misspecified, provided the
+marginal law is simplex and the mean and dispersion submodels are
+correct. $`\hat\beta`$ itself stays consistent under a misspecified
+dispersion submodel, and a closer working correlation matrix generally
+yields smaller variance for $`\hat\beta`$. The sandwich uses no
+small-sample correction and is biased downward when there are few
+clusters (Mancl and DeRouen, 2001). Competing working structures and
+covariate sets can be compared with criteria that extend Pan (2001) to
+both submodels, taking the simplex log-likelihood as quasi-likelihood:
 ``` math
 \mathrm{QIC} = -2\,\ell_{\mathrm{ind}}(\hat\theta)
   + 2\,\mathrm{tr}\!\left(B_{\mathrm{ind}}\,
     \widehat{\mathrm{Cov}}_{\mathrm{robust}}(\hat\theta)\right),
 \qquad
-\mathrm{QICu} = -2\,\ell_{\mathrm{ind}}(\hat\theta) + 2p,
+\mathrm{QICu} = -2\,\ell_{\mathrm{ind}}(\hat\theta) + 2k,
 ```
 where $`\ell_{\mathrm{ind}}`$ and $`B_{\mathrm{ind}}`$ are evaluated
-under working independence and $`p`$ is the number of estimable
-parameters. Use `QIC` to choose among correlation structures and
-covariates, and `QICu` to compare nested covariate sets under a fixed
-correlation structure.
+under working independence and $`k`$ is the number of estimable mean and
+dispersion parameters. Use `QIC` to choose among correlation structures
+and covariates, and `QICu` to compare nested covariate sets under a
+fixed correlation structure.
 
 ### Worked example: repeated proportions over time
 
@@ -257,12 +322,15 @@ data.frame(
 )
 #>   corr alpha     QIC    QICu
 #> 1  Ind 0.000 -671.56 -677.27
-#> 2  Exc 0.454 -671.57 -677.09
-#> 3  AR1 0.658 -671.62 -676.77
+#> 2  Exc 0.452 -671.57 -677.10
+#> 3  AR1 0.642 -671.73 -676.82
 ```
 
-The AR(1) model achieves the lowest `QIC` and recovers the
-within-subject autocorrelation closely.
+The `QIC` values differ by less than 0.5, so they do not separate the
+three structures in this sample; `QICu` is meant for comparing covariate
+sets, not correlation structures. The AR(1) estimate of $`\alpha`$ is
+the lag-1 correlation of the score residuals, which is close to, but not
+equal to, the copula parameter 0.65.
 [`summary()`](https://rdrr.io/r/base/summary.html) reports
 cluster-robust standard errors by default (pass `type = "naive"` for
 model-based standard errors):
@@ -277,23 +345,23 @@ summary(fit_ar1)
 #> 
 #> Quantile residuals:
 #>      Min       1Q   Median       3Q      Max 
-#> -3.08965 -0.58472  0.00665  0.57073  2.44998 
+#> -3.08917 -0.58284  0.00790  0.57274  2.45414 
 #> 
 #> Coefficients (mean model with logit link; robust sandwich SEs):
 #>             Estimate Std. Error z value Pr(>|z|)    
-#> (Intercept)  0.16560    0.03144   5.267 1.39e-07 ***
-#> x            0.60114    0.01479  40.650  < 2e-16 ***
+#> (Intercept)  0.16490    0.03133   5.264 1.41e-07 ***
+#> x            0.60150    0.01472  40.849  < 2e-16 ***
 #> 
 #> Coefficients (dispersion model with log link; robust sandwich SEs):
 #>             Estimate Std. Error z value Pr(>|z|)    
-#> (Intercept) -0.59168    0.11564  -5.117 3.11e-07 ***
-#> z            0.30994    0.09623   3.221  0.00128 ** 
+#> (Intercept) -0.59188    0.11564  -5.118 3.09e-07 ***
+#> z            0.30963    0.09621   3.218  0.00129 ** 
 #> ---
 #> Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 #> 
-#> Working correlation: AR1 | alpha: 0.6584 
-#> QIC: -671.6 | QICu: -676.8 | Pseudo R-squared: 0.7344 
-#> Groups: 60 | Observations: 300 | Iterations: 10 
+#> Working correlation: AR1 | alpha: 0.6419 
+#> QIC: -671.7 | QICu: -676.8 | Pseudo R-squared: 0.7344 
+#> Groups: 60 | Observations: 300 | Iterations: 5 
 #> Convergence: 0 - Converged: parameter and correlation tolerances satisfied.
 ```
 
@@ -308,10 +376,10 @@ cbind(
   robust_AR1 = sqrt(diag(vcov(fit_ar1, type = "robust")))
 )
 #>                   robust_Ind  naive_Ind robust_AR1
-#> (Intercept)       0.03210543 0.01912209 0.03144089
-#> x                 0.01660788 0.01930141 0.01478802
-#> (phi)_(Intercept) 0.11594250 0.08181684 0.11563995
-#> (phi)_z           0.09597730 0.08378425 0.09623442
+#> (Intercept)       0.03210543 0.01912209 0.03132625
+#> x                 0.01660788 0.01930141 0.01472482
+#> (phi)_(Intercept) 0.11594250 0.08181684 0.11564309
+#> (phi)_z           0.09597730 0.08378425 0.09620774
 ```
 
 When visits occur at irregular time gaps, pass the continuous timestamp
@@ -328,9 +396,11 @@ c(alpha_CAR1 = round(fit_car1$alpha, 3), QIC = round(fit_car1$QIC, 2))
 ```
 
 [`plot()`](https://rdrr.io/r/graphics/plot.default.html) produces up to
-five diagnostic panels, including panel 5 comparing empirical lag
-autocorrelations of standardized score residuals against the fitted
-working correlation curve:
+five diagnostic panels, including panel 5 comparing the mean products of
+the standardized score residuals by lag (by time gap for `"CAR1"`) with
+the fitted working correlation. Dashed marks are
+$`\pm 1.96/\sqrt{n_k}`$, where $`n_k`$ is the number of pairs at lag
+$`k`$:
 
 ``` r
 
@@ -346,7 +416,7 @@ plot(fit_ar1, which = c(1, 2, 3, 5))
 When proportions live on the closed interval $`[0, 1]`$ and include
 exact zeros and/or exact ones, an interior simplex density cannot assign
 positive probability to the endpoints. Following the mixture
-construction of Ospina and Ferrari (2012) paired with the simplex
+construction of Ospina and Ferrari (2010, 2012) paired with the simplex
 distribution (Barndorff-Nielsen and Jorgensen, 1991),
 [`fastsimplexzois()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexzois.md)
 defines a three-component mixture with point masses
@@ -398,13 +468,14 @@ log-likelihood factorizes exactly:
   = \ell_{\mathrm{interior}}(\beta, \gamma)
   + \ell_{\mathrm{boundary}}(\alpha_0, \alpha_1).
 ```
-As a consequence, the joint maximum likelihood estimator equals the
-exact combination of the interior simplex fit
+As a consequence, with `type = "ML"` the joint maximum likelihood
+estimator is the combination of the interior simplex fit
 ([`fastsimplexreg.fit()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md),
-supporting `"ML"` and Cox–Reid `"REML"`, all mean and dispersion links,
-weights, and offsets) and the damped Newton–Raphson boundary fit in C++,
-the joint log-likelihood is their exact sum, and the joint covariance
-matrix is block diagonal.
+supporting all mean and dispersion links, weights, and offsets) and the
+damped Newton–Raphson boundary fit in C++, the joint log-likelihood is
+their exact sum, and the joint covariance matrix is block diagonal. With
+`type = "REML"`, the interior dispersion is estimated by Cox–Reid REML
+and the reported log-likelihood is evaluated at those estimates.
 
 For diagnostics across mixed discrete-continuous responses,
 `residuals(fit, type = "quantile")` computes randomized quantile
@@ -476,12 +547,12 @@ summary(zfit)
 #> (Intercept) -0.46727    0.08476  -5.513 3.53e-08 ***
 #> z            0.40430    0.08295   4.874 1.09e-06 ***
 #> 
-#> Coefficients (zero-inflation model with logit link):
+#> Coefficients (zero-inflation model, log(pi0/pi_int), baseline-category logit):
 #>             Estimate Std. Error z value Pr(>|z|)    
 #> (Intercept)  -1.8832     0.1798 -10.475  < 2e-16 ***
 #> x            -0.8521     0.1700  -5.014 5.34e-07 ***
 #> 
-#> Coefficients (one-inflation model with logit link):
+#> Coefficients (one-inflation model, log(pi1/pi_int), baseline-category logit):
 #>             Estimate Std. Error z value Pr(>|z|)    
 #> (Intercept)  -1.8505     0.1774 -10.429  < 2e-16 ***
 #> x             0.8374     0.1651   5.073 3.92e-07 ***
@@ -519,9 +590,10 @@ rbind(
 
 [`plot()`](https://rdrr.io/r/graphics/plot.default.html) draws up to
 five diagnostic panels, distinguishing boundary and interior
-observations and adding a boundary calibration panel (panel 5) that
-compares observed and predicted proportions of `y = 0`, `0 < y < 1`, and
-`y = 1`. Pass `seed` for reproducible randomized quantile residuals:
+observations and adding a reliability plot (panel 5) that compares
+observed boundary frequencies with mean fitted probabilities, in bins of
+the fitted probability. Pass `seed` for reproducible randomized quantile
+residuals:
 
 ``` r
 
@@ -530,9 +602,9 @@ plot(zfit, which = c(1, 2, 4, 5), seed = 1L)
 
 ![](gee-and-zois_files/figure-html/zois-plot-1.png)
 
-When only one boundary is present (zeros only or ones only), a
-three-part formula automatically maps part 3 to the active boundary
-component:
+Part 3 of the formula always models $`P(Y = 0)`$ and part 4 always
+models $`P(Y = 1)`$. With zeros only, three parts are enough; with ones
+only, write `y ~ x | z | 1 | w`:
 
 ``` r
 
@@ -560,15 +632,15 @@ workflows:
 
 generics::tidy(fit_ar1, conf.int = TRUE)
 #>    component        term   estimate  std.error statistic      p.value
-#> 1       mean (Intercept)  0.1656023 0.03144089  5.267100 1.385960e-07
-#> 2       mean           x  0.6011358 0.01478802 40.650194 0.000000e+00
-#> 3 dispersion (Intercept) -0.5916772 0.11563995 -5.116547 3.111800e-07
-#> 4 dispersion           z  0.3099393 0.09623442  3.220670 1.278915e-03
+#> 1       mean (Intercept)  0.1648984 0.03132625  5.263907 1.410261e-07
+#> 2       mean           x  0.6014978 0.01472482 40.849235 0.000000e+00
+#> 3 dispersion (Intercept) -0.5918811 0.11564309 -5.118171 3.085131e-07
+#> 4 dispersion           z  0.3096320 0.09620774  3.218369 1.289217e-03
 #>     conf.low  conf.high
-#> 1  0.1039793  0.2272253
-#> 2  0.5721518  0.6301198
-#> 3 -0.8183274 -0.3650271
-#> 4  0.1213233  0.4985553
+#> 1  0.1035001  0.2262968
+#> 2  0.5726377  0.6303580
+#> 3 -0.8185374 -0.3652248
+#> 4  0.1210683  0.4981957
 generics::glance(zfit)
 #>     logLik       AIC      BIC df.residual nobs n.zero n.interior n.one
 #> 1 13.08655 -10.17311 21.75861         392  400     58        281    61
@@ -587,6 +659,14 @@ Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
 Liang, K.-Y. and Zeger, S. L. (1986). Longitudinal data analysis using
 generalized linear models. *Biometrika*, **73**(1), 13–22.
 <https://doi.org/10.1093/biomet/73.1.13>
+
+Mancl, L. A. and DeRouen, T. A. (2001). A covariance estimator for GEE
+with improved small-sample properties. *Biometrics*, **57**(1), 126–134.
+<https://doi.org/10.1111/j.0006-341X.2001.00126.x>
+
+Ospina, R. and Ferrari, S. L. P. (2010). Inflated beta distributions.
+*Statistical Papers*, **51**(1), 111–126.
+<https://doi.org/10.1007/s00362-008-0125-4>
 
 Ospina, R. and Ferrari, S. L. P. (2012). A general class of zero-or-one
 inflated beta regression models. *Computational Statistics & Data

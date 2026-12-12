@@ -22,18 +22,26 @@ of class `"simplex_zois"` produced by
 
 - `logLik`:
 
-  Returns the joint maximized log-likelihood (interior plus boundary) as
-  a `"logLik"` object with `df` and `nobs` attributes.
+  Returns the joint log-likelihood (interior plus boundary) at the
+  estimates as a `"logLik"` object with `df` and `nobs` attributes. For
+  `type = "REML"` it is evaluated at the REML estimates of the interior
+  submodel and is not the maximized log-likelihood.
 
-- `nobs`, `extractAIC`:
+- `nobs`:
 
-  Return the total observation count and `c(edf, AIC)` with penalty `k`
-  (default `2`).
+  Returns the number of observations with positive prior weight.
+
+- `AIC`, `BIC`, `extractAIC`:
+
+  Information criteria computed from `logLik`; `extractAIC` returns
+  `c(edf, AIC)`. For REML fits they use the log-likelihood at the REML
+  estimates, which is not maximized, and a warning asks to compare
+  models with `type = "ML"` fits.
 
 - `anova`:
 
   Compares two or more nested `"simplex_zois"` fits via likelihood-ratio
-  tests.
+  tests. All fits must use `type = "ML"`.
 
 - `fitted`:
 
@@ -64,6 +72,12 @@ logLik(object, ...)
 
 # S3 method for class 'simplex_zois'
 nobs(object, ...)
+
+# S3 method for class 'simplex_zois'
+AIC(object, ..., k = 2)
+
+# S3 method for class 'simplex_zois'
+BIC(object, ...)
 
 # S3 method for class 'simplex_zois'
 extractAIC(fit, scale = 0, k = 2, ...)
@@ -116,14 +130,15 @@ weights(object, ...)
 
   For `confint`, the confidence level (default `0.95`).
 
+- k:
+
+  For `AIC` and `extractAIC`, numeric penalty per parameter (default
+  `2`).
+
 - scale:
 
   For `extractAIC`, unused scale parameter retained for generic
   compatibility.
-
-- k:
-
-  For `extractAIC`, numeric penalty per parameter (default `2`).
 
 - test:
 
@@ -149,7 +164,8 @@ weights(object, ...)
 `coef`, `fitted`, and `weights` return numeric vectors (or `NULL` when a
 boundary component or weights are absent); `vcov` and `confint` return
 matrices (or `NULL` for an absent boundary component); `logLik` returns
-a `"logLik"` object; `nobs` returns an integer; `extractAIC` returns a
+a `"logLik"` object; `nobs` returns an integer; `AIC` and `BIC` return a
+single number (or a data frame for several fits); `extractAIC` returns a
 length-2 numeric vector; `anova` returns an `"anova"` data frame;
 `formula`, `terms`, and `model.frame` return the corresponding model
 objects; `update` returns a refitted `"simplex_zois"` object or

@@ -31,6 +31,10 @@ Standard extractor and inference methods for objects of class
 
   Returns marginal residuals: `"quantile"` (default), `"response"`,
   `"pearson"`, `"deviance"`, `"stdPerr"`, `"stdscor"`, or `"adjvar"`.
+  With prior weights \\w\_{ij}\\, `"pearson"`, `"deviance"`, `"stdPerr"`
+  and `"stdscor"` include the factor \\\sqrt{w\_{ij}}\\, as in
+  [`stats::residuals.glm()`](https://rdrr.io/r/stats/glm.summaries.html);
+  `"quantile"`, `"response"` and `"adjvar"` are unweighted.
 
 - `deviance`:
 
@@ -40,7 +44,8 @@ Standard extractor and inference methods for objects of class
 
 - `nobs`, `ngrps`:
 
-  Return the number of observations and the number of clusters.
+  Return the number of observations and the number of clusters with
+  positive weight.
 
 - `formula`, `terms`, `model.frame`, `model.matrix`:
 
@@ -186,19 +191,19 @@ fit <- fastsimplexgee(y ~ x1, id = subject, time = visit, data = dat,
                       corr = "Exc", n_threads = 1L)
 coef(fit)
 #>       (Intercept)                x1 (phi)_(Intercept) 
-#>       -0.01274293        0.51958728        0.84011431 
+#>       -0.01275067        0.51920762        0.85689426 
 vcov(fit, type = "robust")
 #>                     (Intercept)            x1 (phi)_(Intercept)
-#> (Intercept)        0.0054176896 -0.0001913157       0.003374854
-#> x1                -0.0001913157  0.0023234861      -0.001403882
-#> (phi)_(Intercept)  0.0033748535 -0.0014038820       0.021372586
+#> (Intercept)        0.0053608444 -0.0001698323       0.003361709
+#> x1                -0.0001698323  0.0023011039      -0.001368168
+#> (phi)_(Intercept)  0.0033617087 -0.0013681684       0.021374393
 confint(fit)
-#>                       2.5 %    97.5 %
-#> (Intercept)       -0.157006 0.1315201
-#> x1                 0.425112 0.6140625
-#> (phi)_(Intercept)  0.553580 1.1266486
+#>                        2.5 %    97.5 %
+#> (Intercept)       -0.1562549 0.1307536
+#> x1                 0.4251885 0.6132267
+#> (phi)_(Intercept)  0.5703478 1.1434407
 ngrps(fit)
 #> [1] 30
 deviance(fit)
-#> [1] 277.9958
+#> [1] 277.9883
 ```

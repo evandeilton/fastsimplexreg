@@ -121,7 +121,7 @@ summary(fit)
 #> 
 #> Log-likelihood: 68.01 | AIC:  -126 | BIC: -117.1 
 #> Deviance:  1538 | Pseudo R-squared: 0.5383 | Observations: 44 | Iterations: 9 
-#> Convergence: 0 - Converged: gradient tolerance satisfied.
+#> Convergence: 0 - Converged: Newton decrement <= grad_tol (max |gradient| = 9.59e-07, Newton decrement = 7.04e-15).
 ```
 
 Standard extractors, profile confidence intervals, and Cox-Reid REML
@@ -193,8 +193,8 @@ summary(mfit)
 #> (Intercept)   0.3406   0.5836
 #> 
 #> Log-likelihood: 53.17 | AIC: -98.34 | BIC: -92.48 
-#> Pseudo R-squared: 0.9613 | Observations: 32 | Groups: 10 | nAGQ: 15 | Iterations: 62 
-#> Convergence: 0 - Converged: relative objective tolerance satisfied.
+#> Pseudo R-squared: 0.9613 | Observations: 32 | Groups: 10 | nAGQ: 15 | Iterations: 42 
+#> Convergence: 0 - Converged: Newton decrement <= grad_tol (max |gradient| = 2.5e-09, Newton decrement = 7.84e-24).
 VarCorr(mfit)
 #> Random effects covariance (group: batch)
 #>             Variance Std.Dev.
@@ -236,20 +236,20 @@ summary(gfit)
 #> 
 #> Quantile residuals:
 #>      Min       1Q   Median       3Q      Max 
-#> -2.36921 -0.71332 -0.03508  0.65527  2.73646 
+#> -2.35729 -0.71048 -0.03537  0.65160  2.72272 
 #> 
 #> Coefficients (mean model with logit link; robust sandwich SEs):
 #>             Estimate Std. Error z value Pr(>|z|)    
-#> (Intercept)  0.18003    0.02868   6.277 3.46e-10 ***
-#> x            0.55310    0.02820  19.615  < 2e-16 ***
+#> (Intercept)  0.18012    0.02864   6.288 3.21e-10 ***
+#> x            0.55324    0.02818  19.634  < 2e-16 ***
 #> 
 #> Coefficients (dispersion model with log link; robust sandwich SEs):
 #>             Estimate Std. Error z value Pr(>|z|)
-#> (Intercept) -0.00229    0.07971  -0.029    0.977
+#> (Intercept) 0.007757   0.079703   0.097    0.922
 #> 
-#> Working correlation: AR1 | alpha: -0.0416 
+#> Working correlation: AR1 | alpha: -0.03858 
 #> QIC: -337.9 | QICu: -336.3 | Pseudo R-squared: 0.5586 
-#> Groups: 40 | Observations: 200 | Iterations: 8 
+#> Groups: 40 | Observations: 200 | Iterations: 5 
 #> Convergence: 0 - Converged: parameter and correlation tolerances satisfied.
 ```
 
@@ -258,8 +258,8 @@ summary(gfit)
 When responses include exact `0`s or `1`s,
 [`fastsimplexzois()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexzois.md)
 jointly models the interior simplex distribution and the boundary
-probabilities (Ospina and Ferrari, 2012), with standard extractors,
-randomized quantile residuals, and
+probabilities (Ospina and Ferrari, 2010, 2012), with standard
+extractors, randomized quantile residuals, and
 [`plot()`](https://rdrr.io/r/graphics/plot.default.html) diagnostics:
 
 ``` r
@@ -317,6 +317,10 @@ Cox, D. R. and Reid, N. (1987). Parameter orthogonality and approximate
 conditional inference. *Journal of the Royal Statistical Society: Series
 B (Methodological)*, **49**(1), 1–39.
 <https://doi.org/10.1111/j.2517-6161.1987.tb01422.x>
+
+Ospina, R. and Ferrari, S. L. P. (2010). Inflated beta distributions.
+*Statistical Papers*, **51**(1), 111–126.
+<https://doi.org/10.1007/s00362-008-0125-4>
 
 Ospina, R. and Ferrari, S. L. P. (2012). A general class of zero-or-one
 inflated beta regression models. *Computational Statistics & Data
@@ -391,6 +395,8 @@ Methods for objects of class simplex_fast.
   [`vcov(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
   [`logLik(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
   [`nobs(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
+  [`AIC(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
+  [`BIC(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
   [`fitted(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
   [`residuals(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
   [`deviance(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
@@ -431,7 +437,9 @@ Methods for objects of class simplex_fast.
 
 Methods for objects of class simplex_fast_mixed.
 
-- [`coef(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
+- [`AIC(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
+  [`BIC(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
+  [`coef(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
   [`fixef(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
   [`vcov(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
   [`weights(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
@@ -513,6 +521,8 @@ Methods for objects of class simplex_zois.
   [`confint(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
   [`logLik(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
   [`nobs(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
+  [`AIC(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
+  [`BIC(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
   [`extractAIC(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
   [`anova(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
   [`fitted(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)

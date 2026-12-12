@@ -26,7 +26,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -267,7 +267,7 @@ and the dispersion depend on <code>dyslexia</code>:</p>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Log-likelihood: 68.01 | AIC:  -126 | BIC: -117.1 </span></span>
 <span><span class="co">#&gt; Deviance:  1538 | Pseudo R-squared: 0.5383 | Observations: 44 | Iterations: 9 </span></span>
-<span><span class="co">#&gt; Convergence: 0 - Converged: gradient tolerance satisfied.</span></span></code></pre></div>
+<span><span class="co">#&gt; Convergence: 0 - Converged: Newton decrement &lt;= grad_tol (max |gradient| = 9.59e-07, Newton decrement = 7.04e-15).</span></span></code></pre></div>
 <p>The usual extractors, profile confidence intervals, and nested model
 tests work as in <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code>:</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
@@ -298,7 +298,7 @@ Reid, 1987) reduces downward bias in the dispersion estimates:</p>
 <span><span class="fu"><a href="https://rdrr.io/r/base/cbind.html" class="external-link">rbind</a></span><span class="op">(</span>ML <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">fit</span>, <span class="st">"dispersion"</span><span class="op">)</span>, REML <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">fit_reml</span>, <span class="st">"dispersion"</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="co">#&gt;      (Intercept)  dyslexia</span></span>
 <span><span class="co">#&gt; ML      1.424190 -2.691746</span></span>
-<span><span class="co">#&gt; REML    1.485273 -2.649207</span></span></code></pre></div>
+<span><span class="co">#&gt; REML    1.500095 -2.657209</span></span></code></pre></div>
 <div class="section level3">
 <h3 id="diagnostics-and-link-comparison">Diagnostics and link comparison<a class="anchor" aria-label="anchor" href="#diagnostics-and-link-comparison"></a>
 </h3>
@@ -373,17 +373,17 @@ QIC (Pan, 2001):</li>
 <span><span class="va">gfit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/fastsimplexgee.html">fastsimplexgee</a></span><span class="op">(</span><span class="va">y</span> <span class="op">~</span> <span class="va">x</span>, id <span class="op">=</span> <span class="va">id</span>, time <span class="op">=</span> <span class="va">time</span>, data <span class="op">=</span> <span class="va">dat_g</span>, corr <span class="op">=</span> <span class="st">"AR1"</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">gfit</span><span class="op">)</span></span>
 <span><span class="co">#&gt;       (Intercept)                 x (phi)_(Intercept) </span></span>
-<span><span class="co">#&gt;         0.1903688         0.4504479        -0.1106844</span></span>
+<span><span class="co">#&gt;        0.19023671        0.45100146       -0.09392611</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>alpha <span class="op">=</span> <span class="va">gfit</span><span class="op">$</span><span class="va">alpha</span>, QIC <span class="op">=</span> <span class="va">gfit</span><span class="op">$</span><span class="va">QIC</span><span class="op">)</span></span>
 <span><span class="co">#&gt;        alpha          QIC </span></span>
-<span><span class="co">#&gt;    0.1849371 -202.8965041</span></span></code></pre></div>
+<span><span class="co">#&gt;    0.1726435 -202.9454325</span></span></code></pre></div>
 <ul>
 <li>
 <strong><code><a href="../reference/fastsimplexzois.html">fastsimplexzois()</a></code></strong> handles proportions
 on
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo stretchy="false" form="postfix">]</mo></mrow><annotation encoding="application/x-tex">[0, 1]</annotation></semantics></math>
-with exact <code>0</code>s and/or <code>1</code>s (Ospina and Ferrari,
-2012):</li>
+with exact <code>0</code>s and/or <code>1</code>s, in the spirit of the
+inflated beta models of Ospina and Ferrari (2010, 2012):</li>
 </ul>
 <div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">11</span><span class="op">)</span></span>
@@ -408,8 +408,10 @@ residuals, deviance, prediction, and distribution functions — runs in
 C++17 with optional OpenMP parallelism (<code>n_threads = 1L</code> by
 default; <code>n_threads = 0L</code> uses all available threads). Pass
 <code>inference = FALSE</code> when you only need point estimates on
-large data sets, or <code>information = "expected"</code> for the exact
-block-diagonal Fisher information (Efron and Hinkley, 1978).</p>
+large data sets, or <code>information = "expected"</code> for standard
+errors from the block-diagonal Fisher information. The default,
+<code>information = "observed"</code>, follows the recommendation of
+Efron and Hinkley (1978).</p>
 </div>
 <div class="section level2">
 <h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a>
@@ -427,6 +429,8 @@ Society: Series B (Methodological)</em>, <strong>49</strong>(1), 1–39.
 <p>Efron, B. and Hinkley, D. V. (1978). Assessing the accuracy of the
 maximum likelihood estimator: observed versus expected Fisher
 information. <em>Biometrika</em>, <strong>65</strong>(3), 457–483. <a href="https://doi.org/10.1093/biomet/65.3.457" class="external-link uri">https://doi.org/10.1093/biomet/65.3.457</a></p>
+<p>Ospina, R. and Ferrari, S. L. P. (2010). Inflated beta distributions.
+<em>Statistical Papers</em>, <strong>51</strong>(1), 111–126. <a href="https://doi.org/10.1007/s00362-008-0125-4" class="external-link uri">https://doi.org/10.1007/s00362-008-0125-4</a></p>
 <p>Ospina, R. and Ferrari, S. L. P. (2012). A general class of
 zero-or-one inflated beta regression models. <em>Computational
 Statistics &amp; Data Analysis</em>, <strong>56</strong>(6), 1609–1623.

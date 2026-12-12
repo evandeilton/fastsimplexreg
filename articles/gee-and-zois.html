@@ -26,7 +26,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -129,7 +129,20 @@ with marginal distribution
 linked to covariates by
 <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>g</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>μ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo><mo>=</mo><msubsup><mi>x</mi><mrow><mi>i</mi><mi>j</mi></mrow><mi>⊤</mi></msubsup><mi>β</mi><mo>,</mo><mspace width="2.0em"></mspace><mi>h</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>ϕ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo><mo>=</mo><msubsup><mi>z</mi><mrow><mi>i</mi><mi>j</mi></mrow><mi>⊤</mi></msubsup><mi>γ</mi><mi>.</mi></mrow><annotation encoding="application/x-tex">
 g(\mu_{ij}) = x_{ij}^\top \beta, \qquad h(\phi_{ij}) = z_{ij}^\top \gamma.
-</annotation></semantics></math></p>
+</annotation></semantics></math> The GEE targets the marginal mean
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>μ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><annotation encoding="application/x-tex">\mu_{ij}</annotation></semantics></math>
+under this marginal simplex law: the estimating equation below has mean
+zero because
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>Y</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><annotation encoding="application/x-tex">Y_{ij}</annotation></semantics></math>
+is simplex with mean
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>μ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><annotation encoding="application/x-tex">\mu_{ij}</annotation></semantics></math>,
+so, unlike in a linear or binomial GEE, a correct mean model alone is
+not enough. The target is not, in general, the marginal mean
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>E</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>Y</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">E(Y_{ij})</annotation></semantics></math>
+implied by a simplex mixed model
+(<code>predict(type = "marginal")</code> of a
+<code><a href="../reference/fastsimplexregmixed.html">fastsimplexregmixed()</a></code> fit), whose marginal distribution is
+not simplex.</p>
 <p>Unlike ordinary Gaussian or binomial GLMs, the simplex variance has
 no simple closed form in
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">(</mo><mi>μ</mi><mo>,</mo><mi>ϕ</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">(\mu, \phi)</annotation></semantics></math>,
@@ -180,17 +193,25 @@ V_i(\alpha) = A_i^{1/2}\, R_i(\alpha)\, A_i^{1/2},
 is an
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>n</mi><mi>i</mi></msub><mo>×</mo><msub><mi>n</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">n_i \times n_i</annotation></semantics></math><strong>working correlation matrix</strong> parameterized by a scalar
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>α</mi><annotation encoding="application/x-tex">\alpha</annotation></semantics></math>.
-Writing
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>r</mi><mi>i</mi></msub><mo>=</mo><msubsup><mi>A</mi><mi>i</mi><mrow><mi>−</mi><mn>1</mn><mi>/</mi><mn>2</mn></mrow></msubsup><msub><mi>s</mi><mrow><mi>μ</mi><mo>,</mo><mi>i</mi></mrow></msub></mrow><annotation encoding="application/x-tex">r_i = A_i^{-1/2} s_{\mu,i}</annotation></semantics></math>
-and
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mover><mi>D</mi><mo accent="true">̃</mo></mover><mi>i</mi></msub><mo>=</mo><msubsup><mi>A</mi><mi>i</mi><mrow><mn>1</mn><mi>/</mi><mn>2</mn></mrow></msubsup><msub><mi>D</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">\tilde{D}_i = A_i^{1/2} D_i</annotation></semantics></math>,
+Since
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>E</mi><mo stretchy="false" form="prefix">(</mo><mi>−</mi><mi>∂</mi><msub><mi>s</mi><mrow><mi>μ</mi><mo>,</mo><mi>i</mi></mrow></msub><mi>/</mi><mi>∂</mi><msup><mi>β</mi><mi>⊤</mi></msup><mo stretchy="false" form="postfix">)</mo><mo>=</mo><msub><mi>A</mi><mi>i</mi></msub><msub><mi>D</mi><mi>i</mi></msub></mrow><annotation encoding="application/x-tex">E(-\partial s_{\mu,i}/\partial\beta^\top) = A_i D_i</annotation></semantics></math>,
 the score-based GEE for
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>β</mi><annotation encoding="application/x-tex">\beta</annotation></semantics></math>
-simplifies to
-<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><msubsup><mi>D</mi><mi>i</mi><mi>⊤</mi></msubsup><msub><mi>V</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><msup><mo stretchy="false" form="postfix">)</mo><mrow><mi>−</mi><mn>1</mn></mrow></msup><msub><mi>s</mi><mrow><mi>μ</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>=</mo><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><msubsup><mover><mi>D</mi><mo accent="true">̃</mo></mover><mi>i</mi><mi>⊤</mi></msubsup><msub><mi>R</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><msup><mo stretchy="false" form="postfix">)</mo><mrow><mi>−</mi><mn>1</mn></mrow></msup><msub><mi>r</mi><mi>i</mi></msub><mo>=</mo><mn>𝟎</mn><mi>.</mi></mrow><annotation encoding="application/x-tex">
-\sum_{i=1}^{M} D_i^\top V_i(\alpha)^{-1} s_{\mu,i}
-  = \sum_{i=1}^{M} \tilde{D}_i^\top R_i(\alpha)^{-1} r_i = \mathbf{0}.
-</annotation></semantics></math></p>
+(Song, Qiu, and Tan, 2004, eq. 4) is
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><mo stretchy="false" form="prefix">(</mo><msub><mi>A</mi><mi>i</mi></msub><msub><mi>D</mi><mi>i</mi></msub><msup><mo stretchy="false" form="postfix">)</mo><mi>⊤</mi></msup><msub><mi>V</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><msup><mo stretchy="false" form="postfix">)</mo><mrow><mi>−</mi><mn>1</mn></mrow></msup><msub><mi>s</mi><mrow><mi>μ</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>=</mo><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><msubsup><mover><mi>D</mi><mo accent="true">̃</mo></mover><mi>i</mi><mi>⊤</mi></msubsup><msub><mi>R</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><msup><mo stretchy="false" form="postfix">)</mo><mrow><mi>−</mi><mn>1</mn></mrow></msup><msub><mi>r</mi><mi>i</mi></msub><mo>=</mo><mn>𝟎</mn><mo>,</mo><mspace width="2.0em"></mspace><msub><mover><mi>D</mi><mo accent="true">̃</mo></mover><mi>i</mi></msub><mo>=</mo><msubsup><mi>A</mi><mi>i</mi><mrow><mn>1</mn><mi>/</mi><mn>2</mn></mrow></msubsup><msub><mi>D</mi><mi>i</mi></msub><mo>,</mo><mspace width="1.0em"></mspace><msub><mi>r</mi><mi>i</mi></msub><mo>=</mo><msubsup><mi>A</mi><mi>i</mi><mrow><mi>−</mi><mn>1</mn><mi>/</mi><mn>2</mn></mrow></msubsup><msub><mi>s</mi><mrow><mi>μ</mi><mo>,</mo><mi>i</mi></mrow></msub><mi>.</mi></mrow><annotation encoding="application/x-tex">
+\sum_{i=1}^{M} (A_i D_i)^\top V_i(\alpha)^{-1} s_{\mu,i}
+  = \sum_{i=1}^{M} \tilde{D}_i^\top R_i(\alpha)^{-1} r_i = \mathbf{0},
+\qquad
+\tilde{D}_i = A_i^{1/2} D_i, \quad r_i = A_i^{-1/2} s_{\mu,i}.
+</annotation></semantics></math> With prior weights, row
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>j</mi><annotation encoding="application/x-tex">j</annotation></semantics></math>
+of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mover><mi>D</mi><mo accent="true">̃</mo></mover><mi>i</mi></msub><annotation encoding="application/x-tex">\tilde{D}_i</annotation></semantics></math>
+and of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>r</mi><mi>i</mi></msub><annotation encoding="application/x-tex">r_i</annotation></semantics></math>
+is multiplied by
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msqrt><msub><mi>w</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub></msqrt><annotation encoding="application/x-tex">\sqrt{w_{ij}}</annotation></semantics></math>,
+and observations with zero weight are excluded.</p>
 <p><code><a href="../reference/fastsimplexgee.html">fastsimplexgee()</a></code> supports four working correlation
 matrices
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>R</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">R_i(\alpha)</annotation></semantics></math>:</p>
@@ -200,9 +221,10 @@ assumes zero correlation across visits
 (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>α</mi><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\alpha = 0</annotation></semantics></math>):
 <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>R</mi><mi>i</mi></msub><mo>=</mo><msub><mi>I</mi><msub><mi>n</mi><mi>i</mi></msub></msub><mo>,</mo><mspace width="2.0em"></mspace><msubsup><mi>R</mi><mi>i</mi><mrow><mi>−</mi><mn>1</mn></mrow></msubsup><mo>=</mo><msub><mi>I</mi><msub><mi>n</mi><mi>i</mi></msub></msub><mi>.</mi></mrow><annotation encoding="application/x-tex">
 R_i = I_{n_i}, \qquad R_i^{-1} = I_{n_i}.
-</annotation></semantics></math> Point estimates match the marginal MLE
-from <code><a href="../reference/fastsimplexreg.html">fastsimplexreg()</a></code>, while the sandwich covariance below
-still adjusts standard errors for clustering.</p></li>
+</annotation></semantics></math> The mean estimates match the MLE from
+<code><a href="../reference/fastsimplexreg.html">fastsimplexreg()</a></code>, and so do the dispersion estimates of a
+dispersion submodel, while the sandwich covariance below still adjusts
+standard errors for clustering.</p></li>
 <li><p><strong>Exchangeable / equicorrelated
 (<code>corr = "Exc"</code>)</strong> — assumes every pair of
 observations on the same subject shares the same correlation
@@ -231,10 +253,13 @@ R_i(\alpha)^{-1} = \frac{1}{1 - \alpha}\left(
 </annotation></semantics></math></p></li>
 <li><p><strong>First-order autoregressive
 (<code>corr = "AR1"</code>)</strong> — assumes correlation decays
-geometrically with lag
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">|</mo><mi>j</mi><mo>−</mo><mi>k</mi><mo stretchy="false" form="prefix">|</mo></mrow><annotation encoding="application/x-tex">|j - k|</annotation></semantics></math>
-on equally spaced visits
-(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">|</mo><mi>α</mi><mo stretchy="false" form="prefix">|</mo><mo>&lt;</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">|\alpha| &lt; 1</annotation></semantics></math>):
+geometrically with the lag
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">|</mo><msub><mi>t</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>−</mo><msub><mi>t</mi><mrow><mi>i</mi><mi>k</mi></mrow></msub><mo stretchy="false" form="prefix">|</mo></mrow><annotation encoding="application/x-tex">|t_{ij} - t_{ik}|</annotation></semantics></math>
+in integer time units
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">|</mo><mi>α</mi><mo stretchy="false" form="prefix">|</mo><mo>&lt;</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">|\alpha| &lt; 1</annotation></semantics></math>),
+so a missing visit leaves a gap of two units; without <code>time</code>,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>t</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>=</mo><mi>j</mi></mrow><annotation encoding="application/x-tex">t_{ij} = j</annotation></semantics></math>.
+For complete visits,
 <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>R</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mrow><mo stretchy="true" form="prefix">(</mo><mtable><mtr><mtd columnalign="center" style="text-align: center"><mn>1</mn></mtd><mtd columnalign="center" style="text-align: center"><mi>α</mi></mtd><mtd columnalign="center" style="text-align: center"><msup><mi>α</mi><mn>2</mn></msup></mtd><mtd columnalign="center" style="text-align: center"><mi>⋯</mi></mtd><mtd columnalign="center" style="text-align: center"><msup><mi>α</mi><mrow><msub><mi>n</mi><mi>i</mi></msub><mo>−</mo><mn>1</mn></mrow></msup></mtd></mtr><mtr><mtd columnalign="center" style="text-align: center"><mi>α</mi></mtd><mtd columnalign="center" style="text-align: center"><mn>1</mn></mtd><mtd columnalign="center" style="text-align: center"><mi>α</mi></mtd><mtd columnalign="center" style="text-align: center"><mi>⋯</mi></mtd><mtd columnalign="center" style="text-align: center"><msup><mi>α</mi><mrow><msub><mi>n</mi><mi>i</mi></msub><mo>−</mo><mn>2</mn></mrow></msup></mtd></mtr><mtr><mtd columnalign="center" style="text-align: center"><msup><mi>α</mi><mn>2</mn></msup></mtd><mtd columnalign="center" style="text-align: center"><mi>α</mi></mtd><mtd columnalign="center" style="text-align: center"><mn>1</mn></mtd><mtd columnalign="center" style="text-align: center"><mi>⋯</mi></mtd><mtd columnalign="center" style="text-align: center"><msup><mi>α</mi><mrow><msub><mi>n</mi><mi>i</mi></msub><mo>−</mo><mn>3</mn></mrow></msup></mtd></mtr><mtr><mtd columnalign="center" style="text-align: center"><mi>⋮</mi></mtd><mtd columnalign="center" style="text-align: center"><mi>⋮</mi></mtd><mtd columnalign="center" style="text-align: center"><mi>⋮</mi></mtd><mtd columnalign="center" style="text-align: center"><mo>⋱</mo></mtd><mtd columnalign="center" style="text-align: center"><mi>⋮</mi></mtd></mtr><mtr><mtd columnalign="center" style="text-align: center"><msup><mi>α</mi><mrow><msub><mi>n</mi><mi>i</mi></msub><mo>−</mo><mn>1</mn></mrow></msup></mtd><mtd columnalign="center" style="text-align: center"><msup><mi>α</mi><mrow><msub><mi>n</mi><mi>i</mi></msub><mo>−</mo><mn>2</mn></mrow></msup></mtd><mtd columnalign="center" style="text-align: center"><msup><mi>α</mi><mrow><msub><mi>n</mi><mi>i</mi></msub><mo>−</mo><mn>3</mn></mrow></msup></mtd><mtd columnalign="center" style="text-align: center"><mi>⋯</mi></mtd><mtd columnalign="center" style="text-align: center"><mn>1</mn></mtd></mtr></mtable><mo stretchy="true" form="postfix">)</mo></mrow><mi>.</mi></mrow><annotation encoding="application/x-tex">
 R_i(\alpha) = \begin{pmatrix}
   1             &amp; \alpha        &amp; \alpha^2      &amp; \cdots &amp; \alpha^{n_i-1} \\
@@ -244,9 +269,11 @@ R_i(\alpha) = \begin{pmatrix}
   \alpha^{n_i-1}&amp; \alpha^{n_i-2}&amp; \alpha^{n_i-3}&amp; \cdots &amp; 1
 \end{pmatrix}.
 </annotation></semantics></math> Its inverse is symmetric
-<strong>tridiagonal</strong>, also applied directly in
+<strong>tridiagonal</strong>, applied in
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>O</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>n</mi><mi>i</mi></msub><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">O(n_i)</annotation></semantics></math>
-operations:
+operations (with gaps, the entries use
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>α</mi><mrow><msub><mi>t</mi><mrow><mi>i</mi><mo>,</mo><mi>j</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>−</mo><msub><mi>t</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub></mrow></msup><annotation encoding="application/x-tex">\alpha^{t_{i,j+1} - t_{ij}}</annotation></semantics></math>
+for consecutive visits):
 <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>R</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><msup><mo stretchy="false" form="postfix">)</mo><mrow><mi>−</mi><mn>1</mn></mrow></msup><mo>=</mo><mfrac><mn>1</mn><mrow><mn>1</mn><mo>−</mo><msup><mi>α</mi><mn>2</mn></msup></mrow></mfrac><mrow><mo stretchy="true" form="prefix">(</mo><mtable><mtr><mtd columnalign="center" style="text-align: center"><mn>1</mn></mtd><mtd columnalign="center" style="text-align: center"><mi>−</mi><mi>α</mi></mtd><mtd columnalign="center" style="text-align: center"><mn>0</mn></mtd><mtd columnalign="center" style="text-align: center"><mi>⋯</mi></mtd><mtd columnalign="center" style="text-align: center"><mn>0</mn></mtd></mtr><mtr><mtd columnalign="center" style="text-align: center"><mi>−</mi><mi>α</mi></mtd><mtd columnalign="center" style="text-align: center"><mn>1</mn><mo>+</mo><msup><mi>α</mi><mn>2</mn></msup></mtd><mtd columnalign="center" style="text-align: center"><mi>−</mi><mi>α</mi></mtd><mtd columnalign="center" style="text-align: center"><mo>⋱</mo></mtd><mtd columnalign="center" style="text-align: center"><mi>⋮</mi></mtd></mtr><mtr><mtd columnalign="center" style="text-align: center"><mn>0</mn></mtd><mtd columnalign="center" style="text-align: center"><mi>−</mi><mi>α</mi></mtd><mtd columnalign="center" style="text-align: center"><mo>⋱</mo></mtd><mtd columnalign="center" style="text-align: center"><mo>⋱</mo></mtd><mtd columnalign="center" style="text-align: center"><mn>0</mn></mtd></mtr><mtr><mtd columnalign="center" style="text-align: center"><mi>⋮</mi></mtd><mtd columnalign="center" style="text-align: center"><mo>⋱</mo></mtd><mtd columnalign="center" style="text-align: center"><mo>⋱</mo></mtd><mtd columnalign="center" style="text-align: center"><mn>1</mn><mo>+</mo><msup><mi>α</mi><mn>2</mn></msup></mtd><mtd columnalign="center" style="text-align: center"><mi>−</mi><mi>α</mi></mtd></mtr><mtr><mtd columnalign="center" style="text-align: center"><mn>0</mn></mtd><mtd columnalign="center" style="text-align: center"><mi>⋯</mi></mtd><mtd columnalign="center" style="text-align: center"><mn>0</mn></mtd><mtd columnalign="center" style="text-align: center"><mi>−</mi><mi>α</mi></mtd><mtd columnalign="center" style="text-align: center"><mn>1</mn></mtd></mtr></mtable><mo stretchy="true" form="postfix">)</mo></mrow><mi>.</mi></mrow><annotation encoding="application/x-tex">
 R_i(\alpha)^{-1} = \frac{1}{1 - \alpha^2}\begin{pmatrix}
   1       &amp; -\alpha       &amp; 0      &amp; \cdots &amp; 0       \\
@@ -260,26 +287,75 @@ R_i(\alpha)^{-1} = \frac{1}{1 - \alpha^2}\begin{pmatrix}
 (<code>corr = "CAR1"</code>)</strong> — generalizes <code>"AR1"</code>
 to irregularly spaced timestamps
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>t</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><annotation encoding="application/x-tex">t_{ij}</annotation></semantics></math>
-(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0</mn><mo>&lt;</mo><mi>α</mi><mo>&lt;</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">0 &lt; \alpha &lt; 1</annotation></semantics></math>):
+(<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mn>0</mn><mo>≤</mo><mi>α</mi><mo>&lt;</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">0 \le \alpha &lt; 1</annotation></semantics></math>):
 <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo minsize="120%" maxsize="120%" stretchy="true" form="prefix">[</mo><msub><mi>R</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo><msub><mo minsize="120%" maxsize="120%" stretchy="true" form="postfix">]</mo><mrow><mi>j</mi><mi>k</mi></mrow></msub><mo>=</mo><msup><mi>α</mi><mrow><mo stretchy="false" form="prefix">|</mo><msub><mi>t</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>−</mo><msub><mi>t</mi><mrow><mi>i</mi><mi>k</mi></mrow></msub><mo stretchy="false" form="prefix">|</mo></mrow></msup><mi>.</mi></mrow><annotation encoding="application/x-tex">
 \bigl[R_i(\alpha)\bigr]_{jk} = \alpha^{|t_{ij} - t_{ik}|}.
-</annotation></semantics></math> When
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>t</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>=</mo><mi>j</mi></mrow><annotation encoding="application/x-tex">t_{ij} = j</annotation></semantics></math>,
-<code>"CAR1"</code> reduces to <code>"AR1"</code> for
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>α</mi><mo>&gt;</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\alpha &gt; 0</annotation></semantics></math>.
-Because time gaps vary across pairs,
+</annotation></semantics></math> On integer times with
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mi>α</mi><mo accent="true">̂</mo></mover><mo>&gt;</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\hat\alpha &gt; 0</annotation></semantics></math>
+the fit equals that of <code>"AR1"</code>, and
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>R</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><msup><mo stretchy="false" form="postfix">)</mo><mrow><mi>−</mi><mn>1</mn></mrow></msup></mrow><annotation encoding="application/x-tex">R_i(\alpha)^{-1}</annotation></semantics></math>
-is solved by Cholesky factorization (with a small ridge guard if two
-timestamps nearly coincide).</p></li>
+has the same tridiagonal form. Times must be distinct within a
+subject.</p></li>
 </ol>
-<p>Dispersion parameters
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>γ</mi><annotation encoding="application/x-tex">\gamma</annotation></semantics></math>
-are updated jointly through the marginal dispersion score, and
+<p>Given
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>μ</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\hat\mu</annotation></semantics></math>,
+let
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>d</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>=</mo><mi>d</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>y</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>;</mo><msub><mover><mi>μ</mi><mo accent="true">̂</mo></mover><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">d_{ij} = d(y_{ij}; \hat\mu_{ij})</annotation></semantics></math>
+be the unit deviance,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>E</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>d</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo><mo>=</mo><msub><mi>ϕ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub></mrow><annotation encoding="application/x-tex">E(d_{ij}) = \phi_{ij}</annotation></semantics></math>,
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math>
+the number of mean parameters. Constant dispersion uses the
+bias-corrected moment estimator
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mi>ϕ</mi><mo accent="true">̂</mo></mover><mo>=</mo><msub><mo>∑</mo><mrow><mi>i</mi><mi>j</mi></mrow></msub><msub><mi>d</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>N</mi><mo>−</mo><mi>p</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">\hat\phi = \sum_{ij} d_{ij} / (N - p)</annotation></semantics></math>
+(Zhang, Qiu, and Shi, 2016, eq. 10) or, with weights,
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">(</mo><mo>∑</mo><msub><mi>w</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><msub><mi>d</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mi>/</mi><mo>∑</mo><msub><mi>w</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo><mspace width="0.167em"></mspace><mi>N</mi><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mi>N</mi><mo>−</mo><mi>p</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">(\sum w_{ij} d_{ij} / \sum w_{ij})\, N/(N - p)</annotation></semantics></math>.
+A dispersion submodel solves
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><munderover><mo>∑</mo><mrow><mi>j</mi><mo>=</mo><mn>1</mn></mrow><msub><mi>n</mi><mi>i</mi></msub></munderover><mfrac><mrow><mi>∂</mi><msub><mi>ϕ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub></mrow><mrow><mi>∂</mi><mi>γ</mi></mrow></mfrac><mspace width="0.167em"></mspace><mfrac><mrow><msub><mi>d</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>−</mo><msub><mi>ϕ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub></mrow><mrow><mn>2</mn><msubsup><mi>ϕ</mi><mrow><mi>i</mi><mi>j</mi></mrow><mn>2</mn></msubsup></mrow></mfrac><mo>=</mo><mn>𝟎</mn></mrow><annotation encoding="application/x-tex">
+\sum_{i=1}^{M} \sum_{j=1}^{n_i} \frac{\partial \phi_{ij}}{\partial \gamma}\,
+  \frac{d_{ij} - \phi_{ij}}{2 \phi_{ij}^2} = \mathbf{0}
+</annotation></semantics></math> (Song, Qiu, and Tan, 2004, eq. 6, with
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>d</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mn>2</mn><msubsup><mi>ϕ</mi><mrow><mi>i</mi><mi>j</mi></mrow><mn>2</mn></msubsup></mrow><annotation encoding="application/x-tex">\mathrm{Var}(d_{ij}) = 2\phi_{ij}^2</annotation></semantics></math>),
+which coincides with the marginal dispersion score.</p>
+<p>The correlation parameter solves equation (5) of Song, Qiu, and Tan
+(2004), which is equation (17) of Zhang, Qiu, and Shi (2016), with an
+identity working covariance. This is the least-squares fit of the
+correlation function to the products of standardized residuals over all
+pairs of the same subject:
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mi>α</mi><mo accent="true">̂</mo></mover><mo>=</mo><mrow><mi mathvariant="normal">arg</mi><mo>⁡</mo></mrow><munder><mi mathvariant="normal">min</mi><mi>α</mi></munder><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><munder><mo>∑</mo><mrow><mi>j</mi><mo>&lt;</mo><mi>k</mi></mrow></munder><msub><mi>w</mi><mrow><mi>i</mi><mo>,</mo><mi>j</mi><mi>k</mi></mrow></msub><mspace width="0.167em"></mspace><mo minsize="120%" maxsize="120%" stretchy="true" form="prefix">{</mo><msub><mi>r</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><msub><mi>r</mi><mrow><mi>i</mi><mi>k</mi></mrow></msub><mo>−</mo><mo stretchy="false" form="prefix">[</mo><msub><mi>R</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo><msub><mo stretchy="false" form="postfix">]</mo><mrow><mi>j</mi><mi>k</mi></mrow></msub><msup><mo minsize="120%" maxsize="120%" stretchy="true" form="postfix">}</mo><mn>2</mn></msup><mo>,</mo><mspace width="2.0em"></mspace><msub><mi>w</mi><mrow><mi>i</mi><mo>,</mo><mi>j</mi><mi>k</mi></mrow></msub><mo>=</mo><msqrt><mrow><msub><mi>w</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><msub><mi>w</mi><mrow><mi>i</mi><mi>k</mi></mrow></msub></mrow></msqrt><mi>.</mi></mrow><annotation encoding="application/x-tex">
+\hat\alpha = \arg\min_\alpha \sum_{i=1}^{M} \sum_{j&lt;k}
+  w_{i,jk}\,\bigl\{r_{ij} r_{ik} - [R_i(\alpha)]_{jk}\bigr\}^2,
+\qquad w_{i,jk} = \sqrt{w_{ij} w_{ik}}.
+</annotation></semantics></math> For <code>"Exc"</code> the solution is
+the mean product
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mi>α</mi><mo accent="true">̂</mo></mover><mo>=</mo><mo>∑</mo><msub><mi>w</mi><mrow><mi>i</mi><mo>,</mo><mi>j</mi><mi>k</mi></mrow></msub><mspace width="0.167em"></mspace><msub><mi>r</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><msub><mi>r</mi><mrow><mi>i</mi><mi>k</mi></mrow></msub><mi>/</mi><mo>∑</mo><msub><mi>w</mi><mrow><mi>i</mi><mo>,</mo><mi>j</mi><mi>k</mi></mrow></msub></mrow><annotation encoding="application/x-tex">\hat\alpha = \sum w_{i,jk}\, r_{ij} r_{ik} / \sum w_{i,jk}</annotation></semantics></math>.
+Since
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">r</mi></mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>r</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo><mo>=</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">\mathrm{Var}(r_{ij}) = 1</annotation></semantics></math>,
+no residual scale is needed. The pair weights extend the equation, which
+is unweighted in the references, and equal 1 without prior weights;
+multiplying all weights by a constant does not change
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>α</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\hat\alpha</annotation></semantics></math>.</p>
+<p>For <code>"AR1"</code> and <code>"CAR1"</code> the criterion can have
+several minima, and <code><a href="../reference/fastsimplexgee.html">fastsimplexgee()</a></code> returns the global
+one. Here
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>α</mi><annotation encoding="application/x-tex">\alpha</annotation></semantics></math>
-is updated from empirical cross-products of
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>r</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><annotation encoding="application/x-tex">r_{ij}</annotation></semantics></math>
-(method of moments for <code>"Exc"</code> and <code>"AR1"</code>, and
-least squares for <code>"CAR1"</code>).</p>
+is the correlation at a lag of one unit of <code>time</code>: measuring
+time in weeks instead of days turns
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>α</mi><annotation encoding="application/x-tex">\alpha</annotation></semantics></math>
+into
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mi>α</mi><mn>7</mn></msup><annotation encoding="application/x-tex">\alpha^7</annotation></semantics></math>
+and leaves the estimates and standard errors unchanged. When the
+estimate falls on the boundary of its range (for example
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mover><mi>α</mi><mo accent="true">̂</mo></mover><mo>=</mo><mn>0</mn></mrow><annotation encoding="application/x-tex">\hat\alpha = 0</annotation></semantics></math>
+for <code>"CAR1"</code>, when the residuals show no positive
+correlation), the fit gives a warning. When the correlation does not
+decay with the lag and the clusters are long, the equations for
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>β</mi><annotation encoding="application/x-tex">\beta</annotation></semantics></math>
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>α</mi><annotation encoding="application/x-tex">\alpha</annotation></semantics></math>
+may have no joint solution under these two structures and the fit stops
+with <code>convergence = 1</code>; use <code>"Exc"</code> for such
+data.</p>
 <p>For inference on the joint parameter vector
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>θ</mi><mo>=</mo><mo stretchy="false" form="prefix">(</mo><msup><mi>β</mi><mi>⊤</mi></msup><mo>,</mo><msup><mi>γ</mi><mi>⊤</mi></msup><msup><mo stretchy="false" form="postfix">)</mo><mi>⊤</mi></msup></mrow><annotation encoding="application/x-tex">\theta = (\beta^\top, \gamma^\top)^\top</annotation></semantics></math>,
 let
@@ -302,39 +378,52 @@ and Zeger, 1986):
 and <strong>meat</strong>
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>M</mi><annotation encoding="application/x-tex">M</annotation></semantics></math>
 matrices are
-<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mrow><mi mathvariant="normal">b</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">c</mi><mi mathvariant="normal">k</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">g</mi></mrow><mspace width="-0.167em"></mspace><mrow><mo stretchy="true" form="prefix">(</mo><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><msubsup><mover><mi>D</mi><mo accent="true">̃</mo></mover><mi>i</mi><mi>⊤</mi></msubsup><msub><mi>R</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>α</mi><mo accent="true">̂</mo></mover><msup><mo stretchy="false" form="postfix">)</mo><mrow><mi>−</mi><mn>1</mn></mrow></msup><msub><mover><mi>D</mi><mo accent="true">̃</mo></mover><mi>i</mi></msub><mo>,</mo><mspace width="0.278em"></mspace><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><msubsup><mi>Z</mi><mi>i</mi><mi>⊤</mi></msubsup><msub><mi>W</mi><mrow><mi>ϕ</mi><mo>,</mo><mi>i</mi></mrow></msub><msub><mi>Z</mi><mi>i</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="2.0em"></mspace><mi>M</mi><mo>=</mo><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><msub><mi>U</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>θ</mi><mo accent="true">̂</mo></mover><mo stretchy="false" form="postfix">)</mo><mspace width="0.167em"></mspace><msub><mi>U</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>θ</mi><mo accent="true">̂</mo></mover><msup><mo stretchy="false" form="postfix">)</mo><mi>⊤</mi></msup><mi>.</mi></mrow><annotation encoding="application/x-tex">
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>B</mi><mo>=</mo><mrow><mi mathvariant="normal">b</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">c</mi><mi mathvariant="normal">k</mi><mi mathvariant="normal">d</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">g</mi></mrow><mspace width="-0.167em"></mspace><mrow><mo stretchy="true" form="prefix">(</mo><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><msubsup><mover><mi>D</mi><mo accent="true">̃</mo></mover><mi>i</mi><mi>⊤</mi></msubsup><msub><mi>R</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>α</mi><mo accent="true">̂</mo></mover><msup><mo stretchy="false" form="postfix">)</mo><mrow><mi>−</mi><mn>1</mn></mrow></msup><msub><mover><mi>D</mi><mo accent="true">̃</mo></mover><mi>i</mi></msub><mo>,</mo><mspace width="0.278em"></mspace><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><msubsup><mi>Z</mi><mi>i</mi><mi>⊤</mi></msubsup><msub><mi>W</mi><mrow><mi>ϕ</mi><mo>,</mo><mi>i</mi></mrow></msub><msub><mi>Z</mi><mi>i</mi></msub><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="2.0em"></mspace><mi>M</mi><mo>=</mo><munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mi>M</mi></munderover><msub><mi>U</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>θ</mi><mo accent="true">̂</mo></mover><mo stretchy="false" form="postfix">)</mo><mspace width="0.167em"></mspace><msub><mi>U</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>θ</mi><mo accent="true">̂</mo></mover><msup><mo stretchy="false" form="postfix">)</mo><mi>⊤</mi></msup><mo>,</mo></mrow><annotation encoding="application/x-tex">
 B = \mathrm{blockdiag}\!\left(
   \sum_{i=1}^{M} \tilde{D}_i^\top R_i(\hat\alpha)^{-1} \tilde{D}_i,\;
   \sum_{i=1}^{M} Z_i^\top W_{\phi,i} Z_i
 \right),
 \qquad
-M = \sum_{i=1}^{M} U_i(\hat\theta)\, U_i(\hat\theta)^\top.
-</annotation></semantics></math> Because
+M = \sum_{i=1}^{M} U_i(\hat\theta)\, U_i(\hat\theta)^\top,
+</annotation></semantics></math> with
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mrow><mi>ϕ</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>=</mo><mrow><mi mathvariant="normal">d</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">a</mi><mi mathvariant="normal">g</mi></mrow><mo stretchy="false" form="prefix">{</mo><mo stretchy="false" form="prefix">(</mo><mi>∂</mi><msub><mi>ϕ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mi>/</mi><mi>∂</mi><msub><mi>η</mi><mrow><mi>ϕ</mi><mo>,</mo><mi>i</mi><mi>j</mi></mrow></msub><msup><mo stretchy="false" form="postfix">)</mo><mn>2</mn></msup><mi>/</mi><mo stretchy="false" form="prefix">(</mo><mn>2</mn><msubsup><mi>ϕ</mi><mrow><mi>i</mi><mi>j</mi></mrow><mn>2</mn></msubsup><mo stretchy="false" form="postfix">)</mo><mo stretchy="false" form="postfix">}</mo></mrow><annotation encoding="application/x-tex">W_{\phi,i} = \mathrm{diag}\{(\partial\phi_{ij}/\partial\eta_{\phi,ij})^2 /
+(2\phi_{ij}^2)\}</annotation></semantics></math>, where
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>η</mi><mrow><mi>ϕ</mi><mo>,</mo><mi>i</mi><mi>j</mi></mrow></msub><mo>=</mo><msubsup><mi>z</mi><mrow><mi>i</mi><mi>j</mi></mrow><mi>⊤</mi></msubsup><mi>γ</mi></mrow><annotation encoding="application/x-tex">\eta_{\phi,ij} = z_{ij}^\top\gamma</annotation></semantics></math>;
+under the log link
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mrow><mi>ϕ</mi><mo>,</mo><mi>i</mi></mrow></msub><mo>=</mo><mstyle displaystyle="false"><mfrac><mn>1</mn><mn>2</mn></mfrac></mstyle><msub><mi>I</mi><msub><mi>n</mi><mi>i</mi></msub></msub></mrow><annotation encoding="application/x-tex">W_{\phi,i} = \tfrac{1}{2} I_{n_i}</annotation></semantics></math>.
+Because
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>M</mi><annotation encoding="application/x-tex">M</annotation></semantics></math>
 accumulates empirical cluster outer products,
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>B</mi><mrow><mi>−</mi><mn>1</mn></mrow></msup><mi>M</mi><msup><mi>B</mi><mrow><mi>−</mi><mn>1</mn></mrow></msup></mrow><annotation encoding="application/x-tex">B^{-1} M B^{-1}</annotation></semantics></math>
 stays consistent even if
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>R</mi><mi>i</mi></msub><mo stretchy="false" form="prefix">(</mo><mi>α</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">R_i(\alpha)</annotation></semantics></math>
-is misspecified, while a closer working correlation matrix yields
-smaller variance for
+is misspecified, provided the marginal law is simplex and the mean and
+dispersion submodels are correct.
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>β</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\hat\beta</annotation></semantics></math>
+itself stays consistent under a misspecified dispersion submodel, and a
+closer working correlation matrix generally yields smaller variance for
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mover><mi>β</mi><mo accent="true">̂</mo></mover><annotation encoding="application/x-tex">\hat\beta</annotation></semantics></math>.
-Competing working structures and covariate sets can be compared with
-Pan’s (2001) quasi-likelihood criteria:
-<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">Q</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">C</mi></mrow><mo>=</mo><mi>−</mi><mn>2</mn><mspace width="0.167em"></mspace><msub><mi>ℓ</mi><mrow><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi></mrow></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>θ</mi><mo accent="true">̂</mo></mover><mo stretchy="false" form="postfix">)</mo><mo>+</mo><mn>2</mn><mspace width="0.167em"></mspace><mrow><mi mathvariant="normal">t</mi><mi mathvariant="normal">r</mi></mrow><mspace width="-0.167em"></mspace><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>B</mi><mrow><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi></mrow></msub><mspace width="0.167em"></mspace><msub><mover><mrow><mi mathvariant="normal">C</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">v</mi></mrow><mo accent="true">̂</mo></mover><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">b</mi><mi mathvariant="normal">u</mi><mi mathvariant="normal">s</mi><mi mathvariant="normal">t</mi></mrow></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>θ</mi><mo accent="true">̂</mo></mover><mo stretchy="false" form="postfix">)</mo><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="2.0em"></mspace><mrow><mi mathvariant="normal">Q</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">C</mi><mi mathvariant="normal">u</mi></mrow><mo>=</mo><mi>−</mi><mn>2</mn><mspace width="0.167em"></mspace><msub><mi>ℓ</mi><mrow><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi></mrow></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>θ</mi><mo accent="true">̂</mo></mover><mo stretchy="false" form="postfix">)</mo><mo>+</mo><mn>2</mn><mi>p</mi><mo>,</mo></mrow><annotation encoding="application/x-tex">
+The sandwich uses no small-sample correction and is biased downward when
+there are few clusters (Mancl and DeRouen, 2001). Competing working
+structures and covariate sets can be compared with criteria that extend
+Pan (2001) to both submodels, taking the simplex log-likelihood as
+quasi-likelihood:
+<math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mrow><mi mathvariant="normal">Q</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">C</mi></mrow><mo>=</mo><mi>−</mi><mn>2</mn><mspace width="0.167em"></mspace><msub><mi>ℓ</mi><mrow><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi></mrow></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>θ</mi><mo accent="true">̂</mo></mover><mo stretchy="false" form="postfix">)</mo><mo>+</mo><mn>2</mn><mspace width="0.167em"></mspace><mrow><mi mathvariant="normal">t</mi><mi mathvariant="normal">r</mi></mrow><mspace width="-0.167em"></mspace><mrow><mo stretchy="true" form="prefix">(</mo><msub><mi>B</mi><mrow><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi></mrow></msub><mspace width="0.167em"></mspace><msub><mover><mrow><mi mathvariant="normal">C</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">v</mi></mrow><mo accent="true">̂</mo></mover><mrow><mi mathvariant="normal">r</mi><mi mathvariant="normal">o</mi><mi mathvariant="normal">b</mi><mi mathvariant="normal">u</mi><mi mathvariant="normal">s</mi><mi mathvariant="normal">t</mi></mrow></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>θ</mi><mo accent="true">̂</mo></mover><mo stretchy="false" form="postfix">)</mo><mo stretchy="true" form="postfix">)</mo></mrow><mo>,</mo><mspace width="2.0em"></mspace><mrow><mi mathvariant="normal">Q</mi><mi mathvariant="normal">I</mi><mi mathvariant="normal">C</mi><mi mathvariant="normal">u</mi></mrow><mo>=</mo><mi>−</mi><mn>2</mn><mspace width="0.167em"></mspace><msub><mi>ℓ</mi><mrow><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi></mrow></msub><mo stretchy="false" form="prefix">(</mo><mover><mi>θ</mi><mo accent="true">̂</mo></mover><mo stretchy="false" form="postfix">)</mo><mo>+</mo><mn>2</mn><mi>k</mi><mo>,</mo></mrow><annotation encoding="application/x-tex">
 \mathrm{QIC} = -2\,\ell_{\mathrm{ind}}(\hat\theta)
   + 2\,\mathrm{tr}\!\left(B_{\mathrm{ind}}\,
     \widehat{\mathrm{Cov}}_{\mathrm{robust}}(\hat\theta)\right),
 \qquad
-\mathrm{QICu} = -2\,\ell_{\mathrm{ind}}(\hat\theta) + 2p,
+\mathrm{QICu} = -2\,\ell_{\mathrm{ind}}(\hat\theta) + 2k,
 </annotation></semantics></math> where
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>ℓ</mi><mrow><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi></mrow></msub><annotation encoding="application/x-tex">\ell_{\mathrm{ind}}</annotation></semantics></math>
 and
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>B</mi><mrow><mi mathvariant="normal">i</mi><mi mathvariant="normal">n</mi><mi mathvariant="normal">d</mi></mrow></msub><annotation encoding="application/x-tex">B_{\mathrm{ind}}</annotation></semantics></math>
 are evaluated under working independence and
-<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>p</mi><annotation encoding="application/x-tex">p</annotation></semantics></math>
-is the number of estimable parameters. Use <code>QIC</code> to choose
-among correlation structures and covariates, and <code>QICu</code> to
-compare nested covariate sets under a fixed correlation structure.</p>
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math>
+is the number of estimable mean and dispersion parameters. Use
+<code>QIC</code> to choose among correlation structures and covariates,
+and <code>QICu</code> to compare nested covariate sets under a fixed
+correlation structure.</p>
 </div>
 <div class="section level3">
 <h3 id="worked-example-repeated-proportions-over-time">Worked example: repeated proportions over time<a class="anchor" aria-label="anchor" href="#worked-example-repeated-proportions-over-time"></a>
@@ -393,10 +482,15 @@ structures with a variable-dispersion submodel and compare them by
 <span><span class="op">)</span></span>
 <span><span class="co">#&gt;   corr alpha     QIC    QICu</span></span>
 <span><span class="co">#&gt; 1  Ind 0.000 -671.56 -677.27</span></span>
-<span><span class="co">#&gt; 2  Exc 0.454 -671.57 -677.09</span></span>
-<span><span class="co">#&gt; 3  AR1 0.658 -671.62 -676.77</span></span></code></pre></div>
-<p>The AR(1) model achieves the lowest <code>QIC</code> and recovers the
-within-subject autocorrelation closely. <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> reports
+<span><span class="co">#&gt; 2  Exc 0.452 -671.57 -677.10</span></span>
+<span><span class="co">#&gt; 3  AR1 0.642 -671.73 -676.82</span></span></code></pre></div>
+<p>The <code>QIC</code> values differ by less than 0.5, so they do not
+separate the three structures in this sample; <code>QICu</code> is meant
+for comparing covariate sets, not correlation structures. The AR(1)
+estimate of
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>α</mi><annotation encoding="application/x-tex">\alpha</annotation></semantics></math>
+is the lag-1 correlation of the score residuals, which is close to, but
+not equal to, the copula parameter 0.65. <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code> reports
 cluster-robust standard errors by default (pass
 <code>type = "naive"</code> for model-based standard errors):</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
@@ -408,23 +502,23 @@ cluster-robust standard errors by default (pass
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Quantile residuals:</span></span>
 <span><span class="co">#&gt;      Min       1Q   Median       3Q      Max </span></span>
-<span><span class="co">#&gt; -3.08965 -0.58472  0.00665  0.57073  2.44998 </span></span>
+<span><span class="co">#&gt; -3.08917 -0.58284  0.00790  0.57274  2.45414 </span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Coefficients (mean model with logit link; robust sandwich SEs):</span></span>
 <span><span class="co">#&gt;             Estimate Std. Error z value Pr(&gt;|z|)    </span></span>
-<span><span class="co">#&gt; (Intercept)  0.16560    0.03144   5.267 1.39e-07 ***</span></span>
-<span><span class="co">#&gt; x            0.60114    0.01479  40.650  &lt; 2e-16 ***</span></span>
+<span><span class="co">#&gt; (Intercept)  0.16490    0.03133   5.264 1.41e-07 ***</span></span>
+<span><span class="co">#&gt; x            0.60150    0.01472  40.849  &lt; 2e-16 ***</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Coefficients (dispersion model with log link; robust sandwich SEs):</span></span>
 <span><span class="co">#&gt;             Estimate Std. Error z value Pr(&gt;|z|)    </span></span>
-<span><span class="co">#&gt; (Intercept) -0.59168    0.11564  -5.117 3.11e-07 ***</span></span>
-<span><span class="co">#&gt; z            0.30994    0.09623   3.221  0.00128 ** </span></span>
+<span><span class="co">#&gt; (Intercept) -0.59188    0.11564  -5.118 3.09e-07 ***</span></span>
+<span><span class="co">#&gt; z            0.30963    0.09621   3.218  0.00129 ** </span></span>
 <span><span class="co">#&gt; ---</span></span>
 <span><span class="co">#&gt; Signif. codes:  0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; Working correlation: AR1 | alpha: 0.6584 </span></span>
-<span><span class="co">#&gt; QIC: -671.6 | QICu: -676.8 | Pseudo R-squared: 0.7344 </span></span>
-<span><span class="co">#&gt; Groups: 60 | Observations: 300 | Iterations: 10 </span></span>
+<span><span class="co">#&gt; Working correlation: AR1 | alpha: 0.6419 </span></span>
+<span><span class="co">#&gt; QIC: -671.7 | QICu: -676.8 | Pseudo R-squared: 0.7344 </span></span>
+<span><span class="co">#&gt; Groups: 60 | Observations: 300 | Iterations: 5 </span></span>
 <span><span class="co">#&gt; Convergence: 0 - Converged: parameter and correlation tolerances satisfied.</span></span></code></pre></div>
 <p>Comparing robust and naive standard errors under working independence
 shows why cluster-robust inference matters when correlation is
@@ -436,10 +530,10 @@ ignored:</p>
 <span>  robust_AR1 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/diag.html" class="external-link">diag</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov</a></span><span class="op">(</span><span class="va">fit_ar1</span>, type <span class="op">=</span> <span class="st">"robust"</span><span class="op">)</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
 <span><span class="co">#&gt;                   robust_Ind  naive_Ind robust_AR1</span></span>
-<span><span class="co">#&gt; (Intercept)       0.03210543 0.01912209 0.03144089</span></span>
-<span><span class="co">#&gt; x                 0.01660788 0.01930141 0.01478802</span></span>
-<span><span class="co">#&gt; (phi)_(Intercept) 0.11594250 0.08181684 0.11563995</span></span>
-<span><span class="co">#&gt; (phi)_z           0.09597730 0.08378425 0.09623442</span></span></code></pre></div>
+<span><span class="co">#&gt; (Intercept)       0.03210543 0.01912209 0.03132625</span></span>
+<span><span class="co">#&gt; x                 0.01660788 0.01930141 0.01472482</span></span>
+<span><span class="co">#&gt; (phi)_(Intercept) 0.11594250 0.08181684 0.11564309</span></span>
+<span><span class="co">#&gt; (phi)_z           0.09597730 0.08378425 0.09620774</span></span></code></pre></div>
 <p>When visits occur at irregular time gaps, pass the continuous
 timestamp column to <code>time</code> with
 <code>corr = "CAR1"</code>:</p>
@@ -451,8 +545,14 @@ timestamp column to <code>time</code> with
 <span><span class="co">#&gt; alpha_CAR1        QIC </span></span>
 <span><span class="co">#&gt;       0.77    -671.58</span></span></code></pre></div>
 <p><code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> produces up to five diagnostic panels, including
-panel 5 comparing empirical lag autocorrelations of standardized score
-residuals against the fitted working correlation curve:</p>
+panel 5 comparing the mean products of the standardized score residuals
+by lag (by time gap for <code>"CAR1"</code>) with the fitted working
+correlation. Dashed marks are
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>±</mi><mn>1.96</mn><mi>/</mi><msqrt><msub><mi>n</mi><mi>k</mi></msub></msqrt></mrow><annotation encoding="application/x-tex">\pm 1.96/\sqrt{n_k}</annotation></semantics></math>,
+where
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>n</mi><mi>k</mi></msub><annotation encoding="application/x-tex">n_k</annotation></semantics></math>
+is the number of pairs at lag
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>k</mi><annotation encoding="application/x-tex">k</annotation></semantics></math>:</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">fit_ar1</span>, which <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">2</span>, <span class="fl">3</span>, <span class="fl">5</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
 <p><img src="gee-and-zois_files/figure-html/gee-plot-1.png" class="r-plt" alt="" width="100%" style="display: block; margin: auto;"></p>
@@ -468,7 +568,7 @@ residuals against the fitted working correlation curve:</p>
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">[</mo><mn>0</mn><mo>,</mo><mn>1</mn><mo stretchy="false" form="postfix">]</mo></mrow><annotation encoding="application/x-tex">[0, 1]</annotation></semantics></math>
 and include exact zeros and/or exact ones, an interior simplex density
 cannot assign positive probability to the endpoints. Following the
-mixture construction of Ospina and Ferrari (2012) paired with the
+mixture construction of Ospina and Ferrari (2010, 2012) paired with the
 simplex distribution (Barndorff-Nielsen and Jorgensen, 1991),
 <code><a href="../reference/fastsimplexzois.html">fastsimplexzois()</a></code> defines a three-component mixture with
 point masses
@@ -531,13 +631,15 @@ are variation-independent, the joint log-likelihood factorizes exactly:
 \ell(\beta, \gamma, \alpha_0, \alpha_1)
   = \ell_{\mathrm{interior}}(\beta, \gamma)
   + \ell_{\mathrm{boundary}}(\alpha_0, \alpha_1).
-</annotation></semantics></math> As a consequence, the joint maximum
-likelihood estimator equals the exact combination of the interior
-simplex fit (<code><a href="../reference/fastsimplexreg.html">fastsimplexreg.fit()</a></code>, supporting
-<code>"ML"</code> and Cox–Reid <code>"REML"</code>, all mean and
-dispersion links, weights, and offsets) and the damped Newton–Raphson
-boundary fit in C++, the joint log-likelihood is their exact sum, and
-the joint covariance matrix is block diagonal.</p>
+</annotation></semantics></math> As a consequence, with
+<code>type = "ML"</code> the joint maximum likelihood estimator is the
+combination of the interior simplex fit
+(<code><a href="../reference/fastsimplexreg.html">fastsimplexreg.fit()</a></code>, supporting all mean and dispersion
+links, weights, and offsets) and the damped Newton–Raphson boundary fit
+in C++, the joint log-likelihood is their exact sum, and the joint
+covariance matrix is block diagonal. With <code>type = "REML"</code>,
+the interior dispersion is estimated by Cox–Reid REML and the reported
+log-likelihood is evaluated at those estimates.</p>
 <p>For diagnostics across mixed discrete-continuous responses,
 <code>residuals(fit, type = "quantile")</code> computes randomized
 quantile residuals (Dunn and Smyth, 1996):
@@ -605,12 +707,12 @@ cleanly:</p>
 <span><span class="co">#&gt; (Intercept) -0.46727    0.08476  -5.513 3.53e-08 ***</span></span>
 <span><span class="co">#&gt; z            0.40430    0.08295   4.874 1.09e-06 ***</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; Coefficients (zero-inflation model with logit link):</span></span>
+<span><span class="co">#&gt; Coefficients (zero-inflation model, log(pi0/pi_int), baseline-category logit):</span></span>
 <span><span class="co">#&gt;             Estimate Std. Error z value Pr(&gt;|z|)    </span></span>
 <span><span class="co">#&gt; (Intercept)  -1.8832     0.1798 -10.475  &lt; 2e-16 ***</span></span>
 <span><span class="co">#&gt; x            -0.8521     0.1700  -5.014 5.34e-07 ***</span></span>
 <span><span class="co">#&gt; </span></span>
-<span><span class="co">#&gt; Coefficients (one-inflation model with logit link):</span></span>
+<span><span class="co">#&gt; Coefficients (one-inflation model, log(pi1/pi_int), baseline-category logit):</span></span>
 <span><span class="co">#&gt;             Estimate Std. Error z value Pr(&gt;|z|)    </span></span>
 <span><span class="co">#&gt; (Intercept)  -1.8505     0.1774 -10.429  &lt; 2e-16 ***</span></span>
 <span><span class="co">#&gt; x             0.8374     0.1651   5.073 3.92e-07 ***</span></span>
@@ -641,17 +743,19 @@ value together with every submodel component on new data, and
 <span><span class="co">#&gt; observed 0.145 0.1525 0.5210225</span></span>
 <span><span class="co">#&gt; sim_1    0.130 0.1375 0.5299734</span></span></code></pre></div>
 <p><code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> draws up to five diagnostic panels,
-distinguishing boundary and interior observations and adding a boundary
-calibration panel (panel 5) that compares observed and predicted
-proportions of <code>y = 0</code>, <code>0 &lt; y &lt; 1</code>, and
-<code>y = 1</code>. Pass <code>seed</code> for reproducible randomized
-quantile residuals:</p>
+distinguishing boundary and interior observations and adding a
+reliability plot (panel 5) that compares observed boundary frequencies
+with mean fitted probabilities, in bins of the fitted probability. Pass
+<code>seed</code> for reproducible randomized quantile residuals:</p>
 <div class="sourceCode" id="cb11"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu"><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot</a></span><span class="op">(</span><span class="va">zfit</span>, which <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1</span>, <span class="fl">2</span>, <span class="fl">4</span>, <span class="fl">5</span><span class="op">)</span>, seed <span class="op">=</span> <span class="fl">1L</span><span class="op">)</span></span></code></pre></div>
 <p><img src="gee-and-zois_files/figure-html/zois-plot-1.png" class="r-plt" alt="" width="100%" style="display: block; margin: auto;"></p>
-<p>When only one boundary is present (zeros only or ones only), a
-three-part formula automatically maps part 3 to the active boundary
-component:</p>
+<p>Part 3 of the formula always models
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mo stretchy="false" form="prefix">(</mo><mi>Y</mi><mo>=</mo><mn>0</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">P(Y = 0)</annotation></semantics></math>
+and part 4 always models
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>P</mi><mo stretchy="false" form="prefix">(</mo><mi>Y</mi><mo>=</mo><mn>1</mn><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">P(Y = 1)</annotation></semantics></math>.
+With zeros only, three parts are enough; with ones only, write
+<code>y ~ x | z | 1 | w</code>:</p>
 <div class="sourceCode" id="cb12"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">dat_zis</span> <span class="op">&lt;-</span> <span class="va">dat_z</span><span class="op">[</span><span class="va">dat_z</span><span class="op">$</span><span class="va">y</span> <span class="op">&lt;</span> <span class="fl">1</span>, <span class="op">]</span></span>
 <span><span class="va">zis_fit</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/fastsimplexzois.html">fastsimplexzois</a></span><span class="op">(</span><span class="va">y</span> <span class="op">~</span> <span class="va">x</span> <span class="op">|</span> <span class="va">z</span> <span class="op">|</span> <span class="va">x</span>, data <span class="op">=</span> <span class="va">dat_zis</span>, n_threads <span class="op">=</span> <span class="fl">1L</span><span class="op">)</span></span>
@@ -673,15 +777,15 @@ directly into tidy workflows:</p>
 <div class="sourceCode" id="cb13"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="fu">generics</span><span class="fu">::</span><span class="fu"><a href="https://generics.r-lib.org/reference/tidy.html" class="external-link">tidy</a></span><span class="op">(</span><span class="va">fit_ar1</span>, conf.int <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span>
 <span><span class="co">#&gt;    component        term   estimate  std.error statistic      p.value</span></span>
-<span><span class="co">#&gt; 1       mean (Intercept)  0.1656023 0.03144089  5.267100 1.385960e-07</span></span>
-<span><span class="co">#&gt; 2       mean           x  0.6011358 0.01478802 40.650194 0.000000e+00</span></span>
-<span><span class="co">#&gt; 3 dispersion (Intercept) -0.5916772 0.11563995 -5.116547 3.111800e-07</span></span>
-<span><span class="co">#&gt; 4 dispersion           z  0.3099393 0.09623442  3.220670 1.278915e-03</span></span>
+<span><span class="co">#&gt; 1       mean (Intercept)  0.1648984 0.03132625  5.263907 1.410261e-07</span></span>
+<span><span class="co">#&gt; 2       mean           x  0.6014978 0.01472482 40.849235 0.000000e+00</span></span>
+<span><span class="co">#&gt; 3 dispersion (Intercept) -0.5918811 0.11564309 -5.118171 3.085131e-07</span></span>
+<span><span class="co">#&gt; 4 dispersion           z  0.3096320 0.09620774  3.218369 1.289217e-03</span></span>
 <span><span class="co">#&gt;     conf.low  conf.high</span></span>
-<span><span class="co">#&gt; 1  0.1039793  0.2272253</span></span>
-<span><span class="co">#&gt; 2  0.5721518  0.6301198</span></span>
-<span><span class="co">#&gt; 3 -0.8183274 -0.3650271</span></span>
-<span><span class="co">#&gt; 4  0.1213233  0.4985553</span></span>
+<span><span class="co">#&gt; 1  0.1035001  0.2262968</span></span>
+<span><span class="co">#&gt; 2  0.5726377  0.6303580</span></span>
+<span><span class="co">#&gt; 3 -0.8185374 -0.3652248</span></span>
+<span><span class="co">#&gt; 4  0.1210683  0.4981957</span></span>
 <span><span class="fu">generics</span><span class="fu">::</span><span class="fu"><a href="https://generics.r-lib.org/reference/glance.html" class="external-link">glance</a></span><span class="op">(</span><span class="va">zfit</span><span class="op">)</span></span>
 <span><span class="co">#&gt;     logLik       AIC      BIC df.residual nobs n.zero n.interior n.one</span></span>
 <span><span class="co">#&gt; 1 13.08655 -10.17311 21.75861         392  400     58        281    61</span></span></code></pre></div>
@@ -698,6 +802,11 @@ models on the simplex. <em>Journal of Multivariate Analysis</em>,
 <p>Liang, K.-Y. and Zeger, S. L. (1986). Longitudinal data analysis
 using generalized linear models. <em>Biometrika</em>,
 <strong>73</strong>(1), 13–22. <a href="https://doi.org/10.1093/biomet/73.1.13" class="external-link uri">https://doi.org/10.1093/biomet/73.1.13</a></p>
+<p>Mancl, L. A. and DeRouen, T. A. (2001). A covariance estimator for
+GEE with improved small-sample properties. <em>Biometrics</em>,
+<strong>57</strong>(1), 126–134. <a href="https://doi.org/10.1111/j.0006-341X.2001.00126.x" class="external-link uri">https://doi.org/10.1111/j.0006-341X.2001.00126.x</a></p>
+<p>Ospina, R. and Ferrari, S. L. P. (2010). Inflated beta distributions.
+<em>Statistical Papers</em>, <strong>51</strong>(1), 111–126. <a href="https://doi.org/10.1007/s00362-008-0125-4" class="external-link uri">https://doi.org/10.1007/s00362-008-0125-4</a></p>
 <p>Ospina, R. and Ferrari, S. L. P. (2012). A general class of
 zero-or-one inflated beta regression models. <em>Computational
 Statistics &amp; Data Analysis</em>, <strong>56</strong>(6), 1609–1623.

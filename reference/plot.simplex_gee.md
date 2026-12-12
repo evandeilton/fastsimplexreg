@@ -3,10 +3,16 @@
 Produces diagnostic plots for a fitted `"simplex_gee"` object using
 ggplot2. Panels 1–4 match
 [`plot.simplex_fast()`](https://evandeilton.github.io/fastsimplexreg/reference/plot.simplex_fast.md)
-using marginal residuals; Panel 5 displays the empirical lag
-autocorrelation of standardized score residuals (`x$acf`) with \\\pm
-1.96/\sqrt{N}\\ reference bands and the fitted working correlation curve
-overlaid.
+using marginal residuals; Panel 5 displays the mean product of the
+standardized score residuals (`x$acf`, with the pair weights of
+[`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md))
+by lag with the fitted working correlation overlaid. Lags are visit
+positions for `"Ind"` and `"Exc"`, time units for `"AR1"`, and bins of
+time gaps for `"CAR1"`, whose working curve is
+\\\alpha^{\mathrm{gap}}\\. The dashed marks are \\\pm 1.96/\sqrt{n_k}\\,
+with \\n_k\\ the number of pairs at lag \\k\\ (the effective number
+\\(\sum w\_{jk})^2/\sum w\_{jk}^2\\ under prior weights); they ignore
+the dependence among pairs of the same cluster.
 
 ## Usage
 

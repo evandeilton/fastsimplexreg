@@ -8,7 +8,7 @@ ZOIS distribution.
 
 ``` r
 # S3 method for class 'simplex_zois'
-residuals(object, type = c("response", "quantile"), ...)
+residuals(object, type = c("quantile", "response"), seed = NULL, ...)
 ```
 
 ## Arguments
@@ -19,7 +19,12 @@ residuals(object, type = c("response", "quantile"), ...)
 
 - type:
 
-  Residual type: `"response"` (default) or `"quantile"`.
+  Residual type: `"quantile"` (default) or `"response"`.
+
+- seed:
+
+  Optional RNG seed for the randomization of quantile residuals at the
+  boundary observations, restoring `.Random.seed` on exit.
 
 - ...:
 
@@ -44,6 +49,11 @@ randomized on the point masses at \\0\\ and \\1\\:
 
 The quantile residual is then \\\Phi^{-1}(u_i)\\.
 
+Given the true parameters, quantile residuals of a correctly specified
+model are independent standard normal variables; evaluated at the
+estimates they are approximately so. They use the fitted law only, so
+prior weights do not enter them.
+
 ## References
 
 Dunn, P. K. and Smyth, G. K. (1996). Randomized quantile residuals.
@@ -65,10 +75,10 @@ y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
 u <- runif(n)
 dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
 fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+head(residuals(fit, seed = 1L))
+#>          1          2          3          4          5          6 
+#> -0.8537001  1.3873865  1.8856069 -0.6058488  0.2183749 -0.8107776 
 head(residuals(fit, type = "response"))
 #>           1           2           3           4           5           6 
 #> -0.04134212  0.54861674  0.44788003 -0.04161855  0.06326532 -0.12278224 
-head(residuals(fit, type = "quantile"))
-#>          1          2          3          4          5          6 
-#> -0.8537001  1.5528256  1.1481045 -0.6058488  0.2183749 -0.8107776 
 ```

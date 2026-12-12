@@ -41,8 +41,9 @@ random-effect variance-covariance summary (`varcorr`), quantile
 residuals, fit statistics (`logLik`, `AIC`, `BIC` and
 `pseudo.r.squared`, the squared correlation between \\g(y)\\ and the
 conditional linear predictor \\\hat\eta\_\mu\\ following Ferrari and
-Cribari-Neto, 2004), and optimizer diagnostics. The `print` method
-returns its argument invisibly.
+Cribari-Neto, 2004), the `estimation_type` and, for REML fits,
+`reml_logLik`, and optimizer diagnostics. The `print` method returns its
+argument invisibly.
 
 ## See also
 
@@ -66,23 +67,23 @@ summary(fit)
 #> 
 #> Quantile residuals:
 #>      Min       1Q   Median       3Q      Max 
-#> -2.41949 -0.62369 -0.03485  0.56483  2.59889 
+#> -2.41946 -0.62368 -0.03485  0.56483  2.59886 
 #> 
 #> Coefficients (mean model with logit link):
 #>             Estimate Std. Error z value Pr(>|z|)    
-#> (Intercept)  0.34110    0.12103   2.818  0.00483 ** 
+#> (Intercept)  0.34108    0.12103   2.818  0.00483 ** 
 #> x1          -0.57257    0.02609 -21.948  < 2e-16 ***
 #> 
 #> Coefficients (dispersion model with log link):
 #>             Estimate Std. Error z value Pr(>|z|)
-#> (Intercept)  0.11070    0.08457   1.309    0.191
+#> (Intercept)  0.11073    0.08458   1.309     0.19
 #> 
 #> Random effects:
 #> Random effects covariance (group: g)
 #>             Variance Std.Dev.
-#> (Intercept)   0.5618   0.7495
+#> (Intercept)   0.5617   0.7495
 #> 
 #> Log-likelihood: 269.9 | AIC: -531.7 | BIC: -516.7 
-#> Pseudo R-squared: 0.8358 | Observations: 320 | Groups: 40 | nAGQ: 7 | Iterations: 27 
-#> Convergence: 0 - Converged: objective stationary (line search reached its floor). 
+#> Pseudo R-squared: 0.8358 | Observations: 320 | Groups: 40 | nAGQ: 7 | Iterations: 17 
+#> Convergence: 0 - Converged: Newton decrement <= grad_tol (max |gradient| = 5.58e-09, Newton decrement = 8.66e-19). 
 ```

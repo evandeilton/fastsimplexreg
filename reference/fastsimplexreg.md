@@ -35,7 +35,6 @@ fastsimplexreg(
   n_threads = 1L,
   inference = TRUE,
   information = c("observed", "expected"),
-  hessian_rel_step = 1e-05,
   trace = FALSE,
   subset = NULL,
   na.action = stats::na.omit,
@@ -110,8 +109,9 @@ fastsimplexreg.fit(
 
 - grad_tol:
 
-  Numeric; absolute tolerance on the infinity norm of the gradient of
-  the negative log-likelihood.
+  Numeric; convergence tolerance on the Newton decrement \\g^\top H^{-1}
+  g\\ when the Hessian \\H\\ is positive definite, and on \\\max_j
+  \|g_j\|\\ otherwise (see Details).
 
 - n_threads:
 
@@ -130,20 +130,15 @@ fastsimplexreg.fit(
 
   Character; which information matrix to invert for the standard errors.
   `"observed"` (default) uses the exact analytic observed information
-  (negative Hessian of the log-likelihood). `"expected"` uses the exact
-  closed-form Fisher information, which for the simplex distribution is
-  block diagonal in \\(\beta, \gamma)\\ and positive definite by
-  construction.
-
-- hessian_rel_step:
-
-  Numeric; positive scalar retained for interface compatibility.
-  Observed information for fixed-effects models is evaluated
-  analytically.
+  (negative Hessian of the log-likelihood), as recommended by Efron and
+  Hinkley (1978). `"expected"` uses the exact closed-form Fisher
+  information, which for the simplex distribution is block diagonal in
+  \\(\beta, \gamma)\\ and positive definite by construction.
 
 - trace:
 
-  Logical; if `TRUE`, prints optimizer progress.
+  Logical; if `TRUE`, prints optimizer progress. The gradient shown
+  refers to covariates scaled to unit root mean square.
 
 - subset:
 
@@ -177,9 +172,8 @@ fastsimplexreg.fit(
   Optional control list created by
   [`fastsimplexreg.control()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.control.md).
   When supplied, its entries supply defaults for `maxit`, `rel_tol`,
-  `grad_tol`, `n_threads`, `inference`, `information`,
-  `hessian_rel_step` and `trace` unless overridden by explicit arguments
-  in the call.
+  `grad_tol`, `n_threads`, `inference`, `information` and `trace` unless
+  overridden by explicit arguments in the call.
 
 - link.phi:
 
@@ -189,9 +183,9 @@ fastsimplexreg.fit(
 - type:
 
   Character string selecting the estimation criterion: `"ML"` (default,
-  maximum likelihood) or `"REML"` (restricted maximum likelihood,
-  adjusting dispersion estimation for the degrees of freedom used by the
-  mean submodel).
+  maximum likelihood) or `"REML"` (Cox–Reid restricted maximum
+  likelihood for the dispersion coefficients, based on the observed
+  information of the mean coefficients; see Details).
 
 - weights:
 
@@ -201,7 +195,9 @@ fastsimplexreg.fit(
   [`stats::lm()`](https://rdrr.io/r/stats/lm.html) and
   [`stats::glm()`](https://rdrr.io/r/stats/glm.html)) and aligned with
   `subset` and `na.action`. In `fastsimplexreg.fit()`, a numeric vector
-  of length `length(y)`.
+  of length `length(y)`. A coefficient that cannot be estimated from the
+  observations with positive weight is `NA`, as in
+  [`stats::glm()`](https://rdrr.io/r/stats/glm.html).
 
 - X:
 
@@ -229,14 +225,103 @@ for aliased columns), `aliased`, `standard_errors`, `vcov`, `hessian`,
 `residuals` (response residuals), `pseudo.r.squared` (squared
 correlation between \\g(y)\\ and \\\hat\eta\_\mu\\, following Ferrari
 and Cribari-Neto, 2004; `0` for intercept-only fits), `logLik`, `AIC`,
-`BIC`, `nobs`, `df.residual`, `convergence`, `message`, `iterations`,
+`BIC`, `estimation_type` (`"ML"` or `"REML"`), `reml_logLik` (for
+`type = "REML"`, the restricted log-likelihood \\\ell_R(\hat\gamma)\\ at
+the estimate, in the units of the data; `NULL` otherwise), `nobs`
+(number of observations with positive weight, also used by `df.residual`
+and `BIC`), `df.residual`, `convergence`, `message`, `iterations`,
 `gradient` and the stored `terms`/`design` metadata used for prediction.
 Inference diagnostics are also stored: `vcov_rank`, `vcov_pseudo`,
 `vcov_eigenvalues`, `vcov_condition` and `n_saturated`. Standard errors
-of unidentified parameters are `NA`, never `0`.
+of unidentified parameters are `NA`, never `0`. For `type = "REML"`,
+`logLik`, `AIC` and `BIC` are computed from the log-likelihood evaluated
+at the REML estimates, not from the maximized log-likelihood.
 
 For `fastsimplexreg.fit()`, a plain list containing the estimation and
 inference components without formula/model-frame metadata.
+
+## Details
+
+With prior weights \\w_i\\, the log-likelihood is \\\ell(\beta, \gamma)
+= \sum_i w_i \\-\frac{1}{2}\log(2\pi\phi_i) - \frac{3}{2}\log\[y_i(1 -
+y_i)\] - d(y_i; \mu_i)/(2\phi_i)\\\\, with unit deviance \\d(y; \mu) =
+(y - \mu)^2 / \\y(1 - y)\mu^2(1 - \mu)^2\\\\.
+
+**REML.** With `type = "REML"`, the dispersion coefficients maximize the
+Cox–Reid (1987) adjusted profile log-likelihood \$\$\ell_R(\gamma) =
+\ell(\hat\beta\_\gamma, \gamma) - \frac{1}{2} \log\det
+J\_{\beta\beta}(\hat\beta\_\gamma, \gamma),\$\$ where
+\\\hat\beta\_\gamma\\ is the maximum likelihood estimate of \\\beta\\
+for fixed \\\gamma\\ and \$\$J\_{\beta\beta} = -\frac{\partial^2
+\ell}{\partial\beta\\ \partial\beta^\top} = X^\top \mathrm{diag}\\w_i
+c_i / \phi_i\\ X, \qquad c_i = \frac{1}{2} \frac{\partial^2 d(y_i;
+\mu_i)}{\partial \eta_i^2} = \frac{1}{2}\\d\_{\mu\mu}(\mu_i')^2 + d\_\mu
+\mu_i''\\,\$\$ is the observed information of the mean coefficients
+(\\\mu_i'\\ and \\\mu_i''\\ are derivatives of the inverse mean link).
+The mean and dispersion parameters are orthogonal, so the adjustment
+accounts for the \\p\\ estimable mean coefficients. The reported mean
+coefficients are \\\hat\beta\_{\hat\gamma}\\. \\\ell_R\\ is maximized by
+BFGS on its analytic gradient, which includes the dependence of
+\\\hat\beta\_\gamma\\ on \\\gamma\\. \\\ell_R\\ is defined only where
+\\J\_{\beta\beta}\\ is positive definite, and it can be unbounded above
+near dispersion values where \\J\_{\beta\beta}\\ becomes singular, so
+the reported estimate is an interior local maximum of \\\ell_R\\. Trial
+points where \\J\_{\beta\beta}\\ is not positive definite are rejected
+by the line search. Unless `start` is supplied, the optimizer starts
+from the maximum likelihood estimates and, if that run does not
+converge, restarts from the default starting values and then from the
+maximum likelihood fit with constant dispersion; when no run reaches a
+stationary point, the fit is returned with `convergence = 2`. With at
+most 200 observations of positive weight, the first two runs are always
+made and the stationary point with the larger \\\ell_R\\ is returned.
+Other local maxima can exist; supply `start` to check for them.
+
+**Units of the covariates.** The optimizer works with the columns of
+both design matrices divided by their root mean squares, and all results
+are returned in the original units. Multiplying a covariate by \\s\\
+divides its coefficient and standard error by \\s\\ and leaves the
+fitted values and the log-likelihood unchanged. The restricted
+log-likelihood \\\ell_R\\ contains \\\log\det J\_{\beta\beta}\\ in the
+units of the data, so it decreases by \\\log s\\ when the covariate is
+in the mean submodel.
+
+**Convergence.** At the returned estimate, with gradient \\g\\ and
+Hessian \\H\\ of the minimized objective (the negative log-likelihood
+or, for the REML dispersion coefficients, \\-\ell_R\\),
+`convergence = 0` means that the Newton decrement \\g^\top H^{-1} g
+\le\\ `grad_tol` when \\H\\ is positive definite, and that \\\max_j
+\|g_j\| \le\\ `grad_tol`, with the columns of the designs scaled to unit
+root mean square, when it is not. The Newton decrement does not depend
+on the units of the covariates; it is proportional to the weights, as
+the information is. To first order, \\\|\hat\theta_j - \theta^\*\_j\|
+\le (g^\top H^{-1} g)^{1/2}\\\mathrm{SE}(\hat\theta_j)\\, with the
+standard error from \\H^{-1}\\, so with a positive definite \\H\\ the
+default bounds the error by \\10^{-3}\\ standard errors. Weights with a
+very small sum give large standard errors and therefore a loose bound.
+`convergence = 1` means that `maxit` iterations were used without
+meeting this condition, and `convergence = 2` that the optimizer stopped
+at a point that does not meet it; `message` states the final \\\max_j
+\|g_j\|\\ in the original units and the Newton decrement.
+
+With the `sqrt` and `identity` dispersion links, the likelihood is
+unbounded when the dispersion linear predictor of an observation fitted
+almost exactly can approach zero, and then no maximum likelihood
+estimate exists. A fitted dispersion that collapses toward zero produces
+a warning; with these two links it is also reported as
+`convergence = 2`.
+
+With constant dispersion (intercept-only dispersion submodel without a
+dispersion offset), \\J\_{\beta\beta} \propto 1/\phi\\ and \\\hat\beta\\
+does not depend on \\\phi\\, so the REML estimate has the closed form
+\$\$\hat\phi\_{\mathrm{REML}} = \frac{\sum_i w_i\\ d(y_i;
+\hat\mu_i)}{\sum_i w_i - p},\$\$ with \\\hat\mu_i\\ the maximum
+likelihood fitted means. For REML fits, standard errors come from the
+information matrix of \\\ell\\ (observed or expected, as set by
+`information`) evaluated at the REML estimates, and `logLik`, `AIC` and
+`BIC` use \\\ell\\ evaluated at the REML estimates, which is not a
+maximized log-likelihood. [`AIC()`](https://rdrr.io/r/stats/AIC.html),
+[`BIC()`](https://rdrr.io/r/stats/AIC.html) and `glance()` warn for REML
+fits; compare models by AIC or BIC with `type = "ML"` fits.
 
 ## References
 
@@ -311,8 +396,8 @@ summary(fit)
 #> Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
 #> 
 #> Log-likelihood: 778.1 | AIC: -1546 | BIC: -1525 
-#> Deviance: 227.8 | Pseudo R-squared: 0.8816 | Observations: 500 | Iterations: 8 
-#> Convergence: 0 - Converged: relative objective tolerance satisfied. 
+#> Deviance: 227.8 | Pseudo R-squared: 0.8816 | Observations: 500 | Iterations: 9 
+#> Convergence: 0 - Converged: Newton decrement <= grad_tol (max |gradient| = 5.01e-05, Newton decrement = 5.72e-13). 
 coef(fit)
 #>       (Intercept)                x1                x2 (phi)_(Intercept) 
 #>        -0.4022961         0.7988451        -0.5028659        -1.0634889 
@@ -372,5 +457,5 @@ if (requireNamespace("betareg", quietly = TRUE)) {
 #> 
 #> Log-likelihood: 68.01 | AIC:  -126 | BIC: -117.1 
 #> Deviance:  1538 | Pseudo R-squared: 0.5383 | Observations: 44 | Iterations: 9 
-#> Convergence: 0 - Converged: gradient tolerance satisfied. 
+#> Convergence: 0 - Converged: Newton decrement <= grad_tol (max |gradient| = 9.59e-07, Newton decrement = 7.04e-15). 
 ```

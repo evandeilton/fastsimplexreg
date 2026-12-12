@@ -2,7 +2,9 @@
 
 Compactly prints a fitted `"simplex_zois"` object: model type, formula,
 links, boundary observation counts, joint log-likelihood, AIC, BIC,
-convergence status, and component coefficient vectors.
+convergence status, and component coefficient vectors. The boundary
+coefficients are on the scale \\\log(\pi_0/\pi\_{int})\\ or
+\\\log(\pi_1/\pi\_{int})\\, with \\\pi\_{int} = 1 - \pi_0 - \pi_1\\.
 
 ## Usage
 
@@ -61,11 +63,11 @@ print(fit)
 #> (Intercept) 
 #>     -0.4386 
 #> 
-#> Zero-inflation coefficients [logit link]:
+#> Zero-inflation coefficients [log(pi0/pi_int), baseline-category logit]:
 #> (Intercept) 
 #>      -1.564 
 #> 
-#> One-inflation coefficients [logit link]:
+#> One-inflation coefficients [log(pi1/pi_int), baseline-category logit]:
 #> (Intercept) 
 #>     -1.6818 
 ```

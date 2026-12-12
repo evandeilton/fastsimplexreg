@@ -17,16 +17,24 @@ Returns Wald confidence intervals over the full parameter
 vector.
 
 logLik
-Returns the joint maximized log-likelihood (interior plus
-boundary) as a &quot;logLik&quot; object with df and nobs attributes.
+Returns the joint log-likelihood (interior plus boundary)
+at the estimates as a &quot;logLik&quot; object with df and nobs attributes.
+For type = &quot;REML&quot; it is evaluated at the REML estimates of the
+interior submodel and is not the maximized log-likelihood.
 
-nobs, extractAIC
-Return the total observation count and
-c(edf, AIC) with penalty k (default 2).
+nobs
+Returns the number of observations with positive prior
+weight.
+
+AIC, BIC, extractAIC
+Information criteria computed from
+logLik; extractAIC returns c(edf, AIC). For REML fits they use the
+log-likelihood at the REML estimates, which is not maximized, and a
+warning asks to compare models with type = &quot;ML&quot; fits.
 
 anova
 Compares two or more nested &quot;simplex_zois&quot; fits via
-likelihood-ratio tests.
+likelihood-ratio tests. All fits must use type = &quot;ML&quot;.
 
 fitted
 Returns overall expected values (type = &quot;response&quot;,
@@ -58,16 +66,24 @@ Returns Wald confidence intervals over the full parameter
 vector.
 
 logLik
-Returns the joint maximized log-likelihood (interior plus
-boundary) as a &quot;logLik&quot; object with df and nobs attributes.
+Returns the joint log-likelihood (interior plus boundary)
+at the estimates as a &quot;logLik&quot; object with df and nobs attributes.
+For type = &quot;REML&quot; it is evaluated at the REML estimates of the
+interior submodel and is not the maximized log-likelihood.
 
-nobs, extractAIC
-Return the total observation count and
-c(edf, AIC) with penalty k (default 2).
+nobs
+Returns the number of observations with positive prior
+weight.
+
+AIC, BIC, extractAIC
+Information criteria computed from
+logLik; extractAIC returns c(edf, AIC). For REML fits they use the
+log-likelihood at the REML estimates, which is not maximized, and a
+warning asks to compare models with type = &quot;ML&quot; fits.
 
 anova
 Compares two or more nested &quot;simplex_zois&quot; fits via
-likelihood-ratio tests.
+likelihood-ratio tests. All fits must use type = &quot;ML&quot;.
 
 fitted
 Returns overall expected values (type = &quot;response&quot;,
@@ -89,7 +105,7 @@ model-description, prior-weights, and refitting methods.
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -145,16 +161,24 @@ estimable parameters for <code>"all"</code> (default), <code>"mean"</code>, <cod
 vector.</p></dd>
 
 <dt><code>logLik</code></dt>
-<dd><p>Returns the joint maximized log-likelihood (interior plus
-boundary) as a <code>"logLik"</code> object with <code>df</code> and <code>nobs</code> attributes.</p></dd>
+<dd><p>Returns the joint log-likelihood (interior plus boundary)
+at the estimates as a <code>"logLik"</code> object with <code>df</code> and <code>nobs</code> attributes.
+For <code>type = "REML"</code> it is evaluated at the REML estimates of the
+interior submodel and is not the maximized log-likelihood.</p></dd>
 
-<dt><code>nobs</code>, <code>extractAIC</code></dt>
-<dd><p>Return the total observation count and
-<code>c(edf, AIC)</code> with penalty <code>k</code> (default <code>2</code>).</p></dd>
+<dt><code>nobs</code></dt>
+<dd><p>Returns the number of observations with positive prior
+weight.</p></dd>
+
+<dt><code>AIC</code>, <code>BIC</code>, <code>extractAIC</code></dt>
+<dd><p>Information criteria computed from
+<code>logLik</code>; <code>extractAIC</code> returns <code>c(edf, AIC)</code>. For REML fits they use the
+log-likelihood at the REML estimates, which is not maximized, and a
+warning asks to compare models with <code>type = "ML"</code> fits.</p></dd>
 
 <dt><code>anova</code></dt>
 <dd><p>Compares two or more nested <code>"simplex_zois"</code> fits via
-likelihood-ratio tests.</p></dd>
+likelihood-ratio tests. All fits must use <code>type = "ML"</code>.</p></dd>
 
 <dt><code>fitted</code></dt>
 <dd><p>Returns overall expected values (<code>type = "response"</code>,
@@ -185,6 +209,12 @@ model-description, prior-weights, and refitting methods.</p></dd>
 <span></span>
 <span><span class="co"># S3 method for class 'simplex_zois'</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/stats/nobs.html" class="external-link">nobs</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'simplex_zois'</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/AIC.html" class="external-link">AIC</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span>, k <span class="op">=</span> <span class="fl">2</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'simplex_zois'</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/AIC.html" class="external-link">BIC</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'simplex_zois'</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/stats/extractAIC.html" class="external-link">extractAIC</a></span><span class="op">(</span><span class="va">fit</span>, scale <span class="op">=</span> <span class="fl">0</span>, k <span class="op">=</span> <span class="fl">2</span>, <span class="va">...</span><span class="op">)</span></span>
@@ -239,13 +269,14 @@ parameter names. Defaults to all parameters.</p></dd>
 <dd><p>For <code>confint</code>, the confidence level (default <code>0.95</code>).</p></dd>
 
 
+<dt id="arg-k">k<a class="anchor" aria-label="anchor" href="#arg-k"></a></dt>
+<dd><p>For <code>AIC</code> and <code>extractAIC</code>, numeric penalty per parameter (default
+<code>2</code>).</p></dd>
+
+
 <dt id="arg-scale">scale<a class="anchor" aria-label="anchor" href="#arg-scale"></a></dt>
 <dd><p>For <code>extractAIC</code>, unused scale parameter retained for generic
 compatibility.</p></dd>
-
-
-<dt id="arg-k">k<a class="anchor" aria-label="anchor" href="#arg-k"></a></dt>
-<dd><p>For <code>extractAIC</code>, numeric penalty per parameter (default <code>2</code>).</p></dd>
 
 
 <dt id="arg-test">test<a class="anchor" aria-label="anchor" href="#arg-test"></a></dt>
@@ -272,7 +303,8 @@ updated call, otherwise returns the call unevaluated.</p></dd>
     <p><code>coef</code>, <code>fitted</code>, and <code>weights</code> return numeric vectors (or <code>NULL</code>
 when a boundary component or weights are absent); <code>vcov</code> and <code>confint</code>
 return matrices (or <code>NULL</code> for an absent boundary component); <code>logLik</code>
-returns a <code>"logLik"</code> object; <code>nobs</code> returns an integer; <code>extractAIC</code>
+returns a <code>"logLik"</code> object; <code>nobs</code> returns an integer; <code>AIC</code> and <code>BIC</code>
+return a single number (or a data frame for several fits); <code>extractAIC</code>
 returns a length-2 numeric vector; <code>anova</code> returns an <code>"anova"</code> data
 frame; <code>formula</code>, <code>terms</code>, and <code>model.frame</code> return the corresponding
 model objects; <code>update</code> returns a refitted <code>"simplex_zois"</code> object or

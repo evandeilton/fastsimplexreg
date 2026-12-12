@@ -13,7 +13,7 @@ type."><meta property="og:image" content="https://evandeilton.github.io/fastsimp
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -65,6 +65,7 @@ fitting data or <code>newdata</code>. Reuses stored <code>terms</code> (includin
 <span>  <span class="va">object</span>,</span>
 <span>  newdata <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  type <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"response"</span>, <span class="st">"mean"</span>, <span class="st">"dispersion"</span>, <span class="st">"zero"</span>, <span class="st">"one"</span>, <span class="st">"all"</span><span class="op">)</span>,</span>
+<span>  se.fit <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  <span class="va">...</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
@@ -91,13 +92,35 @@ dispersion \(\hat\phi\)), <code>"zero"</code> (\(\hat\pi_0 = P(Y = 0)\)), <code>
 <code>response</code>, <code>mu</code>, <code>phi</code>, <code>pi0</code>, and <code>pi1</code>).</p></dd>
 
 
+<dt id="arg-se-fit">se.fit<a class="anchor" aria-label="anchor" href="#arg-se-fit"></a></dt>
+<dd><p>Logical; if <code>TRUE</code>, also returns delta-method standard errors.
+Available for every <code>type</code> except <code>"all"</code>, and needs a fit with
+<code>inference = TRUE</code> (and, for <code>newdata = NULL</code>, <code>model = TRUE</code> or
+<code>x = TRUE</code>).</p></dd>
+
+
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
 <dd><p>Additional arguments, currently ignored.</p></dd>
 
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A numeric vector or a <code>data.frame</code> (when <code>type = "all"</code>).</p>
+    <p>With <code>se.fit = FALSE</code>, a numeric vector or a <code>data.frame</code> (when
+<code>type = "all"</code>). With <code>se.fit = TRUE</code>, a list with components <code>fit</code> and
+<code>se.fit</code>.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
+    <p>The standard errors are \(\sqrt{\nabla^\top V \nabla}\), with \(V\)
+the block-diagonal covariance matrix of the estimates and \(\nabla\) the
+gradient of the prediction. For the expected value
+\(E = \pi_1 + \pi_{int}\mu\), \(\pi_{int} = 1 - \pi_0 - \pi_1\),
+$$\frac{\partial E}{\partial\beta} = \pi_{int}\,\mu'(\eta_\mu)\,x,
+  \quad \frac{\partial E}{\partial\gamma} = 0,
+  \quad \frac{\partial E}{\partial\alpha_0} = -\pi_0 E\, w_0,
+  \quad \frac{\partial E}{\partial\alpha_1} = \pi_1(1 - E)\, w_1,$$
+where \(x\), \(w_0\) and \(w_1\) are the covariate vectors of the mean,
+zero and one submodels.</p>
     </div>
     <div class="section level2">
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
@@ -121,9 +144,16 @@ dispersion \(\hat\phi\)), <code>"zero"</code> (\(\hat\pi_0 = P(Y = 0)\)), <code>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 4 0.5803297 0.6237159 0.6449288 0.15 0.1333333</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 5 0.5564825 0.5904408 0.6449288 0.15 0.1333333</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 6 0.5013714 0.5135415 0.6449288 0.15 0.1333333</span>
-<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">fit</span>, newdata <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>x1 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">1</span>, <span class="fl">0</span>, <span class="fl">1</span><span class="op">)</span><span class="op">)</span>, type <span class="op">=</span> <span class="st">"response"</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict</a></span><span class="op">(</span><span class="va">fit</span>, newdata <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>x1 <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="op">-</span><span class="fl">1</span>, <span class="fl">0</span>, <span class="fl">1</span><span class="op">)</span><span class="op">)</span>, type <span class="op">=</span> <span class="st">"response"</span>,</span></span>
+<span class="r-in"><span>        se.fit <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> $fit</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>         1         2         3 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 0.4053278 0.5129572 0.6168648 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> $se.fit</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>          1          2          3 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 0.02640719 0.02538201 0.02676030 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-in"><span></span></span>
 </code></pre></div>
     </div>

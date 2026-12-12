@@ -111,8 +111,9 @@ augment(
 - data:
 
   Optional `data.frame` used as the base table in `augment()` when
-  `newdata` is `NULL`. Defaults to `model.frame(x)`. Its row count must
-  match either `nobs(x)` or the `na.exclude`-padded length.
+  `newdata` is `NULL`. Defaults to `model.frame(x)`. It must have one
+  row per fitted observation, including those with zero weight (which
+  `nobs(x)` does not count), or the `na.exclude`-padded length.
 
 - newdata:
 

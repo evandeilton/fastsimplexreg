@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -45,11 +45,67 @@
     </div>
 
     <div class="section level2">
+<h2 class="pkg-version" data-toc-text="development version" id="fastsimplexreg-development-version">fastsimplexreg (development version)<a class="anchor" aria-label="anchor" href="#fastsimplexreg-development-version"></a></h2>
+<div class="section level3">
+<h3 id="breaking-changes-development-version">Breaking changes<a class="anchor" aria-label="anchor" href="#breaking-changes-development-version"></a></h3>
+<ul><li>
+<code><a href="../reference/fastsimplexzois.html">fastsimplexzois()</a></code>: formula part 3 always models <code>P(Y = 0)</code> and part 4 always models <code>P(Y = 1)</code>. For data with ones only, write <code>y ~ x | z | 1 | w</code>.</li>
+<li>
+<code><a href="https://rdrr.io/r/stats/residuals.html" class="external-link">residuals()</a></code> for zero/one-inflated fits defaults to <code>"quantile"</code> and gains a <code>seed</code> argument.</li>
+<li>
+<code><a href="../reference/fastsimplexreg.html">fastsimplexreg()</a></code> drops the argument <code>hessian_rel_step</code>, which had no effect. It stays in <code><a href="../reference/fastsimplexreg.control.html">fastsimplexreg.control()</a></code> for mixed models.</li>
+<li>
+<code>fastsimplexgee(corr = "AR1")</code> takes lags from <code>time</code>, which must be integer-valued. Tied times within a cluster are an error for <code>"AR1"</code> and <code>"CAR1"</code>.</li>
+<li>More than 200 quadrature points (<code>nAGQ</code> or <code>nGH</code>) is an error.</li>
+<li>An aliased random-effects design in <code><a href="../reference/fastsimplexregmixed.html">fastsimplexregmixed()</a></code> is an error that names the columns.</li>
+</ul></div>
+<div class="section level3">
+<h3 id="new-features-development-version">New features<a class="anchor" aria-label="anchor" href="#new-features-development-version"></a></h3>
+<ul><li>
+<code>fastsimplexregmixed(type = "REML")</code> estimates the dispersion coefficients and variance components from the marginal likelihood with the mean coefficients integrated out by the Laplace approximation. <code><a href="https://rdrr.io/r/base/print.html" class="external-link">print()</a></code>, <code><a href="https://rdrr.io/r/base/summary.html" class="external-link">summary()</a></code>, <code><a href="https://rdrr.io/r/stats/anova.html" class="external-link">anova()</a></code> and <code><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint()</a></code> support these fits; <code>reml_laplace_rise</code> reports the accuracy of the Laplace step.</li>
+<li>
+<code><a href="https://rdrr.io/r/stats/predict.html" class="external-link">predict()</a></code> for zero/one-inflated fits gains <code>se.fit</code> (delta method).</li>
+</ul></div>
+<div class="section level3">
+<h3 id="estimates-that-change-development-version">Estimates that change<a class="anchor" aria-label="anchor" href="#estimates-that-change-development-version"></a></h3>
+<ul><li>REML for fixed-effects and zero/one-inflated fits uses the observed information of the mean coefficients, as in Cox and Reid (1987). The expected information left most of the dispersion bias uncorrected when the dispersion is large. With constant dispersion the estimate is <code>sum(w * d) / (sum(w) - p)</code>, with <code>d</code> the unit deviances.</li>
+<li>
+<code><a href="../reference/fastsimplexregmixed.html">fastsimplexregmixed()</a></code> uses the exact gradient of the adaptive Gauss-Hermite log-likelihood, so every <code>nAGQ</code> returns the maximizer of the reported value. <code>nAGQ = 1</code> gives the Laplace estimate; it used to give the joint mode of the fixed and random effects. Differences are negligible for <code>nAGQ &gt;= 11</code>.</li>
+<li>Gauss-Hermite weights are accurate for up to 200 points. They lost accuracy from about 60 points, which gave wrong mixed-model log-likelihoods.</li>
+<li>Mixed fits no longer stop at a zero variance component when the log-likelihood rises from zero variance, or when a better positive value is found.</li>
+<li>Mixed models integrate over standardized random effects, so the likelihood is accurate at zero variances and correlations of one. With two or more random effects and few quadrature points the log-likelihood can change slightly.</li>
+<li>When the conditional density of a cluster has several modes, the mixed model uses the highest one found and reports the count in <code>n_multimodal</code>.</li>
+<li>
+<code><a href="../reference/fastsimplexgee.html">fastsimplexgee()</a></code> estimates a constant dispersion by <code>sum(d) / (N - p)</code>, and <code>alpha</code> from equation (5) of Song, Qiu and Tan (2004) for every structure, using all within-cluster pairs. The largest changes are for <code>"AR1"</code>, which used lag-1 pairs only. <code>alpha</code> does not depend on the scale of the weights, and <code>"CAR1"</code> fits do not depend on the unit of <code>time</code> (<code>log_alpha</code> gives the decay parameter).</li>
+<li>Observations with zero weight no longer count in <code><a href="https://rdrr.io/r/stats/nobs.html" class="external-link">nobs()</a></code>, <code><a href="https://rdrr.io/r/stats/df.residual.html" class="external-link">df.residual()</a></code> and <code><a href="https://rdrr.io/r/stats/AIC.html" class="external-link">BIC()</a></code>.</li>
+<li>Pearson, deviance and standardized residuals include the square root of the prior weights, which also corrects <code><a href="https://rdrr.io/r/stats/influence.measures.html" class="external-link">cooks.distance()</a></code> for weighted fits. The pseudo R-squared and the lag diagnostic of GEE fits are weighted.</li>
+</ul></div>
+<div class="section level3">
+<h3 id="convergence-and-diagnostics-development-version">Convergence and diagnostics<a class="anchor" aria-label="anchor" href="#convergence-and-diagnostics-development-version"></a></h3>
+<ul><li>
+<code>convergence = 0</code> is reported only at a stationary point. All likelihood fits test the Newton decrement when the Hessian is positive definite, and the gradient otherwise. The decrement does not depend on the units of the covariates and is proportional to the weights. Messages quote the gradient of the returned estimate. <code><a href="../reference/fastsimplexgee.html">fastsimplexgee()</a></code> requires that the estimating equations are solved.</li>
+<li>
+<code><a href="../reference/fastsimplexgee.html">fastsimplexgee()</a></code> starts from the independence maximum likelihood fit, which avoids convergence failures with the <code>cloglog</code> and <code>neglog</code> links.</li>
+<li>Covariates are scaled internally and results reported in the original units. Estimates no longer depend on the units; a dispersion covariate with very small values could give wrong estimates with <code>convergence = 0</code>.</li>
+<li>Fixed-effects REML fits try up to three starting points and report <code>convergence = 2</code> when none reaches a stationary point. With at most 200 observations and no <code>start</code>, the first two are always compared and the larger restricted log-likelihood is kept. REML is an error when <code>sum(w) &lt;= p</code>.</li>
+<li>Mixed fits try more starting values when the first run fails or, in small samples, when responses are close to 0 or 1. At a singular covariance matrix the standard errors of the other parameters are reported, with a warning.</li>
+<li>Coefficients that cannot be estimated from the observations with positive weight are <code>NA</code>, as in <code><a href="https://rdrr.io/r/stats/glm.html" class="external-link">glm()</a></code>.</li>
+<li>New warnings: dispersion collapsing to zero, separated boundary submodels, clusters with several modes or without one, a GEE <code>alpha</code> on the boundary of its range, numerical fallbacks in the GEE, and information criteria of REML fits.</li>
+<li>
+<code><a href="https://rdrr.io/r/stats/anova.html" class="external-link">anova()</a></code> compares REML fits only with REML fits that share the mean design, response, weights, offset and link, and stops for zero/one-inflated REML fits.</li>
+<li>Profile confidence intervals name the bound that could not be computed, and handle variance components that reach zero on the profile path.</li>
+<li>The calibration panel of <code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> for zero/one-inflated fits is a binned reliability plot with 95% Wilson intervals, and the correlation panel for GEE fits uses time lags.</li>
+<li>Quantile residuals of zero/one-inflated fits are accurate in both tails; they were limited to about 7.9 in absolute value.</li>
+<li>
+<code><a href="https://rdrr.io/r/stats/simulate.html" class="external-link">simulate()</a></code> keeps rows dropped by <code>na.exclude</code> as <code>NA</code>.</li>
+</ul></div>
+</div>
+    <div class="section level2">
 <h2 class="pkg-version" data-toc-text="0.3.1" id="fastsimplexreg-031">fastsimplexreg 0.3.1<a class="anchor" aria-label="anchor" href="#fastsimplexreg-031"></a></h2>
 <div class="section level3">
 <h3 id="new-features-0-3-1">New features<a class="anchor" aria-label="anchor" href="#new-features-0-3-1"></a></h3>
 <ul><li>
-<strong>Diagnostic plots for zero/one-inflated models (<code><a href="../reference/plot.simplex_zois.html">plot.simplex_zois()</a></code>).</strong> Added an S3 <code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> method for <code>simplex_zois</code> fits from <code><a href="../reference/fastsimplexzois.html">fastsimplexzois()</a></code> matching the <code>ggplot2</code> / <code>patchwork</code> diagnostic style of <code><a href="../reference/plot.simplex_fast.html">plot.simplex_fast()</a></code>, <code><a href="../reference/plot.simplex_fast_mixed.html">plot.simplex_fast_mixed()</a></code>, and <code><a href="../reference/plot.simplex_gee.html">plot.simplex_gee()</a></code>. Supports up to five panels: residuals vs. overall fitted mean, Normal Q-Q of randomized quantile residuals, scale-location, residuals vs. conditional interior mean, and boundary probability calibration for the active <code>y = 0</code> and/or <code>y = 1</code> components, with reproducible <code>seed</code> control and <code>"quantile"</code> or <code>"response"</code> residual types.</li>
+<strong>Diagnostic plots for zero/one-inflated models (<code><a href="../reference/plot.simplex_zois.html">plot.simplex_zois()</a></code>).</strong> Added an S3 <code><a href="https://rdrr.io/r/graphics/plot.default.html" class="external-link">plot()</a></code> method for <code>simplex_zois</code> fits from <code><a href="../reference/fastsimplexzois.html">fastsimplexzois()</a></code> matching the <code>ggplot2</code> / <code>patchwork</code> diagnostic style of <code><a href="../reference/plot.simplex_fast.html">plot.simplex_fast()</a></code>, <code><a href="../reference/plot.simplex_fast_mixed.html">plot.simplex_fast_mixed()</a></code>, and <code><a href="../reference/plot.simplex_gee.html">plot.simplex_gee()</a></code>. Supports up to five panels: residuals vs. overall fitted mean, Normal Q-Q of randomized quantile residuals, scale-location, observed vs. fitted values, and boundary probability calibration for the active <code>y = 0</code> and/or <code>y = 1</code> components, with reproducible <code>seed</code> control and <code>"quantile"</code> or <code>"response"</code> residual types.</li>
 </ul></div>
 </div>
     <div class="section level2">
@@ -64,7 +120,7 @@
 <div class="section level3">
 <h3 id="extensions-to-fixed-and-mixed-models-0-3-0">Extensions to fixed and mixed models<a class="anchor" aria-label="anchor" href="#extensions-to-fixed-and-mixed-models-0-3-0"></a></h3>
 <ul><li>
-<strong>Cox-Reid REML (<code>type = "REML"</code>).</strong> <code><a href="../reference/fastsimplexreg.html">fastsimplexreg()</a></code> and <code><a href="../reference/fastsimplexreg.html">fastsimplexreg.fit()</a></code> support exact Cox-Reid restricted maximum likelihood for bias-adjusted dispersion estimates in small samples.</li>
+<strong>Cox-Reid REML (<code>type = "REML"</code>).</strong> <code><a href="../reference/fastsimplexreg.html">fastsimplexreg()</a></code> and <code><a href="../reference/fastsimplexreg.html">fastsimplexreg.fit()</a></code> support Cox-Reid restricted maximum likelihood for bias-adjusted dispersion estimates in small samples.</li>
 <li>
 <strong>Additional links and observation weights.</strong> Added the <code>"cauchit"</code> mean link and <code>"loglog"</code> alias (matching <code>"neglog"</code>), <code>"sqrt"</code> and <code>"identity"</code> dispersion links (<code>link.phi</code>), and case <code>weights</code> (plus <code><a href="https://rdrr.io/r/stats/weights.html" class="external-link">weights()</a></code> extractors) across fixed, mixed, GEE, and zero/one-inflated models.</li>
 <li>
@@ -99,8 +155,8 @@
 </ul></div>
 <div class="section level3">
 <h3 id="documentation-and-packaging-0-3-0">Documentation and packaging<a class="anchor" aria-label="anchor" href="#documentation-and-packaging-0-3-0"></a></h3>
-<ul><li>Moved <code>ggplot2</code> and <code>rlang</code> from <code>Imports</code> to <code>Suggests</code> to keep the base installation lightweight.</li>
-<li>Standardized spelling to en-US (<code>Language: en-US</code>) and verified all cited references against their DOIs.</li>
+<ul><li>Moved <code>ggplot2</code> from <code>Imports</code> to <code>Suggests</code> and dropped <code>rlang</code> to keep the base installation lightweight.</li>
+<li>Standardized spelling to en-US (<code>Language: en-US</code>).</li>
 </ul></div>
 </div>
     <div class="section level2">

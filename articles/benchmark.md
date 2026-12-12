@@ -17,10 +17,10 @@ comparison does and does not prove:
   capability** comparator (both fit mean-and-dispersion regressions for
   $`(0,1)`$ data) but **not** an accuracy comparator, because the
   likelihoods differ.
-- **Mixed models** — there is *no* CRAN package that fits a simplex
-  mixed model, so
+- **Mixed models** —
   [`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)
-  is benchmarked on its own scaling.
+  is benchmarked on its own scaling; other fitters were not timed
+  (Section 5).
 
 A deliberate omission: we **never** compare log-likelihoods across
 packages. On the very same fit where the coefficients agree to seven
@@ -31,10 +31,10 @@ agreement.
 
 *All results are precomputed with `fastsimplexreg` 0.2.1, `simplexreg`
 1.3 and `betareg` 3.2.4 (R version 4.5.2 (2025-10-31), OpenBLAS 0.3.26;
-24 cores; seed 20260712; run on 2026-07-12). They have not been re-run
-for later versions of `fastsimplexreg`. Each package receives the
-identical data per cell; `fastsimplexreg` is timed single-core and at 4
-threads, and the single-core number is always shown.*
+24 cores; seed 20260712; run on 2026-07-12). The timings refer to these
+versions only. Each package receives the identical data per cell;
+`fastsimplexreg` is timed single-core and at 4 threads, and the
+single-core number is always shown.*
 
 ## 1. Accuracy on simulated data
 
@@ -85,12 +85,12 @@ free win**: at $`n = 5000`$, $`20000`$ and $`10^5`$ four threads are
 *slower* than one (0.52 s against 0.04 s, 0.60 s against 0.15 s, and
 1.45 s against 0.84 s), and the payoff appears at large scale (at
 $`n = 5\times10^5`$ the 4-thread run, 3.25 s, is the fastest of all
-four). Version 0.2.1 computed the linear predictors through BLAS and the
-current version does not (see `NEWS.md`), so the threaded timings here
-may not carry over to it. Second, the **single-thread
-$`n = 5\times10^5`$ cell** took 17.3 s against 0.84 s at $`n = 10^5`$
-(21 times longer for 5 times the data, two repetitions), and we draw no
-advantage from it — only the 4-thread result there supports a claim.
+four). The timed version, 0.2.1, computes the linear predictors through
+BLAS, whose own threading affects these numbers. Second, the
+**single-thread $`n = 5\times10^5`$ cell** took 17.3 s against 0.84 s at
+$`n = 10^5`$ (21 times longer for 5 times the data, two repetitions),
+and we draw no advantage from it — only the 4-thread result there
+supports a claim.
 
 ## 3. All four mean links
 
@@ -117,16 +117,16 @@ intercept:
 | FoodExpenditure | 38 | 3 | 1.8e-08 | -0.289 | -0.207 | 0.0822 | 0.0822 |
 
 The dispersion intercepts are on the log scale. The gap equals
-$`\log\{n/(n-p)\}`$, with $`p`$ the number of mean coefficients, so
-`simplexreg` appears to rescale the maximum-likelihood dispersion by
-$`n/(n-p)`$ (deviance over residual degrees of freedom).
-[`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md)
-now also provides exact Cox-Reid REML via `type = "REML"` for
-bias-adjusted dispersion estimation in small samples. `simplexreg` is
-archived on CRAN and is not installed here, so its code was not read and
-it was not re-run for this article. Identical estimates are therefore
-shown only on the simulated data of Section 1, where the dispersion
-depends on a covariate and the estimates agree.
+$`\log\{n/(n-p)\}`$, with $`p`$ the number of mean coefficients, which
+corresponds to dividing the deviance by the residual degrees of freedom,
+the bias-corrected estimator of Zhang, Qiu and Shi (2016, eq. 10). In
+[`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md),
+Cox-Reid REML (`type = "REML"`) with constant dispersion gives
+$`\hat\phi = D(\hat\mu)/(n-p)`$, which is this rescaled estimate.
+`simplexreg` is archived on CRAN and is not a dependency of this
+package. Identical estimates are therefore shown only on the simulated
+data of Section 1, where the dispersion depends on a covariate and the
+estimates agree.
 
 ![](benchmark_files/figure-html/fig-realdata-1.png)
 
@@ -134,9 +134,15 @@ These datasets are tiny ($`n \le 44`$) with millisecond fit times, so
 the real-data speed-ups are directionally consistent rather than precise
 multipliers.
 
-## 5. The mixed model — where nothing else exists
+## 5. Scaling of the mixed model
 
-No CRAN package fits a simplex mixed model, so this shows
+Simplex mixed models can also be fitted with other CRAN packages:
+`gamlss` with the `SIMPLEX()` family and `re()` or `random()` random
+effects (by penalized quasi-likelihood), and
+`GLMMadaptive::mixed_model()` with a user-written simplex family (by
+adaptive Gauss-Hermite quadrature). Beta mixed models are available in
+`glmmTMB` and `GLMMadaptive`. These were not included in the timings, so
+this section shows
 [`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)
 scaling on its own: a random-intercept model with 8 observations per
 cluster, across $`J \in \{50, 200, 1000\}`$ clusters and
@@ -144,15 +150,12 @@ $`\texttt{nAGQ} \in \{1, 7, 15\}`$.
 
 ![](benchmark_files/figure-html/fig-mixed-1.png)
 
-The cost is **linear in the number of clusters** (going from 50 to 1000
-clusters — 8000 observations — costs about 4 s single-threaded),
-**higher-order quadrature is nearly free** (raising `nAGQ` from 7 to 15
-adds only a few percent), and four threads give a steady **~2×**
-speed-up. The one non-converged cell ($`J = 1000`$, `nAGQ = 1`) is the
-expected limitation of the crude Laplace approximation at a large
-cluster count; `nAGQ >= 7` converges cleanly and is only marginally more
-expensive — the practical recommendation is to use `nAGQ >= 7` for large
-$`J`$.
+The timings refer to `fastsimplexreg` 0.2.1 only. Cells that did not
+converge are excluded from the figure: $`J = 1000`$, `nAGQ = 1`.
+
+The cost grows **linearly in the number of clusters**, **higher-order
+quadrature is nearly free** (raising `nAGQ` from 7 to 15 adds only a few
+percent), and four threads give a steady **~2×** speed-up.
 
 ## Bottom line
 
@@ -165,8 +168,9 @@ $`J`$.
 - **vs `betareg`** (a different, beta model; speed only): **2.3–4.4×
   faster** single-thread for $`n`$ up to $`10^5`$ (logit link); at
   $`n = 5\times10^5`$`fastsimplexreg` took about twice as long.
-- **Mixed model:** the only tractable simplex GLMM available, linear in
-  clusters, with nearly-free higher-order quadrature.
+- **Mixed model:** marginal maximum likelihood by adaptive Gauss-Hermite
+  quadrature; cost linear in the number of clusters and nearly-free
+  higher-order quadrature (`fastsimplexreg` 0.2.1).
 
 ## Reproducing the benchmark
 

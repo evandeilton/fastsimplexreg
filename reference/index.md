@@ -39,6 +39,8 @@ Methods for objects of class simplex_fast.
   [`vcov(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
   [`logLik(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
   [`nobs(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
+  [`AIC(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
+  [`BIC(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
   [`fitted(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
   [`residuals(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
   [`deviance(`*`<simplex_fast>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast-methods.md)
@@ -79,7 +81,9 @@ Methods for objects of class simplex_fast.
 
 Methods for objects of class simplex_fast_mixed.
 
-- [`coef(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
+- [`AIC(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
+  [`BIC(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
+  [`coef(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
   [`fixef(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
   [`vcov(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
   [`weights(`*`<simplex_fast_mixed>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_fast_mixed-methods.md)
@@ -161,6 +165,8 @@ Methods for objects of class simplex_zois.
   [`confint(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
   [`logLik(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
   [`nobs(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
+  [`AIC(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
+  [`BIC(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
   [`extractAIC(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
   [`anova(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)
   [`fitted(`*`<simplex_zois>`*`)`](https://evandeilton.github.io/fastsimplexreg/reference/simplex_zois-methods.md)

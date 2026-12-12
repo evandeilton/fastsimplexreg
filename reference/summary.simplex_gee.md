@@ -71,21 +71,21 @@ summary(fit)
 #> 
 #> Quantile residuals:
 #>      Min       1Q   Median       3Q      Max 
-#> -2.74052 -0.65587 -0.07536  0.68444  2.65812 
+#> -2.70699 -0.64822 -0.07359  0.67723  2.62789 
 #> 
 #> Coefficients (mean model with logit link; robust sandwich SEs):
-#>             Estimate Std. Error z value Pr(>|z|)    
-#> (Intercept) 0.000893   0.061694   0.014    0.988    
-#> x1          0.573780   0.085295   6.727 1.73e-11 ***
+#>              Estimate Std. Error z value Pr(>|z|)    
+#> (Intercept) 0.0008888  0.0613714   0.014    0.988    
+#> x1          0.5737966  0.0849395   6.755 1.42e-11 ***
 #> 
 #> Coefficients (dispersion model with log link; robust sandwich SEs):
-#>             Estimate Std. Error z value Pr(>|z|)   
-#> (Intercept)   0.4410     0.1363   3.236  0.00121 **
+#>             Estimate Std. Error z value Pr(>|z|)    
+#> (Intercept)   0.4663     0.1363   3.421 0.000623 ***
 #> ---
 #> Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
 #> 
-#> Working correlation: AR1 | alpha: 0.0008282 
-#> QIC: -99.95 | QICu: -100.8 | Pseudo R-squared: 0.4869 
-#> Groups: 20 | Observations: 80 | Iterations: 9 
+#> Working correlation: AR1 | alpha: 0.0005638 
+#> QIC: -100.1 | QICu: -100.7 | Pseudo R-squared: 0.4869 
+#> Groups: 20 | Observations: 80 | Iterations: 5 
 #> Convergence: 0 - Converged: parameter and correlation tolerances satisfied. 
 ```

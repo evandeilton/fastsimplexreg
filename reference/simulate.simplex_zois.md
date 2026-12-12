@@ -34,8 +34,10 @@ simulate(object, nsim = 1, seed = NULL, ...)
 
 ## Value
 
-A `data.frame` with `nsim` columns (`sim_1`, `sim_2`, ...), each of
-length `nobs(object)`, with the `"seed"` attribute attached.
+A `data.frame` with `nsim` columns (`sim_1`, `sim_2`, ...), each of the
+length of `fitted(object)`, with the `"seed"` attribute attached.
+Observations with zero weight are simulated too, and rows dropped by
+[`stats::na.exclude()`](https://rdrr.io/r/stats/na.fail.html) are `NA`.
 
 ## See also
 

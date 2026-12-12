@@ -41,8 +41,10 @@ coefficient tables (each with columns `Estimate`, `Std. Error`,
 links, fit statistics (log-likelihood, AIC, BIC, deviance and
 `pseudo.r.squared`, the squared correlation between \\g(y)\\ and
 \\\hat\eta\_\mu\\ following Ferrari and Cribari-Neto, 2004) and
-optimizer diagnostics. The `print` method returns its argument
-invisibly.
+optimizer diagnostics. For REML fits, the log-likelihood, AIC and BIC
+are evaluated at the REML estimates and the maximized restricted
+log-likelihood is reported as `reml_logLik`. The `print` method returns
+its argument invisibly.
 
 ## See also
 
@@ -79,6 +81,6 @@ summary(fit)
 #> Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
 #> 
 #> Log-likelihood: 323.7 | AIC: -639.3 | BIC: -624.5 
-#> Deviance: 192.5 | Pseudo R-squared: 0.7072 | Observations: 300 | Iterations: 7 
-#> Convergence: 0 - Converged: relative objective tolerance satisfied. 
+#> Deviance: 192.5 | Pseudo R-squared: 0.7072 | Observations: 300 | Iterations: 8 
+#> Convergence: 0 - Converged: Newton decrement <= grad_tol (max |gradient| = 9.16e-12, Newton decrement = 1.34e-25). 
 ```

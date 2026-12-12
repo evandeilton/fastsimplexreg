@@ -1,7 +1,8 @@
 # Number of Groups in a Mixed-Model Fit
 
 Generic and methods returning the number of groups (clusters) of the
-single grouping factor in a fitted `"simplex_fast_mixed"` model.
+single grouping factor in a fitted `"simplex_fast_mixed"` model. Groups
+whose observations all have zero prior weight are not counted.
 
 ## Usage
 

@@ -23,7 +23,7 @@ constant dispersion (| 1) is fitted."><meta property="og:image" content="https:/
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -118,9 +118,11 @@ Must contain at least 2 clusters.</p></dd>
 <dt id="arg-time">time<a class="anchor" aria-label="anchor" href="#arg-time"></a></dt>
 <dd><p>Optional observation time variable, evaluated inside <code>data</code>
 first and then in the calling environment. Required (numeric and finite)
-when <code>corr = "CAR1"</code>. When <code>NULL</code> for <code>"Ind"</code>, <code>"Exc"</code>, or <code>"AR1"</code>,
-observations within each cluster are assigned sequential indices
-<code>1, 2, ..., n_i</code>.</p></dd>
+when <code>corr = "CAR1"</code>. With <code>corr = "AR1"</code> it must be integer-valued (such
+as visit numbers) and defines the lags, so rows dropped by <code>subset</code>,
+<code>na.action</code>, or missing visits keep their gaps. With <code>"Ind"</code> and <code>"Exc"</code>
+it only orders the observations. When <code>NULL</code>, observations within each
+cluster are assigned sequential indices <code>1, 2, ..., n_i</code>.</p></dd>
 
 
 <dt id="arg-data">data<a class="anchor" aria-label="anchor" href="#arg-data"></a></dt>
@@ -146,7 +148,8 @@ response, covariates, and cluster identifier.</p></dd>
 
 <dt id="arg-weights">weights<a class="anchor" aria-label="anchor" href="#arg-weights"></a></dt>
 <dd><p>Optional non-negative prior observation weights, evaluated
-inside <code>data</code> first and then in the calling environment.</p></dd>
+inside <code>data</code> first and then in the calling environment. See the section
+<em>Prior weights</em>.</p></dd>
 
 
 <dt id="arg-start">start<a class="anchor" aria-label="anchor" href="#arg-start"></a></dt>
@@ -162,7 +165,7 @@ offset-aware starting values are computed in C++.</p></dd>
 
 <dt id="arg-tol">tol<a class="anchor" aria-label="anchor" href="#arg-tol"></a></dt>
 <dd><p>Numeric; positive convergence tolerance on relative parameter
-changes and the correlation parameter update (default <code>1e-7</code>).</p></dd>
+changes and on changes of the fitted working correlations (default <code>1e-7</code>).</p></dd>
 
 
 <dt id="arg-n-threads">n_threads<a class="anchor" aria-label="anchor" href="#arg-n-threads"></a></dt>
@@ -203,8 +206,13 @@ by explicit arguments.</p></dd>
 <code>vcov</code> (robust Liang–Zeger sandwich covariance matrix), <code>vcov_naive</code>
 (model-based covariance matrix), <code>bread</code>, <code>meat</code>, <code>standard_errors</code>
 (robust SEs, <code>NA</code> for aliased columns), <code>standard_errors_naive</code>, <code>alpha</code>
-(estimated working correlation), <code>corr</code>, <code>QIC</code>, <code>QICu</code>, <code>logLik_ind</code>,
-<code>acf</code> (empirical standardized-score lag autocorrelations), <code>fitted.values</code>,
+(estimated working correlation parameter), <code>log_alpha</code> (its logarithm for
+<code>"CAR1"</code>, otherwise <code>NA</code>), <code>alpha_boundary</code> (<code>TRUE</code> when <code>alpha</code> is on the
+boundary of its range), <code>corr</code>, <code>QIC</code>, <code>QICu</code>, <code>logLik_ind</code>,
+<code>acf</code> (weighted mean products of the standardized score residuals by lag,
+with attributes <code>"lag"</code>, <code>"n_pairs"</code> and <code>"n_eff"</code>, the effective number of
+pairs given the weights), <code>vcov_pseudo</code> (<code>TRUE</code> when
+the covariance matrices use a pseudo-inverse), <code>fitted.values</code>,
 <code>dispersion.values</code>, <code>linear.predictors</code>, <code>residuals</code>, <code>pseudo.r.squared</code>,
 <code>ngrps</code>, <code>groups</code>, <code>nobs</code>, <code>df</code>, <code>df.residual</code>, <code>convergence</code>, <code>message</code>,
 <code>iterations</code>, <code>n_saturated</code>, <code>prior.weights</code>, <code>offset</code>, <code>terms</code>, <code>design</code>,
@@ -212,10 +220,52 @@ by explicit arguments.</p></dd>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
-    <p>Within each cluster \(i = 1, \dots, M\), observations are ordered by
-<code>(id, time)</code> and correlated through the working correlation matrix
-\(R_i(\alpha)\) acting on the marginal standardized score vector of the
-simplex distribution. Four working correlation structures are supported:</p><dl><dt><code>"Ind"</code></dt>
+    <p>Estimation alternates damped Fisher-scoring updates for the mean and
+dispersion parameters with updates of \(\alpha\), executed entirely in C++
+with optional OpenMP parallelism over clusters.
+When a scoring step for the mean needs strong damping, a Newton step with the
+observed Jacobian replaces it. <code>convergence = 0</code> requires that the undamped
+scoring step at the returned estimates is at most <code>10 * tol</code> in relative
+size, so that the estimating equations are solved.</p>
+<p>Numerical fallbacks are reported by warnings: a ridge added to a
+near-singular sensitivity matrix, and a pseudo-inverse covariance when the
+final sensitivity matrix is singular.</p>
+<p>Aliased columns of the mean or dispersion design are detected via pivoted QR
+prior to fitting, omitted from the estimating equations, and reported as
+<code>NA</code> in the returned coefficient and standard error vectors.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="estimating-equations">Estimating equations<a class="anchor" aria-label="anchor" href="#estimating-equations"></a></h2>
+
+
+<p>With \(\phi_{ij}\) the dispersion (\(\sigma^2_{ij}\) in the references),
+let \(s_{ij}\) be the marginal simplex score in \(\mu_{ij}\) and
+\(I_{ij} = \mathrm{Var}(s_{ij}) =
+1/\{\phi_{ij}\mu_{ij}^3(1-\mu_{ij})^3\} + 3/\{\mu_{ij}(1-\mu_{ij})\}\) its variance, so that
+\(r_{ij} = s_{ij}/\sqrt{I_{ij}}\) has mean 0 and variance 1.
+The mean parameters solve
+$$\sum_{i=1}^{M} \tilde{D}_i^\top R_i(\alpha)^{-1} r_i = 0, \qquad
+  \tilde{D}_i = A_i^{1/2} D_i,$$
+with \(A_i = \mathrm{diag}(I_{ij})\) and
+\(D_i = \partial\mu_i/\partial\beta^\top\); this
+is equation (4) of Song, Qiu and Tan (2004). Constant dispersion is estimated
+by \(\hat\phi = \sum_{ij} d(y_{ij};\hat\mu_{ij})/(N - p)\)
+(the bias-corrected moment estimator, equation 10 of Zhang, Qiu and Shi, 2016),
+where \(d\) is the unit deviance, \(N\) the number of observations, and
+\(p\) the number of mean parameters (with weights, the weighted mean of
+\(d\) times \(N/(N - p)\)). A dispersion submodel (more than one
+dispersion column, or a varying dispersion offset) solves equation (6) of
+Song, Qiu and Tan (2004) with variance function
+\(2\phi^2\), that is,
+\(\sum_{ij} (\partial\phi_{ij}/\partial\gamma)
+\{d(y_{ij};\mu_{ij}) - \phi_{ij}\}/(2\phi_{ij}^2) = 0\), without a degrees-of-freedom correction.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="working-correlation">Working correlation<a class="anchor" aria-label="anchor" href="#working-correlation"></a></h2>
+
+
+<p>Within each cluster \(i = 1, \dots, M\), observations are ordered by
+<code>(id, time)</code>. Four working correlation structures are supported:</p><dl><dt><code>"Ind"</code></dt>
 <dd><p>Independence (\(R_i = I_{n_i}\), \(\alpha = 0\)).</p></dd>
 
 <dt><code>"Exc"</code></dt>
@@ -224,27 +274,99 @@ simplex distribution. Four working correlation structures are supported:</p><dl>
 
 <dt><code>"AR1"</code></dt>
 <dd><p>First-order autoregressive
-(\(R_{i,jk} = \alpha^{|j - k|}\)).</p></dd>
+(\(R_{i,jk} = \alpha^{|t_{ij} - t_{ik}|}\)) with integer times
+\(t_{ij}\), so a missing visit leaves a lag greater than 1. Without
+<code>time</code>, the times are the positions \(1, \dots, n_i\).</p></dd>
 
 <dt><code>"CAR1"</code></dt>
 <dd><p>Continuous-time first-order autoregressive
-(\(R_{i,jk} = \alpha^{|t_{ij} - t_{ik}|}\)), which accommodates
-irregularly spaced observation times.</p></dd>
+(\(R_{i,jk} = \alpha^{|t_{ij} - t_{ik}|}\),
+\(0 \le \alpha &lt; 1\)), which accommodates irregularly spaced
+observation times.</p></dd>
 
 
-</dl><p>Estimation alternates damped Fisher-scoring updates for the mean and
-dispersion parameters with method-of-moments (or golden-section least
-squares for <code>"CAR1"</code>) updates for the working correlation parameter
-\(\alpha\), executed entirely in C++ with optional OpenMP parallelism over
-clusters. Both the robust Liang–Zeger sandwich covariance matrix (<code>vcov</code>)
-and the model-based covariance matrix (<code>vcov_naive</code>) are computed.</p>
-<p>Aliased columns of the mean or dispersion design are detected via pivoted QR
-prior to fitting, omitted from the estimating equations, and reported as
-<code>NA</code> in the returned coefficient and standard error vectors.</p>
+</dl><p>For <code>"Exc"</code>, <code>"AR1"</code> and <code>"CAR1"</code>, \(\alpha\) solves equation (5) of Song,
+Qiu and Tan (2004), which is equation (17) of Zhang, Qiu and Shi (2016), with
+an identity working covariance \(H_i\). It is the least-squares fit of the
+correlation function to the products of the standardized residuals,
+$$\hat\alpha = \arg\min_\alpha \sum_{i=1}^{M} \sum_{j&lt;k} w_{i,jk}
+  \{r_{ij} r_{ik} - R_{i,jk}(\alpha)\}^2, \qquad
+  w_{i,jk} = \sqrt{w_{ij} w_{ik}},$$
+over all within-cluster pairs. Because \(r_{ij}\) has variance 1, the
+products need no residual scale, and the equation has no correction for
+\(p\). For <code>"Exc"</code> the solution is the mean product,
+\(\hat\alpha = \sum w_{i,jk} r_{ij} r_{ik} / \sum w_{i,jk}\). The pair weights extend the equation, which is
+unweighted in the references; all are 1 without <code>weights</code>.</p>
+<p>For <code>"AR1"</code> and <code>"CAR1"</code> the criterion can have several minima, and the global
+one is returned. On integer times with \(\hat\alpha &gt; 0\) both
+structures give the same fit. \(\alpha\) is the correlation at a lag of one
+unit of <code>time</code>, so changing the unit from 1 to \(c\) changes it to
+\(\alpha^c\) and leaves the estimates, standard errors and fitted
+correlations unchanged. In the notation of the references, the decay
+parameter is \(\log\alpha\), returned as <code>log_alpha</code> for
+<code>"CAR1"</code>. <code>"AR1"</code> and <code>"CAR1"</code> stop with an error when a cluster has tied or
+numerically coincident times.</p>
+<p>All pairs have the same weight whatever their lag. When the correlation does
+not decay with the lag (as under a subject-specific level) and the clusters
+are long, \(\hat\alpha\) of <code>"AR1"</code> and <code>"CAR1"</code> is close to 1 and
+\(\hat\beta\) can be much less efficient than under <code>"Exc"</code>; panel 5 of
+<code><a href="plot.simplex_gee.html">plot.simplex_gee()</a></code> shows this lack of fit. The iterations may then stop
+with <code>convergence = 1</code>, because the equations for \(\beta\) and
+\(\alpha\) may have no joint solution inside the range of \(\alpha\);
+raising <code>maxit</code> does not help. Use <code>corr = "Exc"</code> for such data.</p>
+<p>The range of \(\alpha\) is \((-1/(\max n_i - 1), 1)\) for <code>"Exc"</code>, which
+keeps \(R_i\) positive definite, \((-1, 1)\) for <code>"AR1"</code>, and
+\([0, 1)\) for <code>"CAR1"</code>. When all <code>"AR1"</code> lags are even, the sign of
+\(\alpha\) is not identified and \([0, 1)\) is used. Open limits are
+approached up to a correlation of \(1 - 10^{-4}\) (at the longest
+lag for <code>"AR1"</code> and <code>"CAR1"</code>) and up to \(1 - 10^{-4}\) times the
+lower limit of <code>"Exc"</code>. An estimate on the boundary gives a warning and sets
+<code>alpha_boundary</code>.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="covariance-and-assumptions">Covariance and assumptions<a class="anchor" aria-label="anchor" href="#covariance-and-assumptions"></a></h2>
+
+
+<p>The fit returns the model-based covariance \(B^{-1}\) (<code>vcov_naive</code>), with
+\(B\) the expected sensitivity matrix, and the Liang–Zeger sandwich
+\(B^{-1} M B^{-1}\) (<code>vcov</code>), with \(M\) the sum over clusters of outer
+products of the estimating functions. Because \(s_{ij}\) is nonlinear in
+\(y_{ij}\), \(E(s_{ij}) = 0\) requires \(Y_{ij}\) to have a marginal
+simplex distribution with mean \(\mu_{ij}\); a correctly specified mean
+alone is not enough. Under that marginal law, \(\hat\beta\) is consistent
+for any working correlation and any dispersion submodel. The sandwich
+covariance is consistent for any working correlation; because \(B\) is
+evaluated at the fitted dispersion, it also requires a correct dispersion
+submodel. The sandwich uses no small-sample correction and is biased
+downward when the number of clusters is small (Mancl and DeRouen, 2001).</p>
+<p><code>QIC</code> and <code>QICu</code> extend Pan (2001) to the pair of submodels: the
+quasi-likelihood is the full simplex log-likelihood under working
+independence, and the penalties \(2\,\mathrm{tr}(B_{\mathrm{ind}}
+\hat{V}_{\mathrm{robust}})\) and \(2k\) count the mean
+and dispersion parameters jointly.</p>
+    </div>
+    <div class="section level2">
+    <h2 id="prior-weights">Prior weights<a class="anchor" aria-label="anchor" href="#prior-weights"></a></h2>
+
+
+<p>Weights multiply the contributions of the observations: both
+\(\tilde{D}_i\) and \(r_i\) are scaled by
+\(\sqrt{w_{ij}}\) and the
+dispersion equation by \(w_{ij}\). Multiplying all weights by a constant
+leaves the estimates, \(\alpha\), and the sandwich covariance unchanged and
+divides the model-based covariance by that constant. Observations with zero
+weight are excluded from the fit and from <code>nobs</code>, <code>df.residual</code>, and <code>ngrps</code>,
+but still receive fitted values.</p>
     </div>
     <div class="section level2">
     <h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a></h2>
-    <p>Pan, W. (2001). Akaike's information criterion in generalized estimating
+    <p>Liang, K.-Y. and Zeger, S. L. (1986). Longitudinal data analysis using
+generalized linear models. <em>Biometrika</em>, <strong>73</strong>(1), 13–22.
+<a href="https://doi.org/10.1093/biomet/73.1.13" class="external-link">doi:10.1093/biomet/73.1.13</a></p>
+<p>Mancl, L. A. and DeRouen, T. A. (2001). A covariance estimator for GEE with
+improved small-sample properties. <em>Biometrics</em>, <strong>57</strong>(1), 126–134.
+<a href="https://doi.org/10.1111/j.0006-341X.2001.00126.x" class="external-link">doi:10.1111/j.0006-341X.2001.00126.x</a></p>
+<p>Pan, W. (2001). Akaike's information criterion in generalized estimating
 equations. <em>Biometrics</em>, <strong>57</strong>(1), 120–125.
 <a href="https://doi.org/10.1111/j.0006-341X.2001.00120.x" class="external-link">doi:10.1111/j.0006-341X.2001.00120.x</a></p>
 <p>Song, P. X.-K. and Tan, M. (2000). Marginal models for longitudinal
@@ -289,26 +411,26 @@ the Simplex Distribution.
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Quantile residuals:</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>      Min       1Q   Median       3Q      Max </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> -2.97337 -0.70448 -0.03399  0.69568  2.31532 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> -2.96082 -0.71025 -0.04234  0.68968  2.30101 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Coefficients (mean model with logit link; robust sandwich SEs):</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             Estimate Std. Error z value Pr(&gt;|z|)    </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)  0.26015    0.07077   3.676 0.000237 ***</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> x1           0.62981    0.04352  14.472  &lt; 2e-16 ***</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)  0.26455    0.07022   3.767 0.000165 ***</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> x1           0.63433    0.04771  13.296  &lt; 2e-16 ***</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Coefficients (dispersion model with log link; robust sandwich SEs):</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>             Estimate Std. Error z value Pr(&gt;|z|)    </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)   1.0259     0.1079   9.507   &lt;2e-16 ***</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)   1.0363     0.1079   9.602   &lt;2e-16 ***</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> ---</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Working correlation: AR1 | alpha: 0.3403 </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> QIC:  -195 | QICu: -197.4 | Pseudo R-squared: 0.4042 </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Groups: 40 | Observations: 200 | Iterations: 7 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Working correlation: AR1 | alpha: 0.5198 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> QIC: -194.7 | QICu: -197.4 | Pseudo R-squared: 0.4042 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Groups: 40 | Observations: 200 | Iterations: 5 </span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Convergence: 0 - Converged: parameter and correlation tolerances satisfied. </span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>       (Intercept)                x1 (phi)_(Intercept) </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>         0.2601467         0.6298132         1.0258841 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>         0.2645469         0.6343299         1.0363210 </span>
 <span class="r-in"><span></span></span>
 </code></pre></div>
     </div>

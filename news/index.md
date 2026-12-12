@@ -1,5 +1,131 @@
 # Changelog
 
+## fastsimplexreg (development version)
+
+### Breaking changes
+
+- [`fastsimplexzois()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexzois.md):
+  formula part 3 always models `P(Y = 0)` and part 4 always models
+  `P(Y = 1)`. For data with ones only, write `y ~ x | z | 1 | w`.
+- [`residuals()`](https://rdrr.io/r/stats/residuals.html) for
+  zero/one-inflated fits defaults to `"quantile"` and gains a `seed`
+  argument.
+- [`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md)
+  drops the argument `hessian_rel_step`, which had no effect. It stays
+  in
+  [`fastsimplexreg.control()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.control.md)
+  for mixed models.
+- `fastsimplexgee(corr = "AR1")` takes lags from `time`, which must be
+  integer-valued. Tied times within a cluster are an error for `"AR1"`
+  and `"CAR1"`.
+- More than 200 quadrature points (`nAGQ` or `nGH`) is an error.
+- An aliased random-effects design in
+  [`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)
+  is an error that names the columns.
+
+### New features
+
+- `fastsimplexregmixed(type = "REML")` estimates the dispersion
+  coefficients and variance components from the marginal likelihood with
+  the mean coefficients integrated out by the Laplace approximation.
+  [`print()`](https://rdrr.io/r/base/print.html),
+  [`summary()`](https://rdrr.io/r/base/summary.html),
+  [`anova()`](https://rdrr.io/r/stats/anova.html) and
+  [`confint()`](https://rdrr.io/r/stats/confint.html) support these
+  fits; `reml_laplace_rise` reports the accuracy of the Laplace step.
+- [`predict()`](https://rdrr.io/r/stats/predict.html) for
+  zero/one-inflated fits gains `se.fit` (delta method).
+
+### Estimates that change
+
+- REML for fixed-effects and zero/one-inflated fits uses the observed
+  information of the mean coefficients, as in Cox and Reid (1987). The
+  expected information left most of the dispersion bias uncorrected when
+  the dispersion is large. With constant dispersion the estimate is
+  `sum(w * d) / (sum(w) - p)`, with `d` the unit deviances.
+- [`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)
+  uses the exact gradient of the adaptive Gauss-Hermite log-likelihood,
+  so every `nAGQ` returns the maximizer of the reported value.
+  `nAGQ = 1` gives the Laplace estimate; it used to give the joint mode
+  of the fixed and random effects. Differences are negligible for
+  `nAGQ >= 11`.
+- Gauss-Hermite weights are accurate for up to 200 points. They lost
+  accuracy from about 60 points, which gave wrong mixed-model
+  log-likelihoods.
+- Mixed fits no longer stop at a zero variance component when the
+  log-likelihood rises from zero variance, or when a better positive
+  value is found.
+- Mixed models integrate over standardized random effects, so the
+  likelihood is accurate at zero variances and correlations of one. With
+  two or more random effects and few quadrature points the
+  log-likelihood can change slightly.
+- When the conditional density of a cluster has several modes, the mixed
+  model uses the highest one found and reports the count in
+  `n_multimodal`.
+- [`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md)
+  estimates a constant dispersion by `sum(d) / (N - p)`, and `alpha`
+  from equation (5) of Song, Qiu and Tan (2004) for every structure,
+  using all within-cluster pairs. The largest changes are for `"AR1"`,
+  which used lag-1 pairs only. `alpha` does not depend on the scale of
+  the weights, and `"CAR1"` fits do not depend on the unit of `time`
+  (`log_alpha` gives the decay parameter).
+- Observations with zero weight no longer count in
+  [`nobs()`](https://rdrr.io/r/stats/nobs.html),
+  [`df.residual()`](https://rdrr.io/r/stats/df.residual.html) and
+  [`BIC()`](https://rdrr.io/r/stats/AIC.html).
+- Pearson, deviance and standardized residuals include the square root
+  of the prior weights, which also corrects
+  [`cooks.distance()`](https://rdrr.io/r/stats/influence.measures.html)
+  for weighted fits. The pseudo R-squared and the lag diagnostic of GEE
+  fits are weighted.
+
+### Convergence and diagnostics
+
+- `convergence = 0` is reported only at a stationary point. All
+  likelihood fits test the Newton decrement when the Hessian is positive
+  definite, and the gradient otherwise. The decrement does not depend on
+  the units of the covariates and is proportional to the weights.
+  Messages quote the gradient of the returned estimate.
+  [`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md)
+  requires that the estimating equations are solved.
+- [`fastsimplexgee()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexgee.md)
+  starts from the independence maximum likelihood fit, which avoids
+  convergence failures with the `cloglog` and `neglog` links.
+- Covariates are scaled internally and results reported in the original
+  units. Estimates no longer depend on the units; a dispersion covariate
+  with very small values could give wrong estimates with
+  `convergence = 0`.
+- Fixed-effects REML fits try up to three starting points and report
+  `convergence = 2` when none reaches a stationary point. With at most
+  200 observations and no `start`, the first two are always compared and
+  the larger restricted log-likelihood is kept. REML is an error when
+  `sum(w) <= p`.
+- Mixed fits try more starting values when the first run fails or, in
+  small samples, when responses are close to 0 or 1. At a singular
+  covariance matrix the standard errors of the other parameters are
+  reported, with a warning.
+- Coefficients that cannot be estimated from the observations with
+  positive weight are `NA`, as in
+  [`glm()`](https://rdrr.io/r/stats/glm.html).
+- New warnings: dispersion collapsing to zero, separated boundary
+  submodels, clusters with several modes or without one, a GEE `alpha`
+  on the boundary of its range, numerical fallbacks in the GEE, and
+  information criteria of REML fits.
+- [`anova()`](https://rdrr.io/r/stats/anova.html) compares REML fits
+  only with REML fits that share the mean design, response, weights,
+  offset and link, and stops for zero/one-inflated REML fits.
+- Profile confidence intervals name the bound that could not be
+  computed, and handle variance components that reach zero on the
+  profile path.
+- The calibration panel of
+  [`plot()`](https://rdrr.io/r/graphics/plot.default.html) for
+  zero/one-inflated fits is a binned reliability plot with 95% Wilson
+  intervals, and the correlation panel for GEE fits uses time lags.
+- Quantile residuals of zero/one-inflated fits are accurate in both
+  tails; they were limited to about 7.9 in absolute value.
+- [`simulate()`](https://rdrr.io/r/stats/simulate.html) keeps rows
+  dropped by `na.exclude` as `NA`.
+
 ## fastsimplexreg 0.3.1
 
 ### New features
@@ -15,10 +141,10 @@
   and
   [`plot.simplex_gee()`](https://evandeilton.github.io/fastsimplexreg/reference/plot.simplex_gee.md).
   Supports up to five panels: residuals vs. overall fitted mean, Normal
-  Q-Q of randomized quantile residuals, scale-location, residuals
-  vs. conditional interior mean, and boundary probability calibration
-  for the active `y = 0` and/or `y = 1` components, with reproducible
-  `seed` control and `"quantile"` or `"response"` residual types.
+  Q-Q of randomized quantile residuals, scale-location, observed
+  vs. fitted values, and boundary probability calibration for the active
+  `y = 0` and/or `y = 1` components, with reproducible `seed` control
+  and `"quantile"` or `"response"` residual types.
 
 ## fastsimplexreg 0.3.0
 
@@ -46,7 +172,7 @@
   [`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md)
   and
   [`fastsimplexreg.fit()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md)
-  support exact Cox-Reid restricted maximum likelihood for bias-adjusted
+  support Cox-Reid restricted maximum likelihood for bias-adjusted
   dispersion estimates in small samples.
 - **Additional links and observation weights.** Added the `"cauchit"`
   mean link and `"loglog"` alias (matching `"neglog"`), `"sqrt"` and
@@ -162,10 +288,9 @@
 
 ### Documentation and packaging
 
-- Moved `ggplot2` and `rlang` from `Imports` to `Suggests` to keep the
-  base installation lightweight.
-- Standardized spelling to en-US (`Language: en-US`) and verified all
-  cited references against their DOIs.
+- Moved `ggplot2` from `Imports` to `Suggests` and dropped `rlang` to
+  keep the base installation lightweight.
+- Standardized spelling to en-US (`Language: en-US`).
 
 ## fastsimplexreg 0.2.4
 

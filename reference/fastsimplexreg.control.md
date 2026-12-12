@@ -39,8 +39,11 @@ fastsimplexreg.control(
 
 - grad_tol:
 
-  Numeric; positive absolute tolerance on the infinity norm of the
-  gradient of the negative log-likelihood.
+  Numeric; positive convergence tolerance on the Newton decrement or the
+  gradient (see the Details of
+  [`fastsimplexreg()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexreg.md)
+  and
+  [`fastsimplexregmixed()`](https://evandeilton.github.io/fastsimplexreg/reference/fastsimplexregmixed.md)).
 
 - n_threads:
 

@@ -2,7 +2,8 @@
 
 Produces a summary of a fitted `"simplex_zois"` object, including Wald
 coefficient tables for the interior mean and dispersion submodels and
-any active zero- and/or one-inflation logit submodels, boundary
+any active zero- and/or one-inflation submodels (on the scales
+\\\log(\pi_0/\pi\_{int})\\ and \\\log(\pi_1/\pi\_{int})\\), boundary
 observation counts, joint and component log-likelihoods, AIC, BIC, and
 convergence diagnostics.
 
@@ -71,11 +72,11 @@ summary(fit)
 #>             Estimate Std. Error z value Pr(>|z|)   
 #> (Intercept)  -0.4386     0.1525  -2.876  0.00403 **
 #> 
-#> Coefficients (zero-inflation model with logit link):
+#> Coefficients (zero-inflation model, log(pi0/pi_int), baseline-category logit):
 #>             Estimate Std. Error z value Pr(>|z|)    
 #> (Intercept)  -1.5640     0.2592  -6.034  1.6e-09 ***
 #> 
-#> Coefficients (one-inflation model with logit link):
+#> Coefficients (one-inflation model, log(pi1/pi_int), baseline-category logit):
 #>             Estimate Std. Error z value Pr(>|z|)    
 #> (Intercept)  -1.6818     0.2723  -6.177 6.54e-10 ***
 #> ---

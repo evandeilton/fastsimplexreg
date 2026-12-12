@@ -36,8 +36,8 @@ simulate(object, nsim = 1, seed = NULL, ...)
 
 ## Value
 
-A `data.frame` with `nsim` columns (`sim_1`, `sim_2`, ...), each a
-simulated response of length `nobs(object)`.
+A `data.frame` with `nsim` columns (`sim_1`, `sim_2`, ...) and one row
+per fitted value; rows dropped by `na.action = na.exclude` are `NA`.
 
 ## See also
 

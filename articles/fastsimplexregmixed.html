@@ -26,7 +26,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -101,6 +101,8 @@ in cluster
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>j</mi><annotation encoding="application/x-tex">j</annotation></semantics></math>,
 conditional on a random effect
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>b</mi><mi>j</mi></msub><mo>∼</mo><msub><mi>N</mi><mi>q</mi></msub><mo stretchy="false" form="prefix">(</mo><mn>0</mn><mo>,</mo><mi mathvariant="normal">Σ</mi><mo stretchy="false" form="postfix">)</mo></mrow><annotation encoding="application/x-tex">b_j \sim N_q(0, \Sigma)</annotation></semantics></math>,
+the response follows the simplex distribution of Barndorff-Nielsen and
+Jorgensen (1991),
 <math display="block" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>y</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>∣</mo><msub><mi>b</mi><mi>j</mi></msub><mo>∼</mo><mrow><mi mathvariant="normal">S</mi><mi mathvariant="normal">i</mi><mi mathvariant="normal">m</mi><mi mathvariant="normal">p</mi><mi mathvariant="normal">l</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">x</mi></mrow><mo stretchy="false" form="prefix">(</mo><msub><mi>μ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>,</mo><msub><mi>ϕ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo><mo>,</mo><mspace width="2.0em"></mspace><mi>g</mi><mo stretchy="false" form="prefix">(</mo><msub><mi>μ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo stretchy="false" form="postfix">)</mo><mo>=</mo><msubsup><mi>x</mi><mrow><mi>i</mi><mi>j</mi></mrow><mi>⊤</mi></msubsup><mi>β</mi><mo>+</mo><msubsup><mi>z</mi><mrow><mi>i</mi><mi>j</mi></mrow><mi>⊤</mi></msubsup><msub><mi>b</mi><mi>j</mi></msub><mo>,</mo><mspace width="2.0em"></mspace><mrow><mi mathvariant="normal">log</mi><mo>⁡</mo></mrow><msub><mi>ϕ</mi><mrow><mi>i</mi><mi>j</mi></mrow></msub><mo>=</mo><msubsup><mi>w</mi><mrow><mi>i</mi><mi>j</mi></mrow><mi>⊤</mi></msubsup><mi>γ</mi><mi>.</mi></mrow><annotation encoding="application/x-tex">
 y_{ij} \mid b_j \sim \mathrm{Simplex}(\mu_{ij}, \phi_{ij}), \qquad
 g(\mu_{ij}) = x_{ij}^\top\beta + z_{ij}^\top b_j, \qquad
@@ -111,7 +113,8 @@ can be <code>logit</code>, <code>probit</code>, <code>cloglog</code>,
 <code>neglog</code> (alias <code>loglog</code>), or
 <code>cauchit</code>; dispersion uses a log link and carries fixed
 effects. Case <code>weights</code> and per-submodel
-<code><a href="https://rdrr.io/r/stats/offset.html" class="external-link">offset()</a></code> terms are also supported.</p>
+<code><a href="https://rdrr.io/r/stats/offset.html" class="external-link">offset()</a></code> terms are also supported; rows with zero weight
+are predicted but do not count as observations.</p>
 <p>Because
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msub><mi>b</mi><mi>j</mi></msub><annotation encoding="application/x-tex">b_j</annotation></semantics></math>
 is unobserved, estimation maximizes the marginal likelihood
@@ -121,9 +124,9 @@ is unobserved, estimation maximizes the marginal likelihood
   N(b; 0, \Sigma)\, \mathrm{d}b,
 </annotation></semantics></math> approximated by <strong>adaptive
 Gauss-Hermite quadrature</strong> (AGHQ; Pinheiro and Bates, 1995). Each
-cluster integral is centered at its posterior mode and scaled by its
-curvature before applying an <code>nAGQ</code>-point Gauss-Hermite rule.
-The covariance
+cluster integral is taken over standardized random effects, centered at
+its posterior mode and scaled by its curvature before applying an
+<code>nAGQ</code>-point Gauss-Hermite rule. The covariance
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi mathvariant="normal">Σ</mi><mo>=</mo><mi>D</mi><msup><mi>D</mi><mi>⊤</mi></msup></mrow><annotation encoding="application/x-tex">\Sigma = D D^\top</annotation></semantics></math>
 is parameterized on an unconstrained log-Cholesky scale so it stays
 positive definite.</p>
@@ -210,8 +213,8 @@ across temperatures <code>temp</code> for 10 crude-oil
 <span><span class="co">#&gt; (Intercept)   0.3406   0.5836</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt; Log-likelihood: 53.17 | AIC: -98.34 | BIC: -92.48 </span></span>
-<span><span class="co">#&gt; Pseudo R-squared: 0.9613 | Observations: 32 | Groups: 10 | nAGQ: 15 | Iterations: 62 </span></span>
-<span><span class="co">#&gt; Convergence: 0 - Converged: relative objective tolerance satisfied.</span></span></code></pre></div>
+<span><span class="co">#&gt; Pseudo R-squared: 0.9613 | Observations: 32 | Groups: 10 | nAGQ: 15 | Iterations: 42 </span></span>
+<span><span class="co">#&gt; Convergence: 0 - Converged: Newton decrement &lt;= grad_tol (max |gradient| = 2.51e-09, Newton decrement = 7.89e-24).</span></span></code></pre></div>
 <p>Variance components and cluster random effects (empirical-Bayes modes
 by default, or AGHQ posterior means via
 <code>method = "mean"</code>):</p>
@@ -276,8 +279,8 @@ by Gauss-Hermite quadrature.</li>
 <span><span class="op">)</span></span>
 <span><span class="co">#&gt;   temp conditional population   marginal</span></span>
 <span><span class="co">#&gt; 1  250   0.1616028 0.07030688 0.07998817</span></span>
-<span><span class="co">#&gt; 2  350   0.3897324 0.20035584 0.21548913</span></span>
-<span><span class="co">#&gt; 3  450   0.6790645 0.45359426 0.45697455</span></span></code></pre></div>
+<span><span class="co">#&gt; 2  350   0.3897324 0.20035584 0.21548912</span></span>
+<span><span class="co">#&gt; 3  450   0.6790645 0.45359425 0.45697455</span></span></code></pre></div>
 </div>
 <div class="section level3">
 <h3 id="diagnostics">Diagnostics<a class="anchor" aria-label="anchor" href="#diagnostics"></a>
@@ -293,11 +296,14 @@ estimated random effects:</p>
 <div class="section level2">
 <h2 id="choosing-nagq-and-performance">4. Choosing <code>nAGQ</code> and performance<a class="anchor" aria-label="anchor" href="#choosing-nagq-and-performance"></a>
 </h2>
-<p><code>nAGQ</code> trades accuracy for cost, and <code>nAGQ = 1</code>
-(Laplace) is not recommended for inference: use
-<code>nAGQ &gt;= 5</code> always, and <code>nAGQ &gt;= 11</code> when
-reporting standard errors or confidence intervals. Because the
-quadrature grid has
+<p><code>nAGQ</code> trades accuracy for cost. <code>nAGQ = 1</code>
+maximizes the Laplace approximation. The integration error depends on
+the cluster sizes and the dispersion: it is small for large clusters
+with moderate dispersion, while small clusters with large dispersion may
+need many quadrature points. Check that the estimates are stable by
+refitting with a larger <code>nAGQ</code>, for example
+<code>update(fit, nAGQ = 25)</code>, and comparing the coefficients (up
+to 200 points are allowed). Because the quadrature grid has
 <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msup><mrow><mi>𝚗</mi><mi>𝙰</mi><mi>𝙶</mi><mi>𝚀</mi></mrow><mi>q</mi></msup><annotation encoding="application/x-tex">\mathtt{nAGQ}^q</annotation></semantics></math>
 nodes per cluster, keep the random-effects dimension small
 (<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>q</mi><mo>≤</mo><mn>3</mn></mrow><annotation encoding="application/x-tex">q \le 3</annotation></semantics></math>).
@@ -306,6 +312,55 @@ For
 the entire per-cluster solver runs in stack arithmetic with no BLAS
 calls inside OpenMP, so cluster parallelism (<code>n_threads</code>)
 scales cleanly.</p>
+<p>When responses lie close to 0 or 1, the conditional density of a
+cluster’s random effect can have several local maxima. The quadrature is
+centered at the highest one, so with few points the approximate
+log-likelihood is discontinuous where the highest maximum changes. Such
+fits give a warning and report the number of clusters in
+<code>n_multimodal</code>; refit them with <code>nAGQ</code> of 25 or
+more.</p>
+<div class="section level3">
+<h3 id="convergence-and-reml">Convergence and REML<a class="anchor" aria-label="anchor" href="#convergence-and-reml"></a>
+</h3>
+<p><code>convergence = 0</code> means that the Newton decrement
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>g</mi><mi>⊤</mi></msup><msup><mi>H</mi><mrow><mi>−</mi><mn>1</mn></mrow></msup><mi>g</mi></mrow><annotation encoding="application/x-tex">g^\top H^{-1} g</annotation></semantics></math>
+is at most <code>grad_tol</code>, with
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>g</mi><annotation encoding="application/x-tex">g</annotation></semantics></math>
+and
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>H</mi><annotation encoding="application/x-tex">H</annotation></semantics></math>
+the gradient and Hessian of the minimized objective at the returned
+point. When
+<math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mi>H</mi><annotation encoding="application/x-tex">H</annotation></semantics></math>
+is not positive definite, the largest absolute gradient component is
+compared with <code>grad_tol</code> instead. The covariates are scaled
+internally, and the Newton decrement does not depend on their units. The
+message gives the final values:</p>
+<div class="sourceCode" id="cb7"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">fit</span><span class="op">$</span><span class="va">message</span></span>
+<span><span class="co">#&gt; [1] "Converged: Newton decrement &lt;= grad_tol (max |gradient| = 2.51e-09, Newton decrement = 7.89e-24)."</span></span></code></pre></div>
+<p>A variance component can be estimated at zero, and a correlation at
+one. The fit then compares the log-likelihood with larger variances, so
+that code 0 is given only when it does not rise from the boundary, and
+no standard error is reported for the corresponding log-Cholesky
+parameter. When the responses lie close to 0 or 1, the log-likelihood
+can also have several local maxima; a few starting points are tried in
+small samples, but a global maximum is not guaranteed.</p>
+<p>With <code>type = "REML"</code>, the dispersion coefficients and the
+variance components maximize the restricted log-likelihood (Patterson
+and Thompson, 1971), in which the mean coefficients are integrated out
+of the marginal likelihood by the Laplace approximation:</p>
+<div class="sourceCode" id="cb8"><pre class="downlit sourceCode r">
+<code class="sourceCode R"><span><span class="va">fit_reml</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/update.html" class="external-link">update</a></span><span class="op">(</span><span class="va">fit</span>, type <span class="op">=</span> <span class="st">"REML"</span><span class="op">)</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span>ML <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/pkg/nlme/man/VarCorr.html" class="external-link">VarCorr</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span><span class="op">[</span><span class="fl">1</span>, <span class="fl">1</span><span class="op">]</span>, REML <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/pkg/nlme/man/VarCorr.html" class="external-link">VarCorr</a></span><span class="op">(</span><span class="va">fit_reml</span><span class="op">)</span><span class="op">[</span><span class="fl">1</span>, <span class="fl">1</span><span class="op">]</span><span class="op">)</span></span>
+<span><span class="co">#&gt;        ML      REML </span></span>
+<span><span class="co">#&gt; 0.3406399 0.3802552</span></span>
+<span><span class="va">fit_reml</span><span class="op">$</span><span class="va">reml_laplace_rise</span></span>
+<span><span class="co">#&gt; [1] 0.5000246 0.5000269</span></span></code></pre></div>
+<p><code>reml_laplace_rise</code> measures the accuracy of that
+approximation: it is 0.5 in every direction when the marginal
+log-likelihood is quadratic in the mean coefficients, and values outside
+0.25 to 0.75 give a warning.</p>
+</div>
 </div>
 <div class="section level2">
 <h2 id="scope">5. Scope<a class="anchor" aria-label="anchor" href="#scope"></a>
@@ -323,6 +378,9 @@ models vignette</a> (Song and Tan, 2000; Song, Qiu, and Tan, 2004).</p>
 <p>Barndorff-Nielsen, O. E. and Jorgensen, B. (1991). Some parametric
 models on the simplex. <em>Journal of Multivariate Analysis</em>,
 <strong>39</strong>(1), 106–116. <a href="https://doi.org/10.1016/0047-259X(91)90008-P" class="external-link uri">https://doi.org/10.1016/0047-259X(91)90008-P</a></p>
+<p>Patterson, H. D. and Thompson, R. (1971). Recovery of inter-block
+information when block sizes are unequal. <em>Biometrika</em>,
+<strong>58</strong>(3), 545–554. <a href="https://doi.org/10.1093/biomet/58.3.545" class="external-link uri">https://doi.org/10.1093/biomet/58.3.545</a></p>
 <p>Pinheiro, J. C. and Bates, D. M. (1995). Approximations to the
 log-likelihood function in the nonlinear mixed-effects model.
 <em>Journal of Computational and Graphical Statistics</em>,

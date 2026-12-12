@@ -53,7 +53,7 @@ print(fit)
 #> Mean link: logit | Dispersion link: log 
 #> Observations: 320 | Groups: 40 | nAGQ: 7 
 #> Log-likelihood: 269.9 | AIC: -531.7 | BIC: -516.7 
-#> Convergence: 0 - Converged: objective stationary (line search reached its floor). 
+#> Convergence: 0 - Converged: Newton decrement <= grad_tol (max |gradient| = 5.58e-09, Newton decrement = 8.66e-19). 
 #> 
 #> Mean coefficients [logit link]:
 #> (Intercept)          x1 
@@ -65,5 +65,5 @@ print(fit)
 #> 
 #> Random-effect covariance (group: g):
 #>             (Intercept)
-#> (Intercept)      0.5618
+#> (Intercept)      0.5617
 ```

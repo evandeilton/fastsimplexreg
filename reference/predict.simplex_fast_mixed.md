@@ -51,7 +51,7 @@ predict(
 - nGH:
 
   Integer number of Gauss-Hermite quadrature nodes used when
-  `type = "marginal"` (default `21L`).
+  `type = "marginal"` (default `21L`, at most `200L`).
 
 - ...:
 
@@ -77,11 +77,11 @@ fit <- fastsimplexregmixed(y ~ x1, random = ~ 1 | g, data = dat,
                            nAGQ = 7, n_threads = 1)
 head(predict(fit))
 #>         1         2         3         4         5         6 
-#> 0.8292126 0.7532871 0.8455117 0.5763876 0.7374397 0.8443745 
+#> 0.8292121 0.7532867 0.8455113 0.5763877 0.7374393 0.8443740 
 head(predict(fit, re.form = NA))
 #>         1         2         3         4         5         6 
-#> 0.6681407 0.5587157 0.6941418 0.3607045 0.5380349 0.6922958 
+#> 0.6681370 0.5587119 0.6941381 0.3607014 0.5380311 0.6922921 
 head(predict(fit, type = "marginal"))
 #>         1         2         3         4         5         6 
-#> 0.6509767 0.5522286 0.6749631 0.3753483 0.5338076 0.6732511 
+#> 0.6509737 0.5522254 0.6749602 0.3753452 0.5338043 0.6732482 
 ```

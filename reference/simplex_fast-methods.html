@@ -13,12 +13,23 @@ Returns the variance-covariance matrix of the estimable
 parameters for &quot;all&quot; (default), &quot;mean&quot; or &quot;dispersion&quot;.
 
 logLik
-Returns the maximized log-likelihood, with attributes df
-(number of estimable parameters; aliased coefficients are not counted)
-and nobs, and class &quot;logLik&quot;.
+Returns the log-likelihood at the estimates, with
+attributes df (number of estimable parameters; aliased coefficients
+are not counted) and nobs, and class &quot;logLik&quot;. For type = &quot;ML&quot; it
+is the maximized log-likelihood; for type = &quot;REML&quot; it is the
+log-likelihood evaluated at the REML estimates, and the maximized
+restricted log-likelihood is stored as reml_logLik.
+
+AIC, BIC
+Information criteria computed from logLik. For
+REML fits they use the log-likelihood evaluated at the REML estimates,
+which is not maximized, and a warning asks to compare models with
+type = &quot;ML&quot; fits.
 
 nobs
-Returns the number of observations used in the fit.
+Returns the number of observations with positive prior
+weight, as stats::nobs() does for glm fits. It is also used by
+df.residual and BIC.
 
 fitted
 Returns the fitted means (model = &quot;mean&quot;) or fitted
@@ -37,6 +48,11 @@ continuous simplex distribution),
 variance),
 &quot;stdscor&quot; (standardized score residuals), and
 &quot;adjvar&quot; (adjusted dependent variable on the mean link scale).
+With prior weights \(w_i\), the Pearson, deviance, standardized
+Pearson and standardized score residuals are multiplied by
+\(\sqrt{w_i}\), as in stats::residuals.glm(), so that the squared
+deviance residuals sum to the scaled deviance. The quantile, response and
+adjusted-dependent residuals are not weighted.
 
 confint
 Returns Wald confidence intervals
@@ -50,8 +66,9 @@ na.exclude), or NULL for unweighted fits.
 
 deviance
 Returns the unscaled deviance
-\(\sum_i d(y_i;\hat\mu_i)\), or type = &quot;scaled&quot; for
-\(\sum_i d(y_i;\hat\mu_i)/\hat\phi_i\).
+\(\sum_i w_i\, d(y_i;\hat\mu_i)\), or type = &quot;scaled&quot; for
+\(\sum_i w_i\, d(y_i;\hat\mu_i)/\hat\phi_i\), with \(w_i\) the
+prior weights (1 when absent).
 
 anova
 Compares two or more nested &quot;simplex_fast&quot; and/or
@@ -59,7 +76,12 @@ Compares two or more nested &quot;simplex_fast&quot; and/or
 boundary = TRUE (default) and a consecutive pair differs solely by
 adding one random effect (unchanged fixed-effect degrees of freedom),
 computes the boundary-adjusted chi-bar-squared p-value of Self and Liang
-(1987) and Stram and Lee (1994).
+(1987) and Stram and Lee (1994). REML fits are compared through their
+restricted log-likelihoods reml_logLik, and only with other REML fits
+of the same kind (fixed-effects or mixed) that share the estimable mean
+design, response, prior weights, mean offset and mean link; any other
+combination involving a REML fit is an error asking to refit with
+type = &quot;ML&quot;.
 
 extractAIC
 Returns c(edf, AIC) with penalty k (default 2),
@@ -67,13 +89,20 @@ enabling compatibility with stepwise selection utilities.
 
 hatvalues
 Returns diagonal leverage values
-\(h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i\) from the
-expected Fisher information weights of the mean submodel.
+\(h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i\), with
+\(W_\mu = \mathrm{diag}(w_{\mu,i})\) the expected Fisher information
+weights of the mean submodel, \(w_{\mu,i} = w_i (\mu_i')^2
+    [1/\{\hat\phi_i \hat u_i^3\} + 3/\hat u_i]\),
+\(\hat u_i = \hat\mu_i(1 - \hat\mu_i)\), which include the prior
+weights \(w_i\). They sum to the number of estimable mean
+coefficients. A mean saturated at the numerical boundary of the link
+has leverage 0, as it does not contribute to the score.
 
 cooks.distance
 Returns approximate Cook's distances
 \(D_i = r_{S,i}^2 \, h_{ii} / \{p_{\mathrm{est}} (1 - h_{ii})^2\}\)
-combining standardized score residuals and leverages.
+combining the (weighted) standardized score residuals and the
+leverages.
 
 estfun, bread
 sandwich methods returning the per-observation
@@ -117,12 +146,23 @@ Returns the variance-covariance matrix of the estimable
 parameters for &quot;all&quot; (default), &quot;mean&quot; or &quot;dispersion&quot;.
 
 logLik
-Returns the maximized log-likelihood, with attributes df
-(number of estimable parameters; aliased coefficients are not counted)
-and nobs, and class &quot;logLik&quot;.
+Returns the log-likelihood at the estimates, with
+attributes df (number of estimable parameters; aliased coefficients
+are not counted) and nobs, and class &quot;logLik&quot;. For type = &quot;ML&quot; it
+is the maximized log-likelihood; for type = &quot;REML&quot; it is the
+log-likelihood evaluated at the REML estimates, and the maximized
+restricted log-likelihood is stored as reml_logLik.
+
+AIC, BIC
+Information criteria computed from logLik. For
+REML fits they use the log-likelihood evaluated at the REML estimates,
+which is not maximized, and a warning asks to compare models with
+type = &quot;ML&quot; fits.
 
 nobs
-Returns the number of observations used in the fit.
+Returns the number of observations with positive prior
+weight, as stats::nobs() does for glm fits. It is also used by
+df.residual and BIC.
 
 fitted
 Returns the fitted means (model = &quot;mean&quot;) or fitted
@@ -141,6 +181,11 @@ continuous simplex distribution),
 variance),
 &quot;stdscor&quot; (standardized score residuals), and
 &quot;adjvar&quot; (adjusted dependent variable on the mean link scale).
+With prior weights \(w_i\), the Pearson, deviance, standardized
+Pearson and standardized score residuals are multiplied by
+\(\sqrt{w_i}\), as in stats::residuals.glm(), so that the squared
+deviance residuals sum to the scaled deviance. The quantile, response and
+adjusted-dependent residuals are not weighted.
 
 confint
 Returns Wald confidence intervals
@@ -154,8 +199,9 @@ na.exclude), or NULL for unweighted fits.
 
 deviance
 Returns the unscaled deviance
-\(\sum_i d(y_i;\hat\mu_i)\), or type = &quot;scaled&quot; for
-\(\sum_i d(y_i;\hat\mu_i)/\hat\phi_i\).
+\(\sum_i w_i\, d(y_i;\hat\mu_i)\), or type = &quot;scaled&quot; for
+\(\sum_i w_i\, d(y_i;\hat\mu_i)/\hat\phi_i\), with \(w_i\) the
+prior weights (1 when absent).
 
 anova
 Compares two or more nested &quot;simplex_fast&quot; and/or
@@ -163,7 +209,12 @@ Compares two or more nested &quot;simplex_fast&quot; and/or
 boundary = TRUE (default) and a consecutive pair differs solely by
 adding one random effect (unchanged fixed-effect degrees of freedom),
 computes the boundary-adjusted chi-bar-squared p-value of Self and Liang
-(1987) and Stram and Lee (1994).
+(1987) and Stram and Lee (1994). REML fits are compared through their
+restricted log-likelihoods reml_logLik, and only with other REML fits
+of the same kind (fixed-effects or mixed) that share the estimable mean
+design, response, prior weights, mean offset and mean link; any other
+combination involving a REML fit is an error asking to refit with
+type = &quot;ML&quot;.
 
 extractAIC
 Returns c(edf, AIC) with penalty k (default 2),
@@ -171,13 +222,20 @@ enabling compatibility with stepwise selection utilities.
 
 hatvalues
 Returns diagonal leverage values
-\(h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i\) from the
-expected Fisher information weights of the mean submodel.
+\(h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i\), with
+\(W_\mu = \mathrm{diag}(w_{\mu,i})\) the expected Fisher information
+weights of the mean submodel, \(w_{\mu,i} = w_i (\mu_i')^2
+    [1/\{\hat\phi_i \hat u_i^3\} + 3/\hat u_i]\),
+\(\hat u_i = \hat\mu_i(1 - \hat\mu_i)\), which include the prior
+weights \(w_i\). They sum to the number of estimable mean
+coefficients. A mean saturated at the numerical boundary of the link
+has leverage 0, as it does not contribute to the score.
 
 cooks.distance
 Returns approximate Cook's distances
 \(D_i = r_{S,i}^2 \, h_{ii} / \{p_{\mathrm{est}} (1 - h_{ii})^2\}\)
-combining standardized score residuals and leverages.
+combining the (weighted) standardized score residuals and the
+leverages.
 
 estfun, bread
 sandwich methods returning the per-observation
@@ -215,7 +273,7 @@ preserving the multi-part (|) Formula structure.
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -267,12 +325,23 @@ dispersion submodel.</p></dd>
 parameters for <code>"all"</code> (default), <code>"mean"</code> or <code>"dispersion"</code>.</p></dd>
 
 <dt><code>logLik</code></dt>
-<dd><p>Returns the maximized log-likelihood, with attributes <code>df</code>
-(number of estimable parameters; aliased coefficients are not counted)
-and <code>nobs</code>, and class <code>"logLik"</code>.</p></dd>
+<dd><p>Returns the log-likelihood at the estimates, with
+attributes <code>df</code> (number of estimable parameters; aliased coefficients
+are not counted) and <code>nobs</code>, and class <code>"logLik"</code>. For <code>type = "ML"</code> it
+is the maximized log-likelihood; for <code>type = "REML"</code> it is the
+log-likelihood evaluated at the REML estimates, and the maximized
+restricted log-likelihood is stored as <code>reml_logLik</code>.</p></dd>
+
+<dt><code>AIC</code>, <code>BIC</code></dt>
+<dd><p>Information criteria computed from <code>logLik</code>. For
+REML fits they use the log-likelihood evaluated at the REML estimates,
+which is not maximized, and a warning asks to compare models with
+<code>type = "ML"</code> fits.</p></dd>
 
 <dt><code>nobs</code></dt>
-<dd><p>Returns the number of observations used in the fit.</p></dd>
+<dd><p>Returns the number of observations with positive prior
+weight, as <code><a href="https://rdrr.io/r/stats/nobs.html" class="external-link">stats::nobs()</a></code> does for <code>glm</code> fits. It is also used by
+<code>df.residual</code> and <code>BIC</code>.</p></dd>
 
 <dt><code>fitted</code></dt>
 <dd><p>Returns the fitted means (<code>model = "mean"</code>) or fitted
@@ -290,7 +359,12 @@ continuous simplex distribution),
 <code>"stdPerr"</code> (standardized Pearson residuals using the exact simplex
 variance),
 <code>"stdscor"</code> (standardized score residuals), and
-<code>"adjvar"</code> (adjusted dependent variable on the mean link scale).</p></dd>
+<code>"adjvar"</code> (adjusted dependent variable on the mean link scale).
+With prior weights \(w_i\), the Pearson, deviance, standardized
+Pearson and standardized score residuals are multiplied by
+\(\sqrt{w_i}\), as in <code><a href="https://rdrr.io/r/stats/glm.summaries.html" class="external-link">stats::residuals.glm()</a></code>, so that the squared
+deviance residuals sum to the scaled deviance. The quantile, response and
+adjusted-dependent residuals are not weighted.</p></dd>
 
 <dt><code>confint</code></dt>
 <dd><p>Returns Wald confidence intervals
@@ -304,8 +378,9 @@ variance),
 
 <dt><code>deviance</code></dt>
 <dd><p>Returns the unscaled deviance
-\(\sum_i d(y_i;\hat\mu_i)\), or <code>type = "scaled"</code> for
-\(\sum_i d(y_i;\hat\mu_i)/\hat\phi_i\).</p></dd>
+\(\sum_i w_i\, d(y_i;\hat\mu_i)\), or <code>type = "scaled"</code> for
+\(\sum_i w_i\, d(y_i;\hat\mu_i)/\hat\phi_i\), with \(w_i\) the
+prior weights (1 when absent).</p></dd>
 
 <dt><code>anova</code></dt>
 <dd><p>Compares two or more nested <code>"simplex_fast"</code> and/or
@@ -313,7 +388,12 @@ variance),
 <code>boundary = TRUE</code> (default) and a consecutive pair differs solely by
 adding one random effect (unchanged fixed-effect degrees of freedom),
 computes the boundary-adjusted chi-bar-squared p-value of Self and Liang
-(1987) and Stram and Lee (1994).</p></dd>
+(1987) and Stram and Lee (1994). REML fits are compared through their
+restricted log-likelihoods <code>reml_logLik</code>, and only with other REML fits
+of the same kind (fixed-effects or mixed) that share the estimable mean
+design, response, prior weights, mean offset and mean link; any other
+combination involving a REML fit is an error asking to refit with
+<code>type = "ML"</code>.</p></dd>
 
 <dt><code>extractAIC</code></dt>
 <dd><p>Returns <code>c(edf, AIC)</code> with penalty <code>k</code> (default <code>2</code>),
@@ -321,13 +401,20 @@ enabling compatibility with stepwise selection utilities.</p></dd>
 
 <dt><code>hatvalues</code></dt>
 <dd><p>Returns diagonal leverage values
-\(h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i\) from the
-expected Fisher information weights of the mean submodel.</p></dd>
+\(h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i\), with
+\(W_\mu = \mathrm{diag}(w_{\mu,i})\) the expected Fisher information
+weights of the mean submodel, \(w_{\mu,i} = w_i (\mu_i')^2
+    [1/\{\hat\phi_i \hat u_i^3\} + 3/\hat u_i]\),
+\(\hat u_i = \hat\mu_i(1 - \hat\mu_i)\), which include the prior
+weights \(w_i\). They sum to the number of estimable mean
+coefficients. A mean saturated at the numerical boundary of the link
+has leverage 0, as it does not contribute to the score.</p></dd>
 
 <dt><code>cooks.distance</code></dt>
 <dd><p>Returns approximate Cook's distances
 \(D_i = r_{S,i}^2 \, h_{ii} / \{p_{\mathrm{est}} (1 - h_{ii})^2\}\)
-combining standardized score residuals and leverages.</p></dd>
+combining the (weighted) standardized score residuals and the
+leverages.</p></dd>
 
 <dt><code>estfun</code>, <code>bread</code></dt>
 <dd><p><span class="pkg">sandwich</span> methods returning the per-observation
@@ -371,6 +458,12 @@ preserving the multi-part (<code>|</code>) <span class="pkg">Formula</span> stru
 <span></span>
 <span><span class="co"># S3 method for class 'simplex_fast'</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/stats/nobs.html" class="external-link">nobs</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'simplex_fast'</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/AIC.html" class="external-link">AIC</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span>, k <span class="op">=</span> <span class="fl">2</span><span class="op">)</span></span>
+<span></span>
+<span><span class="co"># S3 method for class 'simplex_fast'</span></span>
+<span><span class="fu"><a href="https://rdrr.io/r/stats/AIC.html" class="external-link">BIC</a></span><span class="op">(</span><span class="va">object</span>, <span class="va">...</span><span class="op">)</span></span>
 <span></span>
 <span><span class="co"># S3 method for class 'simplex_fast'</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/stats/fitted.values.html" class="external-link">fitted</a></span><span class="op">(</span><span class="va">object</span>, model <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"mean"</span>, <span class="st">"dispersion"</span><span class="op">)</span>, <span class="va">...</span><span class="op">)</span></span>
@@ -446,6 +539,11 @@ or <code>"dispersion"</code>.</p></dd>
 fitted <code>"simplex_fast"</code> or <code>"simplex_fast_mixed"</code> models to compare).</p></dd>
 
 
+<dt id="arg-k">k<a class="anchor" aria-label="anchor" href="#arg-k"></a></dt>
+<dd><p>For <code>AIC</code> and <code>extractAIC</code>, numeric penalty per parameter (defaults
+to <code>2</code>).</p></dd>
+
+
 <dt id="arg-type">type<a class="anchor" aria-label="anchor" href="#arg-type"></a></dt>
 <dd><p>For <code>residuals</code>, one of <code>"quantile"</code>, <code>"response"</code>, <code>"pearson"</code>,
 <code>"deviance"</code>, <code>"stdPerr"</code>, <code>"stdscor"</code> or <code>"adjvar"</code>. For <code>deviance</code>,
@@ -459,7 +557,7 @@ fitted <code>"simplex_fast"</code> or <code>"simplex_fast_mixed"</code> models t
 
 <dt id="arg-boundary">boundary<a class="anchor" aria-label="anchor" href="#arg-boundary"></a></dt>
 <dd><p>For <code>anova</code>, logical; when <code>TRUE</code> (default), applies the
-exact 50:50 chi-bar-squared mixture p-value (\(\frac{1}{2}\chi^2_0 +
+asymptotic 50:50 chi-bar-squared mixture p-value (\(\frac{1}{2}\chi^2_0 +
 \frac{1}{2}\chi^2_1\) when comparing fixed vs. one random effect, or
 \(\frac{1}{2}\chi^2_{q_0} + \frac{1}{2}\chi^2_{q_0+1}\) when comparing
 \(q_0\) vs. \(q_0 + 1\) random effects with identical fixed-effect
@@ -470,10 +568,6 @@ distribution.</p></dd>
 <dt id="arg-scale">scale<a class="anchor" aria-label="anchor" href="#arg-scale"></a></dt>
 <dd><p>For <code>extractAIC</code>, unused scale parameter retained for generic
 compatibility.</p></dd>
-
-
-<dt id="arg-k">k<a class="anchor" aria-label="anchor" href="#arg-k"></a></dt>
-<dd><p>For <code>extractAIC</code>, numeric penalty per parameter (defaults to <code>2</code>).</p></dd>
 
 
 <dt id="arg-formula-">formula.<a class="anchor" aria-label="anchor" href="#arg-formula-"></a></dt>
@@ -504,8 +598,8 @@ Defaults to all.</p></dd>
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p><code>coef</code>, <code>fitted</code>, <code>residuals</code>, <code>hatvalues</code>, <code>cooks.distance</code> and
-<code>nobs</code> return numeric vectors; <code>vcov</code>, <code>confint</code>, <code>model.matrix</code>, <code>estfun</code>
+    <p><code>coef</code>, <code>fitted</code>, <code>residuals</code>, <code>hatvalues</code>, <code>cooks.distance</code>, <code>AIC</code>,
+<code>BIC</code> and <code>nobs</code> return numeric vectors; <code>vcov</code>, <code>confint</code>, <code>model.matrix</code>, <code>estfun</code>
 and <code>bread</code> return matrices; <code>logLik</code> returns a <code>"logLik"</code> object;
 <code>deviance</code> returns a single number; <code>extractAIC</code> returns a length-2 numeric
 vector; <code>anova</code> returns an <code>"anova"</code> data frame; <code>terms</code>, <code>formula</code> and
@@ -603,7 +697,7 @@ the Simplex Distribution.
 <span class="r-out co"><span class="r-pr">#&gt;</span> 6           1 -0.8204684</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/formula.html" class="external-link">formula</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> y ~ x1 | z1</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;environment: 0x5d2d252d74d0&gt;</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> &lt;environment: 0x63de76d09030&gt;</span>
 <span class="r-in"><span></span></span>
 </code></pre></div>
     </div>

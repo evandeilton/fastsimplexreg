@@ -23,7 +23,10 @@ dispersions (model = &quot;dispersion&quot;), respecting na.exclude().
 residuals
 Returns marginal residuals: &quot;quantile&quot; (default),
 &quot;response&quot;, &quot;pearson&quot;, &quot;deviance&quot;, &quot;stdPerr&quot;, &quot;stdscor&quot;, or
-&quot;adjvar&quot;.
+&quot;adjvar&quot;. With prior weights \(w_{ij}\), &quot;pearson&quot;,
+&quot;deviance&quot;, &quot;stdPerr&quot; and &quot;stdscor&quot; include the factor
+\(\sqrt{w_{ij}}\), as in stats::residuals.glm();
+&quot;quantile&quot;, &quot;response&quot; and &quot;adjvar&quot; are unweighted.
 
 deviance
 Returns the marginal unscaled deviance
@@ -32,7 +35,7 @@ Returns the marginal unscaled deviance
 
 nobs, ngrps
 Return the number of observations and the number of
-clusters.
+clusters with positive weight.
 
 formula, terms, model.frame, model.matrix
 Return the model
@@ -72,7 +75,10 @@ dispersions (model = &quot;dispersion&quot;), respecting na.exclude().
 residuals
 Returns marginal residuals: &quot;quantile&quot; (default),
 &quot;response&quot;, &quot;pearson&quot;, &quot;deviance&quot;, &quot;stdPerr&quot;, &quot;stdscor&quot;, or
-&quot;adjvar&quot;.
+&quot;adjvar&quot;. With prior weights \(w_{ij}\), &quot;pearson&quot;,
+&quot;deviance&quot;, &quot;stdPerr&quot; and &quot;stdscor&quot; include the factor
+\(\sqrt{w_{ij}}\), as in stats::residuals.glm();
+&quot;quantile&quot;, &quot;response&quot; and &quot;adjvar&quot; are unweighted.
 
 deviance
 Returns the marginal unscaled deviance
@@ -81,7 +87,7 @@ Returns the marginal unscaled deviance
 
 nobs, ngrps
 Return the number of observations and the number of
-clusters.
+clusters with positive weight.
 
 formula, terms, model.frame, model.matrix
 Return the model
@@ -105,7 +111,7 @@ arguments.
 
     <a class="navbar-brand me-2" href="../index.html">fastsimplexreg</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">0.3.1.9000</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -167,7 +173,10 @@ dispersions (<code>model = "dispersion"</code>), respecting <code><a href="https
 <dt><code>residuals</code></dt>
 <dd><p>Returns marginal residuals: <code>"quantile"</code> (default),
 <code>"response"</code>, <code>"pearson"</code>, <code>"deviance"</code>, <code>"stdPerr"</code>, <code>"stdscor"</code>, or
-<code>"adjvar"</code>.</p></dd>
+<code>"adjvar"</code>. With prior weights \(w_{ij}\), <code>"pearson"</code>,
+<code>"deviance"</code>, <code>"stdPerr"</code> and <code>"stdscor"</code> include the factor
+\(\sqrt{w_{ij}}\), as in <code><a href="https://rdrr.io/r/stats/glm.summaries.html" class="external-link">stats::residuals.glm()</a></code>;
+<code>"quantile"</code>, <code>"response"</code> and <code>"adjvar"</code> are unweighted.</p></dd>
 
 <dt><code>deviance</code></dt>
 <dd><p>Returns the marginal unscaled deviance
@@ -176,7 +185,7 @@ dispersions (<code>model = "dispersion"</code>), respecting <code><a href="https
 
 <dt><code>nobs</code>, <code>ngrps</code></dt>
 <dd><p>Return the number of observations and the number of
-clusters.</p></dd>
+clusters with positive weight.</p></dd>
 
 <dt><code>formula</code>, <code>terms</code>, <code>model.frame</code>, <code>model.matrix</code></dt>
 <dd><p>Return the model
@@ -322,21 +331,21 @@ refitted <code>"simplex_gee"</code> object or unevaluated call.</p>
 <span class="r-in"><span>                      corr <span class="op">=</span> <span class="st">"Exc"</span>, n_threads <span class="op">=</span> <span class="fl">1L</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/coef.html" class="external-link">coef</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>       (Intercept)                x1 (phi)_(Intercept) </span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>       -0.01274293        0.51958728        0.84011431 </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>       -0.01275067        0.51920762        0.85689426 </span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/vcov.html" class="external-link">vcov</a></span><span class="op">(</span><span class="va">fit</span>, type <span class="op">=</span> <span class="st">"robust"</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>                     (Intercept)            x1 (phi)_(Intercept)</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)        0.0054176896 -0.0001913157       0.003374854</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> x1                -0.0001913157  0.0023234861      -0.001403882</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> (phi)_(Intercept)  0.0033748535 -0.0014038820       0.021372586</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)        0.0053608444 -0.0001698323       0.003361709</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> x1                -0.0001698323  0.0023011039      -0.001368168</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> (phi)_(Intercept)  0.0033617087 -0.0013681684       0.021374393</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/confint.html" class="external-link">confint</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>                       2.5 %    97.5 %</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)       -0.157006 0.1315201</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> x1                 0.425112 0.6140625</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> (phi)_(Intercept)  0.553580 1.1266486</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>                        2.5 %    97.5 %</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> (Intercept)       -0.1562549 0.1307536</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> x1                 0.4251885 0.6132267</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> (phi)_(Intercept)  0.5703478 1.1434407</span>
 <span class="r-in"><span><span class="fu"><a href="ngrps.html">ngrps</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> [1] 30</span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/stats/deviance.html" class="external-link">deviance</a></span><span class="op">(</span><span class="va">fit</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 277.9958</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] 277.9883</span>
 <span class="r-in"><span></span></span>
 </code></pre></div>
     </div>
