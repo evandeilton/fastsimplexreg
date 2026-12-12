@@ -16,7 +16,6 @@ fastsimplexreg(
   n_threads = 1L,
   inference = TRUE,
   information = c("observed", "expected"),
-  hessian_rel_step = 1e-05,
   trace = FALSE,
   subset = NULL,
   na.action = stats::na.omit,
@@ -73,8 +72,9 @@ offset-aware link-specific starting values are computed in C++. \code{beta} and
 \item{rel_tol}{Numeric; tolerance on the relative change of the objective
 between iterations, \eqn{|f_{k-1} - f_k| / (1 + |f_{k-1}|)}.}
 
-\item{grad_tol}{Numeric; absolute tolerance on the infinity norm of the
-gradient of the negative log-likelihood.}
+\item{grad_tol}{Numeric; convergence tolerance on the Newton decrement
+\eqn{g^\top H^{-1} g} when the Hessian \eqn{H} is positive definite, and on
+\eqn{\max_j |g_j|} otherwise (see Details).}
 
 \item{n_threads}{Integer number of OpenMP threads. Use \code{0L} to request all
 threads available to the backend. Defaults to \code{1L} (serial). Results are
@@ -86,16 +86,14 @@ variance-covariance matrix and the standard errors.}
 
 \item{information}{Character; which information matrix to invert for the
 standard errors. \code{"observed"} (default) uses the exact analytic observed
-information (negative Hessian of the log-likelihood). \code{"expected"} uses the
+information (negative Hessian of the log-likelihood), as recommended by
+Efron and Hinkley (1978). \code{"expected"} uses the
 exact closed-form Fisher information, which for the simplex distribution is
 block diagonal in \eqn{(\beta, \gamma)} and positive definite by
 construction.}
 
-\item{hessian_rel_step}{Numeric; positive scalar retained for interface
-compatibility. Observed information for fixed-effects models is evaluated
-analytically.}
-
-\item{trace}{Logical; if \code{TRUE}, prints optimizer progress.}
+\item{trace}{Logical; if \code{TRUE}, prints optimizer progress. The gradient shown
+refers to covariates scaled to unit root mean square.}
 
 \item{subset}{Optional expression selecting a subset of observations,
 evaluated inside \code{data} as in \code{\link[stats:lm]{stats::lm()}} -- for example
@@ -115,22 +113,23 @@ An \code{NA} in a logical subset drops that row.}
 
 \item{control}{Optional control list created by \code{\link[=fastsimplexreg.control]{fastsimplexreg.control()}}.
 When supplied, its entries supply defaults for \code{maxit}, \code{rel_tol},
-\code{grad_tol}, \code{n_threads}, \code{inference}, \code{information}, \code{hessian_rel_step}
-and \code{trace} unless overridden by explicit arguments in the call.}
+\code{grad_tol}, \code{n_threads}, \code{inference}, \code{information} and \code{trace} unless
+overridden by explicit arguments in the call.}
 
 \item{link.phi}{Character string selecting the dispersion link: \code{"log"}
 (default), \code{"sqrt"} or \code{"identity"}.}
 
 \item{type}{Character string selecting the estimation criterion: \code{"ML"}
-(default, maximum likelihood) or \code{"REML"} (restricted maximum likelihood,
-adjusting dispersion estimation for the degrees of freedom used by the mean
-submodel).}
+(default, maximum likelihood) or \code{"REML"} (Cox--Reid restricted maximum
+likelihood for the dispersion coefficients, based on the observed
+information of the mean coefficients; see Details).}
 
 \item{weights}{Optional non-negative finite prior observation weights with
 strictly positive sum. In \code{fastsimplexreg()}, evaluated inside \code{data} first
 and then in the calling frame (matching \code{\link[stats:lm]{stats::lm()}} and \code{\link[stats:glm]{stats::glm()}})
 and aligned with \code{subset} and \code{na.action}. In \code{fastsimplexreg.fit()}, a
-numeric vector of length \code{length(y)}.}
+numeric vector of length \code{length(y)}. A coefficient that cannot be estimated
+from the observations with positive weight is \code{NA}, as in \code{\link[stats:glm]{stats::glm()}}.}
 
 \item{X}{For \code{fastsimplexreg.fit()}, numeric design matrix for the mean
 submodel.}
@@ -150,12 +149,17 @@ aliased columns), \code{aliased}, \code{standard_errors}, \code{vcov}, \code{hes
 \code{dispersion.values} (fitted dispersions), \code{linear.predictors}, \code{residuals}
 (response residuals), \code{pseudo.r.squared} (squared correlation between
 \eqn{g(y)} and \eqn{\hat\eta_\mu}, following Ferrari and Cribari-Neto,
-2004; \code{0} for intercept-only fits), \code{logLik}, \code{AIC}, \code{BIC}, \code{nobs},
-\code{df.residual}, \code{convergence}, \code{message}, \code{iterations}, \code{gradient} and the
-stored \code{terms}/\code{design} metadata used for prediction. Inference
-diagnostics are also stored: \code{vcov_rank}, \code{vcov_pseudo},
+2004; \code{0} for intercept-only fits), \code{logLik}, \code{AIC}, \code{BIC},
+\code{estimation_type} (\code{"ML"} or \code{"REML"}), \code{reml_logLik} (for \code{type = "REML"},
+the restricted log-likelihood \eqn{\ell_R(\hat\gamma)} at the estimate, in
+the units of the data; \code{NULL} otherwise), \code{nobs} (number of observations with positive weight,
+also used by \code{df.residual} and \code{BIC}), \code{df.residual}, \code{convergence},
+\code{message}, \code{iterations}, \code{gradient} and the stored \code{terms}/\code{design}
+metadata used for prediction. Inference diagnostics are also stored: \code{vcov_rank}, \code{vcov_pseudo},
 \code{vcov_eigenvalues}, \code{vcov_condition} and \code{n_saturated}. Standard errors of
-unidentified parameters are \code{NA}, never \code{0}.
+unidentified parameters are \code{NA}, never \code{0}. For \code{type = "REML"},
+\code{logLik}, \code{AIC} and \code{BIC} are computed from the log-likelihood evaluated
+at the REML estimates, not from the maximized log-likelihood.
 
 For \code{fastsimplexreg.fit()}, a plain list containing the estimation and
 inference components without formula/model-frame metadata.
@@ -180,6 +184,87 @@ with optional restricted maximum likelihood (\code{type = "REML"}) for
 small-sample dispersion bias reduction. The log-likelihood, analytic score,
 analytic observed and expected information matrices, link transformations and
 native optimizer run entirely in C++ with optional OpenMP parallelism.
+}
+\details{
+With prior weights \eqn{w_i}, the log-likelihood is
+\eqn{\ell(\beta, \gamma) = \sum_i w_i \{-\frac{1}{2}\log(2\pi\phi_i) -
+\frac{3}{2}\log[y_i(1 - y_i)] - d(y_i; \mu_i)/(2\phi_i)\}}, with unit
+deviance \eqn{d(y; \mu) = (y - \mu)^2 / \{y(1 - y)\mu^2(1 - \mu)^2\}}.
+
+\strong{REML.} With \code{type = "REML"}, the dispersion coefficients maximize the
+Cox--Reid (1987) adjusted profile log-likelihood
+\deqn{\ell_R(\gamma) = \ell(\hat\beta_\gamma, \gamma) -
+  \frac{1}{2} \log\det J_{\beta\beta}(\hat\beta_\gamma, \gamma),}
+where \eqn{\hat\beta_\gamma} is the maximum likelihood estimate of
+\eqn{\beta} for fixed \eqn{\gamma} and
+\deqn{J_{\beta\beta} = -\frac{\partial^2 \ell}{\partial\beta\,
+  \partial\beta^\top} = X^\top \mathrm{diag}\{w_i c_i / \phi_i\} X,
+  \qquad c_i = \frac{1}{2} \frac{\partial^2 d(y_i; \mu_i)}{\partial
+  \eta_i^2} = \frac{1}{2}\{d_{\mu\mu}(\mu_i')^2 + d_\mu \mu_i''\},}
+is the observed information of the mean coefficients (\eqn{\mu_i'} and
+\eqn{\mu_i''} are derivatives of the inverse mean link). The mean and
+dispersion parameters are orthogonal, so the adjustment accounts for the
+\eqn{p} estimable mean coefficients. The reported mean coefficients are
+\eqn{\hat\beta_{\hat\gamma}}. \eqn{\ell_R} is maximized by BFGS on its
+analytic gradient, which includes the dependence of \eqn{\hat\beta_\gamma}
+on \eqn{\gamma}. \eqn{\ell_R} is defined only where
+\eqn{J_{\beta\beta}} is positive definite, and it can be unbounded above
+near dispersion values where \eqn{J_{\beta\beta}} becomes singular, so the
+reported estimate is an interior local maximum of \eqn{\ell_R}. Trial
+points where \eqn{J_{\beta\beta}} is not positive definite are rejected by
+the line search. Unless \code{start} is supplied, the optimizer starts from the
+maximum likelihood estimates and, if that run does not converge, restarts
+from the default starting values and then from the maximum likelihood fit with
+constant dispersion; when no run reaches a stationary point, the fit is
+returned with \code{convergence = 2}. With at most 200
+observations of positive weight, the first two runs are always made and the stationary
+point with the larger \eqn{\ell_R} is returned. Other local maxima can exist;
+supply \code{start} to check for them.
+
+\strong{Units of the covariates.} The optimizer works with the columns of both
+design matrices divided by their root mean squares, and all results are
+returned in the original units. Multiplying a covariate by \eqn{s} divides its
+coefficient and standard error by \eqn{s} and leaves the fitted values and the
+log-likelihood unchanged. The restricted log-likelihood \eqn{\ell_R} contains
+\eqn{\log\det J_{\beta\beta}} in the units of the data, so it decreases by
+\eqn{\log s} when the covariate is in the mean submodel.
+
+\strong{Convergence.} At the returned estimate, with gradient \eqn{g} and
+Hessian \eqn{H} of the minimized objective (the negative log-likelihood or,
+for the REML dispersion coefficients, \eqn{-\ell_R}), \code{convergence = 0}
+means that the Newton decrement \eqn{g^\top H^{-1} g \le} \code{grad_tol} when
+\eqn{H} is positive definite, and that \eqn{\max_j |g_j| \le} \code{grad_tol},
+with the columns of the designs scaled to unit root mean square, when it is
+not. The Newton decrement does not depend on the units of the covariates; it
+is proportional to the weights, as the information is. To first order,
+\eqn{|\hat\theta_j - \theta^*_j| \le
+(g^\top H^{-1} g)^{1/2}\,\mathrm{SE}(\hat\theta_j)}, with the standard
+error from \eqn{H^{-1}}, so with a positive definite \eqn{H} the default
+bounds the error by \eqn{10^{-3}} standard errors. Weights with a very small
+sum give large standard errors and therefore a loose bound.
+\code{convergence = 1} means that \code{maxit} iterations were used without meeting
+this condition, and \code{convergence = 2} that the optimizer stopped at a
+point that does not meet it; \code{message} states the final
+\eqn{\max_j |g_j|} in the original units and the Newton decrement.
+
+With the \code{sqrt} and \code{identity} dispersion links, the likelihood is unbounded
+when the dispersion linear predictor of an observation fitted almost exactly
+can approach zero, and then no maximum likelihood estimate exists. A fitted
+dispersion that collapses toward zero produces a warning; with these two
+links it is also reported as \code{convergence = 2}.
+
+With constant dispersion (intercept-only dispersion submodel without a
+dispersion offset), \eqn{J_{\beta\beta} \propto 1/\phi} and
+\eqn{\hat\beta} does not depend on \eqn{\phi}, so the REML estimate has
+the closed form
+\deqn{\hat\phi_{\mathrm{REML}} = \frac{\sum_i w_i\, d(y_i;
+  \hat\mu_i)}{\sum_i w_i - p},}
+with \eqn{\hat\mu_i} the maximum likelihood fitted means. For REML fits,
+standard errors come from the information matrix of \eqn{\ell} (observed
+or expected, as set by \code{information}) evaluated at the REML estimates, and
+\code{logLik}, \code{AIC} and \code{BIC} use \eqn{\ell} evaluated at the REML estimates,
+which is not a maximized log-likelihood. \code{AIC()}, \code{BIC()} and \code{glance()}
+warn for REML fits; compare models by AIC or BIC with \code{type = "ML"} fits.
 }
 \examples{
 # Simulated data with variable dispersion.

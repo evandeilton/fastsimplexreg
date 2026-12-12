@@ -18,7 +18,9 @@
 }
 \value{
 A \code{data.frame} with \code{nsim} columns (\code{sim_1}, \code{sim_2}, ...), each of
-length \code{nobs(object)}, with the \code{"seed"} attribute attached.
+the length of \code{fitted(object)}, with the \code{"seed"} attribute attached.
+Observations with zero weight are simulated too, and rows dropped by
+\code{\link[stats:na.exclude]{stats::na.exclude()}} are \code{NA}.
 }
 \description{
 Simulates response vectors in \eqn{[0, 1]} from a fitted \code{"simplex_zois"}

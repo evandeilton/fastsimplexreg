@@ -11,7 +11,8 @@
 # The rank test is performed on the equilibrated matrix D^-1 H D^-1 with
 # D = diag(sqrt(diag(H))) (correlation scale) so that differing parameter scales
 # across links do not trigger false rank-deficiency diagnostics.
-.simplex_vcov <- function(hessian, par_names, what = "fastsimplexreg()") {
+.simplex_vcov <- function(hessian, par_names, what = "fastsimplexreg()",
+                          reml = FALSE) {
   d <- nrow(hessian)
   H <- 0.5 * (hessian + t(hessian))
 
@@ -63,7 +64,13 @@
     warning(what, ": the information matrix is not positive definite (",
             sum(negative), " negative eigenvalue(s) on the correlation scale, ",
             "smallest = ", format(min(lambda), digits = 3),
-            "). The optimizer did not reach a maximum, so the covariance matrix ",
+            "). ",
+            if (reml) {
+              "The log-likelihood is not concave at the REML estimates"
+            } else {
+              "The optimizer did not reach a maximum"
+            },
+            ", so the covariance matrix ",
             "is not a valid variance estimate; standard errors for ",
             paste(unique(par_names[affected]), collapse = ", "),
             " are reported as NA.", call. = FALSE)
@@ -110,7 +117,9 @@
 
 # Internal: residuals on the complete rows only. The residuals() methods wrap
 # this in .simplex_pad(); internal consumers (plot, summary) use it directly so
-# that they stay aligned with fitted.values, which is never padded.
+# that they stay aligned with fitted.values, which is never padded. Pearson, deviance
+# and standardized residuals carry the factor sqrt(w_i) of the prior weights, as
+# in stats::residuals.glm().
 .simplex_resid_raw <- function(object, type) {
   type_map <- c(
     quantile = 1L,
@@ -135,6 +144,9 @@
     eta_mu_ = if (type_id == 7L) .as_double_fast(object$linear.predictors$mean) else NULL,
     mean_link = unname(.simplex_links[[object$link$mean]])
   )
+  if (type_id %in% 3:6 && !is.null(object$prior.weights)) {
+    res <- res * sqrt(as.numeric(object$prior.weights))
+  }
   stats::setNames(res, names(mu))
 }
 
@@ -268,9 +280,14 @@
 
 
 # Internal: solve the lower and upper profile-likelihood bounds for one
-# estimable parameter `k_est` given an analytic-gradient NLL evaluator.
+# estimable parameter `k_est` given an analytic-gradient NLL evaluator. Values of
+# the parameter are quoted in messages as (value - shift) / unit. With `restart`
+# every inner optimization is also run from the estimates and the better is kept.
+# `extra_u(val, u)` returns a list of further starts for the other parameters.
 .simplex_profile_1d <- function(k_est, theta_hat, nll_hat, step_init, level,
-                                eval_fn, par_name, repair_u = NULL) {
+                                eval_fn, par_name, repair_u = NULL, unit = 1,
+                                shift = 0, restart = FALSE,
+                                extra_u = NULL) {
   d <- length(theta_hat)
   crit <- 0.5 * stats::qchisq(level, df = 1L)
   z_init <- stats::qnorm(0.5 * (1 + level))
@@ -278,6 +295,15 @@
 
   nuis_env <- new.env(parent = emptyenv())
   nuis_env$u <- if (d > 1L) theta_hat[-k_est] else numeric(0)
+
+  # Signals that the nuisance parameters could not be optimized at a trial
+  # value; the profile deviance is then unknown (an upper bound at best).
+  inner_failure <- function(msg) {
+    stop(structure(
+      class = c("simplex_profile_failure", "error", "condition"),
+      list(message = msg, call = NULL)
+    ))
+  }
 
   prof_nll <- function(val) {
     if (!is.finite(val)) return(Inf)
@@ -334,17 +360,77 @@
       }
     }
 
-    opt <- tryCatch(
-      suppressWarnings(stats::nlminb(
-        start = u_start,
-        objective = obj,
-        gradient = gr,
-        control = list(eval.max = 200L, iter.max = 150L, rel.tol = 1e-8)
-      )),
-      error = function(e) NULL
-    )
-    if (is.null(opt) || !is.finite(opt$objective)) {
-      return(Inf)
+    # nlminb warnings only report NA trial points outside the parameter space.
+    run_inner <- function(u0) {
+      res <- tryCatch(
+        suppressWarnings(stats::nlminb(
+          start = u0,
+          objective = obj,
+          gradient = gr,
+          control = list(eval.max = 400L, iter.max = 300L, rel.tol = 1e-8)
+        )),
+        error = function(e) list(failed = conditionMessage(e))
+      )
+      if (is.null(res$failed)) {
+        res$ok <- is.finite(res$objective) &&
+          (identical(as.integer(res$convergence), 0L) ||
+             nuis_decrement(res$par) <= 1e-4)
+        res$failed <- paste0("nlminb code ", res$convergence, ": ", res$message)
+      } else {
+        res$ok <- FALSE
+      }
+      res
+    }
+    # Newton decrement g' H^-1 g in the nuisance parameters, with H from central
+    # differences of the analytic gradient; Inf when H is not positive definite.
+    nuis_decrement <- function(u) {
+      m <- d - 1L
+      g <- gr(u)
+      if (!all(is.finite(g))) return(Inf)
+      H <- matrix(NA_real_, m, m)
+      for (j in seq_len(m)) {
+        h <- 1e-5 * max(1, abs(u[j]))
+        up <- um <- u
+        up[j] <- up[j] + h
+        um[j] <- um[j] - h
+        H[, j] <- (gr(up) - gr(um)) / (2 * h)
+      }
+      if (!all(is.finite(H))) return(Inf)
+      R <- tryCatch(chol(0.5 * (H + t(H))), error = function(e) NULL)
+      if (is.null(R)) return(Inf)
+      sum(backsolve(R, g, transpose = TRUE)^2)
+    }
+
+    opt <- run_inner(u_start)
+    if (!opt$ok && !identical(u_start, theta_hat[-k_est])) {
+      opt2 <- run_inner(theta_hat[-k_est])
+      if (opt2$ok) opt <- opt2
+    } else if (restart && opt$ok && !identical(u_start, theta_hat[-k_est])) {
+      # A path that reached zero variance cannot leave it: the log scale is flat.
+      opt2 <- run_inner(theta_hat[-k_est])
+      if (opt2$ok && opt2$objective < opt$objective) opt <- opt2
+    }
+    if (is.function(extra_u)) {
+      for (u0 in extra_u(val, if (is.null(opt$par)) u_start else opt$par)) {
+        opt2 <- run_inner(u0)
+        if (opt2$ok && (!opt$ok || opt2$objective < opt$objective)) opt <- opt2
+      }
+    }
+    # Other starts: the best point reached, then points around it.
+    for (eps in c(0, 0.05, -0.05)) {
+      if (opt$ok || is.null(opt$par)) break
+      opt2 <- run_inner(opt$par + eps)
+      if (opt2$ok || (!is.null(opt2$objective) && is.finite(opt2$objective) &&
+                      opt2$objective < opt$objective)) opt <- opt2
+    }
+    # An incomplete minimization only overstates the profile deviance, so a value
+    # below the cutoff already shows that the point is inside the interval.
+    inside <- !opt$ok && !is.null(opt$objective) && is.finite(opt$objective) &&
+      opt$objective - nll_hat < crit
+    if (!opt$ok && !inside) {
+      inner_failure(paste0("the optimization over the other parameters did ",
+                           "not converge at ", par_name, " = ",
+                           format((val - shift) / unit, digits = 6), " (", opt$failed, ")"))
     }
     nuis_env$u <- as.numeric(opt$par)
     as.numeric(opt$objective)
@@ -357,6 +443,19 @@
   }
 
   solve_side <- function(dir) {
+    side_lbl <- if (dir < 0) "lower" else "upper"
+    tryCatch(
+      solve_bound(dir, side_lbl),
+      simplex_profile_failure = function(e) {
+        warning("Profile likelihood ", side_lbl, " bound for '", par_name,
+                "' could not be computed: ", conditionMessage(e),
+                "; returning NA.", call. = FALSE)
+        NA_real_
+      }
+    )
+  }
+
+  solve_bound <- function(dir, side_lbl) {
     nuis_env$u <- if (d > 1L) theta_hat[-k_est] else numeric(0)
     a <- val0
     fa <- -crit
@@ -410,7 +509,6 @@
     }
 
     if (!bracketed) {
-      side_lbl <- if (dir < 0) "lower" else "upper"
       warning("Profile likelihood ", side_lbl, " bound could not be bracketed for '",
               par_name, "'; returning NA.", call. = FALSE)
       return(NA_real_)
@@ -431,13 +529,31 @@
     res <- tryCatch(
       stats::uniroot(f_obj, lower = lo, upper = hi,
                      f.lower = flo, f.upper = fhi,
-                     tol = 1e-5, maxiter = 50L)$root,
-      error = function(e) NA_real_
+                     tol = 1e-5 * min(1, step_init), maxiter = 50L),
+      error = function(e) {
+        if (inherits(e, "simplex_profile_failure")) stop(e)
+        inner_failure(paste0("the root search failed (", conditionMessage(e), ")"))
+      }
     )
-    as.numeric(res)
+    # A sign change without a zero is a jump of the profile deviance.
+    if (abs(res$f.root) > 0.05) {
+      inner_failure(paste0("the profile log-likelihood is discontinuous at ",
+                           par_name, " = ", format((res$root - shift) / unit, digits = 6)))
+    }
+    as.numeric(res$root)
   }
 
   c(solve_side(-1), solve_side(1))
+}
+
+
+# Internal: root mean square of each column; 1 for a zero or non-finite column.
+.simplex_col_rms <- function(M) {
+  s <- apply(M, 2L, function(v) {
+    m <- max(abs(v))
+    if (is.finite(m) && m > 0) m * sqrt(mean((v / m)^2)) else 1
+  })
+  as.numeric(s)
 }
 
 
@@ -472,7 +588,14 @@
   w <- object$prior.weights
   y_dbl <- .as_double_fast(y)
 
-  theta_hat <- as.numeric(object$par[!al])
+  # Profile in units where every column has unit root mean square, so that the
+  # inner optimizations do not depend on the units of the covariates.
+  sx <- .simplex_col_rms(X_est)
+  sz <- .simplex_col_rms(Z_est)
+  sc <- c(sx, sz)
+  X_est <- sweep(X_est, 2L, sx, "/")
+  Z_est <- sweep(Z_est, 2L, sz, "/")
+  theta_hat <- as.numeric(object$par[!al]) * sc
   nll_hat <- -as.numeric(object$logLik)
 
   if (identical(object$estimation_type, "REML")) {
@@ -533,7 +656,7 @@
     if (is.na(pos)) next
     k_est <- full_to_est[pos]
     if (is.na(k_est)) next
-    se_j <- if (!is.null(se_full)) se_full[pos] else NA_real_
+    se_j <- if (!is.null(se_full)) se_full[pos] * sc[k_est] else NA_real_
     step_init <- if (is.finite(se_j) && se_j > 0) se_j else 0.1 * max(1, abs(theta_hat[k_est]))
     rep_fn <- NULL
     if (!is.na(z_int_col) && (p_est + z_int_col) != k_est) {
@@ -561,8 +684,9 @@
       level = level,
       eval_fn = eval_fn,
       par_name = pnames[pos],
-      repair_u = rep_fn
-    )
+      repair_u = rep_fn,
+      unit = sc[k_est]
+    ) / sc[k_est]
   }
   ci
 }
@@ -584,17 +708,27 @@
   X_est <- X[, keep$x, drop = FALSE]
   W_est <- W[, keep$w, drop = FALSE]
 
+  # Rows with positive weight and columns of unit root mean square, as in the fit.
+  w <- object$prior.weights
+  sc <- .mixed_scaling(.column_rms(X_est, w), .column_rms(W_est, w),
+                       .column_rms(Z, w))
   ord <- object$order$ord
-  starts <- as.integer(object$order$starts)
+  if (!is.null(w)) ord <- ord[w[ord] > 0]
+  sizes <- tabulate(as.integer(object$groups)[ord], nbins = nlevels(object$groups))
+  starts <- as.integer(c(0L, cumsum(sizes[sizes > 0L])))
+  rows <- function(M, s) {
+    M <- unname(M[ord, , drop = FALSE]) / rep(s, each = length(ord))
+    storage.mode(M) <- "double"
+    M
+  }
+  take <- function(v) if (is.null(v)) NULL else .as_double_fast(v[ord])
   y_ord <- .as_double_fast(y[ord])
-  X_ord <- X_est[ord, , drop = FALSE]
-  W_ord <- W_est[ord, , drop = FALSE]
-  Z_ord <- Z[ord, , drop = FALSE]
-  storage.mode(X_ord) <- storage.mode(W_ord) <- storage.mode(Z_ord) <- "double"
-
-  off_mu_ord <- if (is.null(object$offset$mean)) NULL else .as_double_fast(object$offset$mean[ord])
-  off_phi_ord <- if (is.null(object$offset$dispersion)) NULL else .as_double_fast(object$offset$dispersion[ord])
-  w_ord <- if (is.null(object$prior.weights)) NULL else .as_double_fast(object$prior.weights[ord])
+  X_ord <- rows(X_est, sc$x)
+  W_ord <- rows(W_est, sc$w)
+  Z_ord <- rows(Z, sc$z)
+  off_mu_ord <- take(object$offset$mean)
+  off_phi_ord <- take(object$offset$dispersion)
+  w_ord <- take(w)
 
   link_id <- unname(.simplex_links[[object$link$mean]])
   q <- as.integer(object$q)
@@ -605,7 +739,7 @@
 
   m <- length(object$omega)
   est_mask <- c(keep$x, keep$w, rep(TRUE, m))
-  theta_hat <- as.numeric(object$par[est_mask])
+  theta_hat <- sc$shift + sc$mult * as.numeric(object$par[est_mask])
 
   # REML fits: profile the marginal (ML) likelihood from its own maximum.
   if (identical(object$estimation_type, "REML")) {
@@ -655,17 +789,30 @@
     if (is.na(pos)) next
     k_est <- full_to_est[pos]
     if (is.na(k_est)) next
-    se_j <- if (!is.null(se_full)) se_full[pos] else NA_real_
+    se_j <- if (!is.null(se_full)) se_full[pos] * sc$mult[k_est] else NA_real_
     step_init <- if (is.finite(se_j) && se_j > 0) se_j else 0.1 * max(1, abs(theta_hat[k_est]))
-    ci[j, ] <- .simplex_profile_1d(
+    bounds <- .simplex_profile_1d(
       k_est = k_est,
       theta_hat = theta_hat,
       nll_hat = nll_hat,
       step_init = step_init,
       level = level,
       eval_fn = eval_fn,
-      par_name = pnames[pos]
+      par_name = pnames[pos],
+      unit = sc$mult[k_est],
+      shift = sc$shift[k_est],
+      restart = TRUE,
+      # The log scale is flat at zero variance, so a constrained fit that ends
+      # there is repeated from positive values.
+      extra_u = function(val, u) {
+        th <- numeric(length(theta_hat))
+        th[k_est] <- val
+        th[-k_est] <- u
+        if (!.at_boundary(th, q)) return(list())
+        lapply(exp(c(-2, -0.5)), function(sd) .raise_null(th, q, sd)[-k_est])
+      }
     )
+    ci[j, ] <- (bounds - sc$shift[k_est]) / sc$mult[k_est]
   }
   ci
 }
@@ -729,20 +876,23 @@
 }
 
 
-# Internal: TRUE when every model is a REML mixed fit sharing the mean link,
-# nAGQ, response, weights, estimable mean design and mean offset; FALSE when
-# none is a REML mixed fit; an error otherwise.
+# Internal: TRUE when every model is a REML fit of the same class (all fixed or
+# all mixed) sharing the mean link, nAGQ (mixed), response, weights, estimable
+# mean design and mean offset; FALSE when none is a REML fit; an error otherwise.
 .simplex_anova_reml_check <- function(objects) {
   is_reml <- vapply(objects, function(o) {
-    inherits(o, "simplex_fast_mixed") && identical(o$estimation_type, "REML")
+    identical(o$estimation_type, "REML")
   }, logical(1))
   if (!any(is_reml)) return(FALSE)
   refit_msg <- paste0(
-    "REML log-likelihoods are comparable only between REML mixed fits with ",
-    "the same fixed-effect mean design. Refit all models with type = \"ML\" ",
-    "to compare them by likelihood-ratio tests."
+    "REML log-likelihoods are comparable only between REML fits of the same ",
+    "kind (all fixed-effects or all mixed) with the same mean design, response, ",
+    "weights, offset and link. Refit all models with type = \"ML\" to compare ",
+    "them by likelihood-ratio tests."
   )
   if (!all(is_reml)) stop(refit_msg, call. = FALSE)
+  is_mixed <- vapply(objects, inherits, logical(1), what = "simplex_fast_mixed")
+  if (length(unique(is_mixed)) > 1L) stop(refit_msg, call. = FALSE)
 
   mean_design <- function(o) {
     X <- tryCatch(stats::model.matrix(o, model = "mean"),
@@ -763,8 +913,8 @@
   for (o in objects[-1L]) {
     if (!identical(o$link$mean, ref$link$mean) ||
         !identical(as.integer(o$nAGQ), as.integer(ref$nAGQ))) {
-      stop("REML fits can be compared only when they share the mean link and ",
-           "nAGQ. ", refit_msg, call. = FALSE)
+      stop("REML fits can be compared only when they share the mean link",
+           if (is_mixed[1L]) " and nAGQ" else "", ". ", refit_msg, call. = FALSE)
     }
   }
   X_ref <- mean_design(ref)
@@ -784,7 +934,7 @@
 # Internal: shared likelihood-ratio test table for nested simplex regression
 # models (fixed-effects, mixed-effects, or fixed vs mixed). When `boundary` is
 # TRUE and a consecutive pair differs solely by adding one random effect
-# (constant fixed-effect df, q_re increased by 1), applies the exact 50:50
+# (constant fixed-effect df, q_re increased by 1), applies the asymptotic 50:50
 # chi-bar-squared mixture of Self & Liang (1987) and Stram & Lee (1994).
 .simplex_anova <- function(objects, test = c("Chisq", "none"), boundary = TRUE) {
   test <- match.arg(test)
@@ -813,8 +963,8 @@
   df <- vapply(ll_objs, function(l) as.integer(attr(l, "df")), integer(1))
   ll <- vapply(ll_objs, as.numeric, numeric(1))
 
-  # REML mixed fits are comparable only among themselves with a common
-  # fixed-effect mean design; their REML log-likelihoods are then used.
+  # REML fits are comparable only among themselves (same kind, common mean
+  # design); their restricted log-likelihoods are then used.
   use_reml <- .simplex_anova_reml_check(objects)
   if (use_reml) {
     ll <- vapply(objects, function(o) as.numeric(o$reml_logLik), numeric(1))

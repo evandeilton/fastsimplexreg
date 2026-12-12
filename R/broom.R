@@ -29,7 +29,8 @@
 # Internal: resolve the base data frame for augment() when newdata is NULL,
 # checking row alignment against padded (na.exclude) or fitted (nobs) lengths.
 .simplex_augment_base <- function(x, data, n_pad) {
-  n_obs <- as.integer(stats::nobs(x))
+  # Rows of the fit, including zero-weight observations not counted by nobs().
+  n_obs <- length(x$fitted.values)
   if (is.null(data)) {
     if (is.null(x$model)) {
       stop("Model frame not stored. Supply 'data' or refit with model = TRUE.",
@@ -107,8 +108,9 @@
 #' @param effects Character vector specifying which components to include for
 #'   `"simplex_fast_mixed"` fits: `"fixed"`, `"ran_pars"`, or both (default).
 #' @param data Optional `data.frame` used as the base table in `augment()` when
-#'   `newdata` is `NULL`. Defaults to `model.frame(x)`. Its row count must
-#'   match either `nobs(x)` or the `na.exclude`-padded length.
+#'   `newdata` is `NULL`. Defaults to `model.frame(x)`. It must have one row
+#'   per fitted observation, including those with zero weight (which `nobs(x)`
+#'   does not count), or the `na.exclude`-padded length.
 #' @param newdata Optional `data.frame` of new observations for prediction in
 #'   `augment()`. When supplied, residual and diagnostic columns are omitted.
 #' @param type.predict Character string passed to `predict()` controlling the
@@ -200,12 +202,13 @@ tidy.simplex_fast <- function(
 #' @method glance simplex_fast
 #' @rawNamespace S3method(generics::glance, simplex_fast)
 glance.simplex_fast <- function(x, ...) {
+  .simplex_reml_ic_warning(x, "glance() AIC/BIC")
   data.frame(
     pseudo.r.squared = if (is.null(x$pseudo.r.squared)) NA_real_
                        else as.numeric(x$pseudo.r.squared),
     logLik = as.numeric(stats::logLik(x)),
-    AIC = as.numeric(stats::AIC(x)),
-    BIC = as.numeric(stats::BIC(x)),
+    AIC = as.numeric(x$AIC),
+    BIC = as.numeric(x$BIC),
     deviance = as.numeric(stats::deviance(x)),
     df.residual = as.integer(x$df.residual),
     nobs = as.integer(stats::nobs(x)),
@@ -380,12 +383,13 @@ tidy.simplex_fast_mixed <- function(
 #' @method glance simplex_fast_mixed
 #' @rawNamespace S3method(generics::glance, simplex_fast_mixed)
 glance.simplex_fast_mixed <- function(x, ...) {
+  .simplex_reml_ic_warning(x, "glance() AIC/BIC")
   data.frame(
     pseudo.r.squared = if (is.null(x$pseudo.r.squared)) NA_real_
                        else as.numeric(x$pseudo.r.squared),
     logLik = as.numeric(stats::logLik(x)),
-    AIC = as.numeric(stats::AIC(x)),
-    BIC = as.numeric(stats::BIC(x)),
+    AIC = as.numeric(x$AIC),
+    BIC = as.numeric(x$BIC),
     deviance = as.numeric(stats::deviance(x)),
     df.residual = as.integer(x$df.residual),
     nobs = as.integer(stats::nobs(x)),

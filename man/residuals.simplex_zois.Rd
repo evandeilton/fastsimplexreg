@@ -4,12 +4,15 @@
 \alias{residuals.simplex_zois}
 \title{Residuals for a Zero/One-Inflated Simplex Fit}
 \usage{
-\method{residuals}{simplex_zois}(object, type = c("response", "quantile"), ...)
+\method{residuals}{simplex_zois}(object, type = c("quantile", "response"), seed = NULL, ...)
 }
 \arguments{
 \item{object}{An object of class \code{"simplex_zois"}.}
 
-\item{type}{Residual type: \code{"response"} (default) or \code{"quantile"}.}
+\item{type}{Residual type: \code{"quantile"} (default) or \code{"response"}.}
+
+\item{seed}{Optional RNG seed for the randomization of quantile residuals
+at the boundary observations, restoring \code{.Random.seed} on exit.}
 
 \item{...}{Additional arguments, currently ignored.}
 }
@@ -31,6 +34,11 @@ the point masses at \eqn{0} and \eqn{1}:
 \item If \eqn{y_i = 1}, \eqn{u_i \sim \mathrm{Uniform}(1 - \hat\pi_{1,i}, 1)}.
 }
 The quantile residual is then \eqn{\Phi^{-1}(u_i)}.
+
+Given the true parameters, quantile residuals of a correctly specified model
+are independent standard normal variables; evaluated at the estimates they
+are approximately so. They use the fitted law only, so prior weights do not
+enter them.
 }
 \examples{
 set.seed(42)
@@ -40,8 +48,8 @@ y0 <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * dat$x1, "logit"), 0.8)
 u <- runif(n)
 dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
 fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
+head(residuals(fit, seed = 1L))
 head(residuals(fit, type = "response"))
-head(residuals(fit, type = "quantile"))
 
 }
 \references{

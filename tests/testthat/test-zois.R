@@ -69,9 +69,9 @@ test_that("fastsimplexzois() matches exact likelihood factorization across ZIS, 
   expect_equal(unname(vcov(fit_z, model = "zero")),
                unname(stats::vcov(glm_z)), tolerance = 1e-6)
 
-  # --- Regime 2: One-Inflated Simplex (OIS) with 3-part auto-mapping ---
+  # --- Regime 2: One-Inflated Simplex (OIS): `1` holds the part of the absent zeros ---
   dat_o <- sim_zois_data(n = 300L, has_zero = FALSE, has_one = TRUE, seed = 702L)
-  fit_o <- fastsimplexzois(y ~ x1 | z1 | w1, data = dat_o, n_threads = 1L)
+  fit_o <- fastsimplexzois(y ~ x1 | z1 | 1 | w1, data = dat_o, n_threads = 1L)
   expect_equal(fit_o$convergence, 0L)
   expect_false(fit_o$has_zero)
   expect_true(fit_o$has_one)
@@ -382,12 +382,14 @@ test_that("plot.simplex_zois produces diagnostic panels across all regimes", {
 
   p5 <- plot(fit, which = 5L)
   expect_s3_class(p5, "ggplot")
-  expect_identical(levels(p5$data$category), c("Zero", "Interior", "One"))
-  obs_prop <- p5$data$proportion[p5$data$source == "Observed"]
-  pred_prop <- p5$data$proportion[p5$data$source == "Predicted"]
-  expect_equal(sum(obs_prop), 1, tolerance = 1e-12)
-  expect_equal(sum(pred_prop), 1, tolerance = 1e-12)
-  expect_equal(obs_prop, pred_prop, tolerance = 1e-6)
+  expect_setequal(as.character(p5$data$class), c("Zero", "One"))
+  for (cl in c("Zero", "One")) {
+    b <- p5$data[p5$data$class == cl, ]
+    target <- if (cl == "Zero") 0 else 1
+    expect_equal(sum(b$n), nobs(fit))
+    expect_equal(sum(b$n * b$observed), sum(dat$y == target), tolerance = 1e-10)
+    expect_true(all(b$lower <= b$observed & b$observed <= b$upper))
+  }
 
   # Reproducibility with seed and caller RNG state preservation
   set.seed(99L)
@@ -407,13 +409,13 @@ test_that("plot.simplex_zois produces diagnostic panels across all regimes", {
   dat_z <- sim_zois_data(n = 220L, has_zero = TRUE, has_one = FALSE, seed = 461L)
   fit_z <- fastsimplexzois(y ~ x1 | z1 | w0, data = dat_z, n_threads = 1L)
   pz5 <- plot(fit_z, which = 5L)
-  expect_identical(levels(pz5$data$category), c("Zero", "Interior"))
+  expect_identical(unique(as.character(pz5$data$class)), "Zero")
   expect_no_warning(plot(fit_z, which = 1:5, seed = 1L))
 
   dat_o <- sim_zois_data(n = 220L, has_zero = FALSE, has_one = TRUE, seed = 462L)
-  fit_o <- fastsimplexzois(y ~ x1 | z1 | w1, data = dat_o, n_threads = 1L)
+  fit_o <- fastsimplexzois(y ~ x1 | z1 | 1 | w1, data = dat_o, n_threads = 1L)
   po5 <- plot(fit_o, which = 5L)
-  expect_identical(levels(po5$data$category), c("Interior", "One"))
+  expect_identical(unique(as.character(po5$data$class)), "One")
   expect_no_warning(plot(fit_o, which = 1:5, seed = 1L))
 
   # No-boundary fallback (interior only)
@@ -422,7 +424,7 @@ test_that("plot.simplex_zois produces diagnostic panels across all regimes", {
     fastsimplexzois(y ~ x1 | z1, data = dat_nb, n_threads = 1L)
   )
   pnb5 <- plot(fit_nb, which = 5L)
-  expect_identical(levels(pnb5$data$category), "Interior")
+  expect_identical(pnb5$labels$title, "Boundary calibration")
   expect_no_warning(plot(fit_nb, which = 1:5, seed = 1L))
 
   # Weighted fit boundary calibration uses prior weights
@@ -430,10 +432,13 @@ test_that("plot.simplex_zois produces diagnostic panels across all regimes", {
   dat$wt <- ifelse(dat$y == 0, 3, 1)
   fit_w <- fastsimplexzois(y ~ x1 | z1 | w0 | w1, data = dat,
                            weights = wt, n_threads = 1L)
-  pw5 <- plot(fit_w, which = 5L)
-  obs_w0 <- pw5$data$proportion[pw5$data$category == "Zero" &
-                                  pw5$data$source == "Observed"]
-  expect_equal(obs_w0, sum(dat$wt[dat$y == 0]) / sum(dat$wt), tolerance = 1e-12)
+  expect_s3_class(plot(fit_w, which = 5L), "ggplot")
+  # An intercept-only part has one bin, whose observed share is weighted.
+  fit_w1 <- fastsimplexzois(y ~ x1 | z1 | 1 | 1, data = dat,
+                            weights = wt, n_threads = 1L)
+  b1 <- plot(fit_w1, which = 5L)$data
+  expect_equal(b1$observed[b1$class == "Zero"],
+               sum(dat$wt[dat$y == 0]) / sum(dat$wt), tolerance = 1e-12)
 
   # na.action = na.exclude does not break panel lengths
   dat_na <- dat

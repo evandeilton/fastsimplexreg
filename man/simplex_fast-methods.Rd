@@ -6,6 +6,8 @@
 \alias{vcov.simplex_fast}
 \alias{logLik.simplex_fast}
 \alias{nobs.simplex_fast}
+\alias{AIC.simplex_fast}
+\alias{BIC.simplex_fast}
 \alias{fitted.simplex_fast}
 \alias{residuals.simplex_fast}
 \alias{deviance.simplex_fast}
@@ -31,6 +33,10 @@
 \method{logLik}{simplex_fast}(object, ...)
 
 \method{nobs}{simplex_fast}(object, ...)
+
+\method{AIC}{simplex_fast}(object, ..., k = 2)
+
+\method{BIC}{simplex_fast}(object, ...)
 
 \method{fitted}{simplex_fast}(object, model = c("mean", "dispersion"), ...)
 
@@ -80,6 +86,9 @@ or \code{"dispersion"}.}
 \item{...}{Additional arguments passed to methods (for \code{anova}, additional
 fitted \code{"simplex_fast"} or \code{"simplex_fast_mixed"} models to compare).}
 
+\item{k}{For \code{AIC} and \code{extractAIC}, numeric penalty per parameter (defaults
+to \code{2}).}
+
 \item{type}{For \code{residuals}, one of \code{"quantile"}, \code{"response"}, \code{"pearson"},
 \code{"deviance"}, \code{"stdPerr"}, \code{"stdscor"} or \code{"adjvar"}. For \code{deviance},
 \code{"unscaled"} (default) or \code{"scaled"}.}
@@ -88,7 +97,7 @@ fitted \code{"simplex_fast"} or \code{"simplex_fast_mixed"} models to compare).}
 \code{"Chisq"} (default) or \code{"none"}.}
 
 \item{boundary}{For \code{anova}, logical; when \code{TRUE} (default), applies the
-exact 50:50 chi-bar-squared mixture p-value (\eqn{\frac{1}{2}\chi^2_0 +
+asymptotic 50:50 chi-bar-squared mixture p-value (\eqn{\frac{1}{2}\chi^2_0 +
 \frac{1}{2}\chi^2_1} when comparing fixed vs. one random effect, or
 \eqn{\frac{1}{2}\chi^2_{q_0} + \frac{1}{2}\chi^2_{q_0+1}} when comparing
 \eqn{q_0} vs. \eqn{q_0 + 1} random effects with identical fixed-effect
@@ -97,8 +106,6 @@ distribution.}
 
 \item{scale}{For \code{extractAIC}, unused scale parameter retained for generic
 compatibility.}
-
-\item{k}{For \code{extractAIC}, numeric penalty per parameter (defaults to \code{2}).}
 
 \item{formula.}{For \code{update}, a change to the model formula, following the
 conventions of \code{\link[stats:update.formula]{stats::update.formula()}}.}
@@ -117,8 +124,8 @@ Defaults to all.}
 \code{"profile"} for profile-likelihood intervals.}
 }
 \value{
-\code{coef}, \code{fitted}, \code{residuals}, \code{hatvalues}, \code{cooks.distance} and
-\code{nobs} return numeric vectors; \code{vcov}, \code{confint}, \code{model.matrix}, \code{estfun}
+\code{coef}, \code{fitted}, \code{residuals}, \code{hatvalues}, \code{cooks.distance}, \code{AIC},
+\code{BIC} and \code{nobs} return numeric vectors; \code{vcov}, \code{confint}, \code{model.matrix}, \code{estfun}
 and \code{bread} return matrices; \code{logLik} returns a \code{"logLik"} object;
 \code{deviance} returns a single number; \code{extractAIC} returns a length-2 numeric
 vector; \code{anova} returns an \code{"anova"} data frame; \code{terms}, \code{formula} and
@@ -136,10 +143,19 @@ the full vector, \code{"mean"} the mean submodel and \code{"dispersion"} the
 dispersion submodel.}
 \item{\code{vcov}}{Returns the variance-covariance matrix of the estimable
 parameters for \code{"all"} (default), \code{"mean"} or \code{"dispersion"}.}
-\item{\code{logLik}}{Returns the maximized log-likelihood, with attributes \code{df}
-(number of estimable parameters; aliased coefficients are not counted)
-and \code{nobs}, and class \code{"logLik"}.}
-\item{\code{nobs}}{Returns the number of observations used in the fit.}
+\item{\code{logLik}}{Returns the log-likelihood at the estimates, with
+attributes \code{df} (number of estimable parameters; aliased coefficients
+are not counted) and \code{nobs}, and class \code{"logLik"}. For \code{type = "ML"} it
+is the maximized log-likelihood; for \code{type = "REML"} it is the
+log-likelihood evaluated at the REML estimates, and the maximized
+restricted log-likelihood is stored as \code{reml_logLik}.}
+\item{\code{AIC}, \code{BIC}}{Information criteria computed from \code{logLik}. For
+REML fits they use the log-likelihood evaluated at the REML estimates,
+which is not maximized, and a warning asks to compare models with
+\code{type = "ML"} fits.}
+\item{\code{nobs}}{Returns the number of observations with positive prior
+weight, as \code{\link[stats:nobs]{stats::nobs()}} does for \code{glm} fits. It is also used by
+\code{df.residual} and \code{BIC}.}
 \item{\code{fitted}}{Returns the fitted means (\code{model = "mean"}) or fitted
 dispersions (\code{model = "dispersion"}).}
 \item{\code{residuals}}{Returns residuals:
@@ -153,7 +169,12 @@ continuous simplex distribution),
 \code{"stdPerr"} (standardized Pearson residuals using the exact simplex
 variance),
 \code{"stdscor"} (standardized score residuals), and
-\code{"adjvar"} (adjusted dependent variable on the mean link scale).}
+\code{"adjvar"} (adjusted dependent variable on the mean link scale).
+With prior weights \eqn{w_i}, the Pearson, deviance, standardized
+Pearson and standardized score residuals are multiplied by
+\eqn{\sqrt{w_i}}, as in \code{\link[stats:residuals.glm]{stats::residuals.glm()}}, so that the squared
+deviance residuals sum to the scaled deviance. The quantile, response and
+adjusted-dependent residuals are not weighted.}
 \item{\code{confint}}{Returns Wald confidence intervals
 \eqn{\hat\theta \pm z_{1-\alpha/2}\,\mathrm{SE}(\hat\theta)}
 (\code{method = "wald"}, default) or profile-likelihood confidence intervals
@@ -161,22 +182,35 @@ variance),
 \item{\code{weights}}{Returns the prior observation weights (padded under
 \code{na.exclude}), or \code{NULL} for unweighted fits.}
 \item{\code{deviance}}{Returns the unscaled deviance
-\eqn{\sum_i d(y_i;\hat\mu_i)}, or \code{type = "scaled"} for
-\eqn{\sum_i d(y_i;\hat\mu_i)/\hat\phi_i}.}
+\eqn{\sum_i w_i\, d(y_i;\hat\mu_i)}, or \code{type = "scaled"} for
+\eqn{\sum_i w_i\, d(y_i;\hat\mu_i)/\hat\phi_i}, with \eqn{w_i} the
+prior weights (1 when absent).}
 \item{\code{anova}}{Compares two or more nested \code{"simplex_fast"} and/or
 \code{"simplex_fast_mixed"} fits via likelihood-ratio tests. When
 \code{boundary = TRUE} (default) and a consecutive pair differs solely by
 adding one random effect (unchanged fixed-effect degrees of freedom),
 computes the boundary-adjusted chi-bar-squared p-value of Self and Liang
-(1987) and Stram and Lee (1994).}
+(1987) and Stram and Lee (1994). REML fits are compared through their
+restricted log-likelihoods \code{reml_logLik}, and only with other REML fits
+of the same kind (fixed-effects or mixed) that share the estimable mean
+design, response, prior weights, mean offset and mean link; any other
+combination involving a REML fit is an error asking to refit with
+\code{type = "ML"}.}
 \item{\code{extractAIC}}{Returns \code{c(edf, AIC)} with penalty \code{k} (default \code{2}),
 enabling compatibility with stepwise selection utilities.}
 \item{\code{hatvalues}}{Returns diagonal leverage values
-\eqn{h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i} from the
-expected Fisher information weights of the mean submodel.}
+\eqn{h_{ii} = w_{\mu,i}\, x_i^\top (X^\top W_\mu X)^{-1} x_i}, with
+\eqn{W_\mu = \mathrm{diag}(w_{\mu,i})} the expected Fisher information
+weights of the mean submodel, \eqn{w_{\mu,i} = w_i (\mu_i')^2
+    [1/\{\hat\phi_i \hat u_i^3\} + 3/\hat u_i]},
+\eqn{\hat u_i = \hat\mu_i(1 - \hat\mu_i)}, which include the prior
+weights \eqn{w_i}. They sum to the number of estimable mean
+coefficients. A mean saturated at the numerical boundary of the link
+has leverage 0, as it does not contribute to the score.}
 \item{\code{cooks.distance}}{Returns approximate Cook's distances
 \eqn{D_i = r_{S,i}^2 \, h_{ii} / \{p_{\mathrm{est}} (1 - h_{ii})^2\}}
-combining standardized score residuals and leverages.}
+combining the (weighted) standardized score residuals and the
+leverages.}
 \item{\code{estfun}, \code{bread}}{\pkg{sandwich} methods returning the per-observation
 score matrix \eqn{\partial \ell_i / \partial \theta} and the inverse
 average information matrix \eqn{n\,\widehat{\mathrm{Var}}(\hat\theta)}

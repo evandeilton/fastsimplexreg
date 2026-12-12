@@ -19,7 +19,9 @@ The object \code{x}, invisibly.
 \description{
 Compactly prints a fitted \code{"simplex_fast"} object: the formula, links,
 number of observations, fit statistics and the mean and dispersion
-coefficients.
+coefficients. For REML fits, the printed log-likelihood, AIC and BIC are
+evaluated at the REML estimates, and the maximized restricted
+log-likelihood is printed as the REML log-likelihood.
 }
 \examples{
 set.seed(3)

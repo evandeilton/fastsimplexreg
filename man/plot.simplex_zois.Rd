@@ -47,16 +47,21 @@ through the first and third quartiles.
 \eqn{\hat E[Y]}).
 \item Observed response against the overall fitted response, with the
 identity line.
-\item Boundary calibration comparing observed proportions and average
-predicted probabilities across the active support components
-(\code{Zero}, \code{Interior}, \code{One}).
+\item Boundary calibration (reliability) plot for each active boundary
+class: the weighted observed share of that class against the weighted
+mean fitted probability \eqn{\hat\pi_0} (or \eqn{\hat\pi_1}) within
+bins, with 95\% Wilson intervals and the identity line. Each distinct
+fitted probability is a bin when there are at most 10; otherwise up to 10
+bins are cut at its weighted quantiles. A systematic departure from the
+line shows a misspecified boundary submodel; about one interval in twenty
+misses the line by chance.
 }
 }
 \details{
 By default, \code{type = "quantile"} uses randomized quantile residuals
-(Dunn and Smyth, 1996), which follow an exact standard normal distribution
-under a correctly specified zero/one-inflated simplex model. Supply \code{seed} to
-obtain reproducible panels without altering the caller's RNG state. When
+(Dunn and Smyth, 1996). Under a correctly specified model they are exactly
+standard normal at the true parameters and approximately so at the
+estimates. Supply \code{seed} to obtain reproducible panels without altering the caller's RNG state. When
 boundary observations (\code{0} or \code{1}) are present, points in panels 1, 3, and 4
 are colored by support component while the optional LOESS smoother is fitted
 across all observations.

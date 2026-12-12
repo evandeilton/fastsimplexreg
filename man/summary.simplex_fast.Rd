@@ -25,8 +25,10 @@ coefficient tables (each with columns \code{Estimate}, \verb{Std. Error}, \verb{
 and \verb{Pr(>|z|)}), together with the quantile residuals, the links, fit
 statistics (log-likelihood, AIC, BIC, deviance and \code{pseudo.r.squared}, the
 squared correlation between \eqn{g(y)} and \eqn{\hat\eta_\mu} following
-Ferrari and Cribari-Neto, 2004) and optimizer diagnostics. The \code{print}
-method returns its argument invisibly.
+Ferrari and Cribari-Neto, 2004) and optimizer diagnostics. For REML fits,
+the log-likelihood, AIC and BIC are evaluated at the REML estimates and
+the maximized restricted log-likelihood is reported as \code{reml_logLik}. The
+\code{print} method returns its argument invisibly.
 }
 \description{
 Produces a summary of a fitted \code{"simplex_fast"} object, including coefficient

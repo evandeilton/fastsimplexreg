@@ -181,6 +181,406 @@
 }
 
 
+# Internal: warn about clusters (rows of `b`) whose conditional mode was not
+# found; their modes and posterior covariances are NA.
+.warn_mode_failed <- function(b) {
+  k <- sum(!stats::complete.cases(b))
+  if (k > 0L) {
+    warning("The conditional mode of the random effects was not found in ", k,
+            " cluster(s); their random effects and posterior covariances are NA.",
+            call. = FALSE)
+  }
+  invisible(k)
+}
+
+
+# Internal: root mean square of each column over the rows with positive weight
+# (1 for a column of zeros), used to put the covariates on a common scale.
+.column_rms <- function(M, weights = NULL) {
+  if (!is.null(weights) && any(weights == 0)) {
+    M <- M[weights > 0, , drop = FALSE]
+  }
+  vapply(seq_len(ncol(M)), function(j) {
+    top <- max(abs(M[, j]))
+    # Dividing by the maximum first avoids overflow and underflow of squares.
+    if (!is.finite(top) || top == 0) 1 else top * sqrt(mean((M[, j] / top)^2))
+  }, numeric(1))
+}
+
+
+# Internal: map between the parameters of the original problem and those of the
+# problem with columns X / sx, W / sw and Z / sz: theta_s = shift + mult * theta,
+# with D_s = diag(sz) D for the Cholesky factor of Sigma.
+.mixed_scaling <- function(sx, sw, sz) {
+  shift <- numeric(0)
+  mult <- numeric(0)
+  for (j in seq_along(sz)) {
+    below <- sz[-seq_len(j)]
+    shift <- c(shift, log(sz[j]), rep(0, length(below)))
+    mult <- c(mult, 1, below)
+  }
+  list(x = sx, w = sw, z = sz,
+       shift = c(rep(0, length(sx) + length(sw)), shift),
+       mult = c(sx, sw, mult))
+}
+
+
+# Internal: symmetric S with dF = tr(S dSigma), from the gradient of F in the
+# packed log-Cholesky vector omega (dF/dD = 2 S D on the lower triangle).
+.omega_sigma_score <- function(omega, g_omega, q) {
+  D <- simplex_mixed_D_from_omega_cpp(omega, as.integer(q))
+  G <- matrix(0, q, q)
+  G[lower.tri(G, diag = TRUE)] <- g_omega
+  diag(G) <- diag(G) / diag(D)
+  S <- matrix(0, q, q)
+  for (s in q:1) {
+    above <- seq_len(q)[seq_len(q) > s]
+    for (r in q:s) {
+      S[r, s] <- S[s, r] <-
+        (G[r, s] / 2 - sum(S[r, above] * D[above, s])) / D[s, s]
+    }
+  }
+  S
+}
+
+
+# Internal: null space of Sigma (directions of the random effects with standard
+# deviation below `cut` on the linear-predictor scale) and the eigenvalues used
+# to rebuild Sigma with more variance in them.
+.sigma_null <- function(omega, q, cut = exp(-4)) {
+  D <- simplex_mixed_D_from_omega_cpp(omega, as.integer(q))
+  e <- svd(D, nv = 0L)
+  list(V = e$u, sd = e$d, null = which(!(e$d >= cut)))
+}
+
+
+# Internal: packed omega of Sigma = V diag(sd^2) V', with sd at least `floor`.
+.omega_from_sd <- function(V, sd, floor = 1e-6) {
+  R <- qr.R(qr(t(V %*% diag(pmax(sd, floor), length(sd))), tol = 0))
+  D <- t(R) %*% diag(sign(diag(R)), nrow(R))
+  as.numeric(simplex_mixed_omega_from_D_cpp(D))
+}
+
+
+# Internal: check of a fit whose Sigma is singular up to `cut`. There the slope
+# on the log scale vanishes whatever the likelihood does, so the objective is
+# compared at points with more variance in each null direction, and its one-sided
+# derivative in the variance is evaluated at the smallest of them. With q > 1 the
+# nonzero directions are also moved toward the null ones, which covers a
+# correlation that has to change sign through zero variance.
+# Returns NULL, or a list with the best starting point `theta` found and
+# `rising`: TRUE when the log-likelihood rises from zero variance, so that the
+# fit is not a local maximum; FALSE when only points farther away are better.
+.mixed_boundary_ascent <- function(theta, q, crit) {
+  m <- q * (q + 1L) / 2L
+  io <- length(theta) - m + seq_len(m)
+  ns <- .sigma_null(theta[io], q)
+  if (!length(ns$null)) return(NULL)
+  f0 <- crit(theta, FALSE)$value
+  if (!is.finite(f0)) return(NULL)
+  tol <- 1e-8 * (1 + abs(f0))
+
+  V <- ns$V
+  if (length(ns$null) > 1L) {
+    # Principal directions of the variance score within the null space.
+    sd1 <- ns$sd
+    sd1[ns$null] <- exp(-6)
+    th <- theta
+    th[io] <- .omega_from_sd(V, sd1)
+    ev <- crit(th, TRUE)
+    if (is.finite(ev$value) && all(is.finite(ev$gradient))) {
+      Vn <- V[, ns$null, drop = FALSE]
+      S <- .omega_sigma_score(th[io], utils::tail(ev$gradient, m), q)
+      V[, ns$null] <- Vn %*% eigen(t(Vn) %*% S %*% Vn, symmetric = TRUE)$vectors
+    }
+  }
+
+  best <- NULL
+  rising <- FALSE
+  f_best <- f0 - tol
+  for (i in ns$null) {
+    first <- TRUE
+    for (s in exp(c(-6, -4.5, -3, -2, -1))) {
+      if (!(s > 1.5 * ns$sd[i])) next
+      sd1 <- ns$sd
+      sd1[i] <- s
+      th <- theta
+      th[io] <- .omega_from_sd(V, sd1)
+      ev <- crit(th, first)
+      if (first && is.finite(ev$value) && all(is.finite(ev$gradient))) {
+        S <- .omega_sigma_score(th[io], utils::tail(ev$gradient, m), q)
+        slope <- drop(t(V[, i]) %*% S %*% V[, i])
+        if (slope < 0 && ev$value < f0 - tol) rising <- TRUE
+      }
+      first <- FALSE
+      if (is.finite(ev$value) && ev$value < f_best) {
+        f_best <- ev$value
+        best <- th
+      }
+    }
+  }
+
+  # Descent direction S L of the factor L of the nonzero part of Sigma = L L',
+  # restricted to the null space of Sigma.
+  if (length(ns$null) < q) {
+    sd1 <- ns$sd
+    sd1[ns$null] <- exp(-6)
+    th <- theta
+    th[io] <- .omega_from_sd(ns$V, sd1)
+    ev <- crit(th, TRUE)
+    if (is.finite(ev$value) && all(is.finite(ev$gradient))) {
+      S <- .omega_sigma_score(th[io], utils::tail(ev$gradient, m), q)
+      L <- ns$V[, -ns$null, drop = FALSE] %*%
+        diag(ns$sd[-ns$null], length(ns$sd) - length(ns$null))
+      Vn <- ns$V[, ns$null, drop = FALSE]
+      G <- Vn %*% (t(Vn) %*% S %*% L)
+      size <- sqrt(sum(G^2))
+      if (is.finite(size) && size > 0) {
+        for (s in exp(c(-6, -4.5, -3, -2, -1))) {
+          e <- svd(L - G * (s / size), nu = q, nv = 0L)
+          th[io] <- .omega_from_sd(e$u, c(e$d, rep(0, q - length(e$d))))
+          value <- crit(th, FALSE)$value
+          if (s == exp(-6) && is.finite(value) && value < f0 - tol) rising <- TRUE
+          if (is.finite(value) && value < f_best) {
+            f_best <- value
+            best <- th
+          }
+        }
+      }
+    }
+  }
+  if (is.null(best)) NULL else list(theta = best, rising = rising)
+}
+
+
+# Internal: the same estimates with the null directions of Sigma raised to the
+# standard deviation `sd`.
+.raise_null <- function(theta, q, sd) {
+  m <- q * (q + 1L) / 2L
+  io <- length(theta) - m + seq_len(m)
+  ns <- .sigma_null(theta[io], q)
+  if (!length(ns$null)) return(theta)
+  ns$sd[ns$null] <- sd
+  theta[io] <- .omega_from_sd(ns$V, ns$sd)
+  theta
+}
+
+
+# Internal: TRUE when Sigma at theta is singular up to the cut of .sigma_null().
+.at_boundary <- function(theta, q) {
+  m <- q * (q + 1L) / 2L
+  length(.sigma_null(utils::tail(theta, m), q)$null) > 0L
+}
+
+
+# Internal: TRUE when the fit `new` replaces `old` (smaller `value` is better). A
+# converged fit is replaced only by a better converged one, and a fit that did
+# not converge by any converged one: the approximate log-likelihood can rise
+# without bound next to points where a conditional mode is degenerate.
+.better_fit <- function(new, old, value) {
+  if (is.null(new) || inherits(new, "error")) return(FALSE)
+  if (is.null(old) || inherits(old, "error")) return(TRUE)
+  ok_n <- identical(as.integer(new$convergence), 0L)
+  ok_o <- identical(as.integer(old$convergence), 0L)
+  if (!ok_n || !ok_o) return(ok_n && !ok_o)
+  vo <- as.numeric(old[[value]])
+  as.numeric(new[[value]]) < vo - 1e-8 * (1 + abs(vo))
+}
+
+
+# Internal: leave a singular Sigma when the objective decreases with more
+# variance. The fit gets code 2 when the log-likelihood rises from zero variance
+# but no run from there is better. `run(start)` optimizes and `crit(theta, grad)`
+# evaluates the objective.
+.mixed_leave_boundary <- function(opt, q, run, crit, value) {
+  if (inherits(opt, "error")) return(opt)
+  for (it in 1:4) {
+    theta <- as.numeric(opt$par)
+    if (!.at_boundary(theta, q)) return(opt)
+    up <- .mixed_boundary_ascent(theta, q, crit)
+    if (is.null(up)) {
+      if (identical(as.integer(opt$convergence), 0L)) return(opt)
+      # A stop on the way to zero variance: finish next to the boundary, where
+      # Sigma is still far enough from singular for accurate derivatives.
+      for (sd in exp(c(-6, -8, -10))) {
+        low <- run(.raise_null(theta, q, sd))
+        if (.better_fit(low, opt, value)) opt <- low
+        if (identical(as.integer(opt$convergence), 0L)) break
+      }
+      return(opt)
+    }
+    new <- run(up$theta)
+    # Zero variance is still a local maximum when only distant points are better.
+    if (!up$rising && !.better_fit(new, opt, value)) return(opt)
+    opt$convergence <- 2L
+    opt$message <- paste0(
+      "A variance component is at zero but the log-likelihood increases with ",
+      "it (max |gradient| = ", formatC(max(abs(opt$gradient)), digits = 3, format = "g"),
+      ").")
+    if (!.better_fit(new, opt, value)) return(opt)
+    opt <- new
+  }
+  opt
+}
+
+
+# Internal: covariance matrix of a mixed fit. When Sigma is singular, the
+# log-Cholesky directions that the likelihood does not depend on are left out:
+# the other standard errors are conditional on the zero variance and the
+# parameters that define those directions have none.
+.mixed_vcov <- function(hessian, par_names, theta, q, reml) {
+  what <- "fastsimplexregmixed()"
+  k <- nrow(hessian)
+  m <- q * (q + 1L) / 2L
+  io <- k - m + seq_len(m)
+  if (all(is.finite(hessian)) && .at_boundary(theta, q)) {
+    e <- eigen(0.5 * (hessian + t(hessian)), symmetric = TRUE)
+    # The cap keeps a small variance that the data identify (tiny dispersion).
+    flat <- abs(e$values) <= min(0.5, max(1e-4, 1e-6 * max(abs(e$values)))) &
+      colSums(e$vectors[io, , drop = FALSE]^2) >= 0.99
+    if (any(flat) && sum(flat) < k) {
+      drop_dir <- matrix(0, k, sum(flat))
+      drop_dir[io, ] <- e$vectors[io, flat]
+      # Orthonormal basis: first the excluded directions, then the others.
+      Q <- qr.Q(qr(cbind(drop_dir, diag(k)), tol = 1e-7))[, seq_len(k), drop = FALSE]
+      B <- Q[, -seq_len(sum(flat)), drop = FALSE]
+      affected <- sqrt(rowSums(Q[, seq_len(sum(flat)), drop = FALSE]^2)) > 1e-3
+      B[abs(B) < 1e-12] <- 0
+      # Each column is one parameter or a combination of log-Cholesky entries.
+      lbl <- apply(abs(B) > 1e-3, 2L, function(i) paste(par_names[i], collapse = "/"))
+      inf <- .simplex_vcov(t(B) %*% hessian %*% B, lbl, what, reml)
+      vc <- B %*% inf$vcov %*% t(B)
+      v <- diag(vc)
+      se <- ifelse(is.finite(v) & v > 0 & !affected, sqrt(pmax(v, 0)), NA_real_)
+      if (inf$pseudo) se[rowSums(abs(B[, is.na(inf$se), drop = FALSE])) > 1e-6] <- NA_real_
+      names(se) <- par_names
+      dimnames(vc) <- list(par_names, par_names)
+      warning(what, ": the random-effect covariance matrix is singular at the ",
+              "estimates (a variance component at zero or a correlation of one). ",
+              "No standard error is given for ",
+              paste(par_names[affected], collapse = ", "),
+              "; the others are conditional on the singular matrix.", call. = FALSE)
+      return(list(vcov = vc, se = se, rank = inf$rank, eigenvalues = inf$eigenvalues,
+                  condition = inf$condition, pseudo = TRUE))
+    }
+  }
+  .simplex_vcov(hessian, par_names, what, reml)
+}
+
+
+# Internal: status message with the final gradient on the original scale.
+.mixed_message <- function(msg, gradient) {
+  sub("max \\|gradient\\| = [^,)]+",
+      paste0("max |gradient| = ",
+             formatC(max(abs(gradient)), digits = 3, format = "g", width = 1)),
+      msg)
+}
+
+
+# Internal: ML fit of the scaled problem. From the default start, two more starts
+# at the fit without random effects (standard deviations exp(-3) and exp(1)) are
+# run when that run does not converge or when some response lies where the
+# log-density is not concave in eta (with at most `n_multi` observations).
+# Returns the best fit, the distinct converged solutions and that flag.
+.simplex_mixed_ml <- function(start, user_start, n_fixed, q, n, run, crit,
+                              fixed_start, is_ok, skip = FALSE, n_multi = 1000L) {
+  if (skip) return(list(best = NULL, solutions = list(), several = FALSE))
+  best <- run(start)
+  if (user_start) {
+    if (!inherits(best, "error")) {
+      best <- .mixed_leave_boundary(best, q, run, crit, "value")
+    }
+    return(list(best = best, solutions = list(best), several = FALSE))
+  }
+
+  solutions <- if (is_ok(best)) list(best) else list()
+  several <- n <= n_multi && (inherits(best, "error") || best$n_nonconcave > 0L)
+  fx <- tryCatch(fixed_start(), error = function(e) NULL)
+  if (!is.null(fx) && all(is.finite(fx))) {
+    at_sd <- function(s) c(fx, .omega_from_sd(diag(q), rep(s, q)))
+    if (several || !is_ok(best)) {
+      for (s in exp(c(-3, 1))) {
+        f <- run(at_sd(s))
+        if (is_ok(f)) solutions <- c(solutions, list(f))
+        if (.better_fit(f, best, "value")) best <- f
+      }
+    }
+    # The fit without random effects is a lower bound for the maximum.
+    none <- at_sd(exp(-10))
+    v0 <- crit(none, FALSE)$value
+    if (!inherits(best, "error") && is.finite(v0) &&
+        v0 < best$value - 1e-8 * (1 + abs(best$value))) {
+      f <- .mixed_leave_boundary(run(none), q, run, crit, "value")
+      if (is_ok(f)) solutions <- c(solutions, list(f))
+      if (.better_fit(f, best, "value")) best <- f
+    }
+  }
+  if (!inherits(best, "error")) {
+    f <- .mixed_leave_boundary(best, q, run, crit, "value")
+    if (is_ok(f) && !identical(f$par, best$par)) solutions <- c(solutions, list(f))
+    best <- f
+  }
+
+  # Distinct solutions, best first.
+  v <- vapply(solutions, function(f) f$value, numeric(1))
+  solutions <- solutions[order(v)]
+  v <- sort(v)
+  keep <- c(TRUE, diff(v) > 1e-4)[seq_along(v)]
+  list(best = best, solutions = solutions[keep], several = several)
+}
+
+
+# Internal: REML fit of the scaled problem. The starts are the converged ML
+# solutions, with a singular Sigma moved to the interior; the ML fit with more
+# quadrature points and the default start follow when none converges (the default
+# start also when `ml$several`). The converged run with the largest l_R is kept.
+.simplex_mixed_reml <- function(ml, start, user_start, q, n, run, crit, is_ok, fine) {
+  best <- NULL
+  failed <- 0L
+  try_from <- function(s0) {
+    if (is.null(s0) || failed >= 3L) return(invisible())
+    f <- run(s0)
+    if (!is_ok(f)) failed <<- failed + 1L
+    if (.better_fit(f, best, "reml_value")) best <<- f
+    if (is.null(best)) best <<- f
+    invisible()
+  }
+  finish <- function(f) {
+    if (inherits(f, "error")) return(f)
+    .mixed_leave_boundary(f, q, run, crit, "reml_value")
+  }
+  if (user_start) {
+    try_from(start)
+    return(finish(best))
+  }
+
+  for (f in ml$solutions) try_from(.raise_null(as.numeric(f$par), q, exp(-2)))
+  if (!is_ok(best)) {
+    f <- fine()
+    if (is_ok(f)) try_from(.raise_null(as.numeric(f$par), q, exp(-2)))
+  }
+  if (!is_ok(best) || ml$several) try_from(start)
+  if (inherits(best, "error")) return(best)
+
+  best <- finish(best)
+  if (.at_boundary(best$par, q)) {
+    # An interior maximum can exist next to a maximum at zero variance.
+    f <- run(.raise_null(as.numeric(best$par), q, exp(-1)))
+    if (.better_fit(f, best, "reml_value")) best <- f
+  } else {
+    for (f in ml$solutions) {
+      if (.at_boundary(f$par, q) &&
+          crit(as.numeric(f$par), FALSE)$value <
+            best$reml_value - 1e-8 * (1 + abs(best$reml_value))) {
+        f <- finish(run(as.numeric(f$par)))
+        if (.better_fit(f, best, "reml_value")) best <- f
+      }
+    }
+  }
+  best
+}
+
+
 #' Fast Simplex Mixed-Effects Regression with Variable Dispersion
 #'
 #' @description
@@ -198,11 +598,92 @@
 #'
 #' @details
 #' The marginal likelihood integrates the cluster random effects out with AGHQ
-#' (`nAGQ` points per dimension). `nAGQ = 1` is the Laplace approximation and
-#' is accepted with a warning: because the analytic score is the score of the
-#' exact marginal likelihood rather than of the `nAGQ`-point quadrature,
-#' `nAGQ >= 5` is recommended and `nAGQ >= 11` should be used for inference.
-#' The per-cluster inner mode-finding, quadrature and analytic score are
+#' (Pinheiro and Bates, 1995) with `nAGQ` points per dimension, centered at the
+#' conditional mode \eqn{\hat b_j(\theta)} and scaled by
+#' \eqn{C_j = R_j^{-1}}, where \eqn{R_j} is the upper-triangular Cholesky
+#' factor of the observed curvature \eqn{Q_j(\theta) = R_j^\top R_j} of the
+#' log-integrand at the mode (so \eqn{C_j C_j^\top = Q_j^{-1}}): the nodes
+#' are \eqn{\hat b_j + \sqrt{2}\, C_j t_k}. `nAGQ = 1` is the Laplace
+#' approximation. The fit maximizes the `nAGQ`-point approximation that is
+#' reported as `logLik`, using its exact gradient: the derivative of the
+#' quadrature sum at fixed nodes plus the movement of the nodes through
+#' \eqn{\hat b_j(\theta)} (implicit function theorem) and through
+#' \eqn{C_j}, which involves third derivatives of the simplex log-density in
+#' the linear predictor (Stringer, 2023). The Hessian used for standard errors
+#' is the central-difference Jacobian of this gradient.
+#'
+#' The integration error of the approximation depends on the cluster sizes and
+#' on the dispersion: it is small for large clusters with moderate dispersion,
+#' and small clusters with large dispersion may need many quadrature points.
+#' Check that the estimates are stable by refitting with a larger `nAGQ`, for
+#' example `update(fit, nAGQ = 25)`. The nodes and weights are accurate to
+#' rounding for every allowed `nAGQ` (1 to 200); very small weights are kept on
+#' the logarithmic scale.
+#'
+#' The conditional mode maximizes the log-integrand \eqn{h_j(b)}. When every
+#' response of a cluster lies in a link-specific central range (for the logit
+#' link, about 0.03 to 0.97), the simplex log-density is concave in the linear
+#' predictor and \eqn{h_j} has a single maximum. Otherwise \eqn{h_j} can have
+#' several local maxima; the mode is then the highest local maximum found by
+#' Newton ascents started from a grid over the region that can contain it
+#' (\eqn{q \le 2}) or from several points (\eqn{q \ge 3}). Where two maxima
+#' have similar heights, the approximate log-likelihood is discontinuous in
+#' \eqn{\theta} at the points where the highest maximum changes from one to the
+#' other. The jump is largest for small `nAGQ` and shrinks as `nAGQ` grows,
+#' because the exact marginal likelihood is continuous. A fit with several
+#' maxima in some cluster at the estimates gives a warning and stores the number
+#' of such clusters in `n_multimodal`; use `nAGQ` of 25 or more in that case.
+#'
+#' **Units of the covariates.** Each column of the three designs is divided by
+#' its root mean square before the optimization, and the estimates, covariance
+#' matrix, Hessian, gradient, log-likelihoods and random effects are returned in
+#' the units of the data. Rescaling a covariate therefore changes only the units
+#' of the results (and \eqn{\ell_R}, below, by a constant). `start` is also
+#' given in the units of the data.
+#'
+#' **Convergence.** At the returned estimate, with gradient \eqn{g} and Hessian
+#' \eqn{H} of the minimized objective for the scaled columns, `convergence = 0`
+#' means that the Newton decrement \eqn{g^\top H^{-1} g \le} `grad_tol` when
+#' \eqn{H} is positive definite, and that \eqn{\max_j |g_j| \le} `grad_tol` when
+#' it is not. The Newton decrement does not depend on the units of the covariates;
+#' it is proportional to the weights, as the information is. Its square root
+#' bounds the distance to the optimum of the local quadratic approximation in
+#' standard errors. For REML, \eqn{g} holds the score of \eqn{\beta} and the
+#' gradient of \eqn{-\ell_R(\psi)}, with the corresponding diagonal blocks of
+#' \eqn{H}. `convergence = 1` means that `maxit` iterations were used without
+#' meeting this condition, and `convergence = 2` that the optimizer stopped at a
+#' point that does not meet it; `message` states the final \eqn{\max_j |g_j|} in
+#' the original units and the Newton decrement.
+#'
+#' **Singular covariance.** The maximum can lie on the boundary, where
+#' \eqn{\Sigma} is singular: a variance component at zero or a correlation of
+#' one. The gradient in the log-Cholesky parameters \eqn{\omega} then vanishes
+#' whatever the likelihood does. When \eqn{\Sigma} has a direction with standard
+#' deviation below \eqn{e^{-4}} on the scale of the linear predictor, the
+#' log-likelihood is therefore evaluated at larger variances in that direction,
+#' together with its one-sided derivative in the variance, and the iterations
+#' are restarted from any better point. The fit has code 0 at the boundary only
+#' when the log-likelihood does not rise from it, and the better of the
+#' solutions is returned. Directions in which \eqn{H} is flat for this reason
+#' are left out of the Newton decrement, which is then the one for the other
+#' directions. The parameters in \eqn{\omega} that define them have no standard
+#' error, and the other standard errors are conditional on the singular
+#' \eqn{\Sigma}, with a warning.
+#'
+#' **Several maxima.** The log-likelihood can have several local maxima, mainly
+#' when some responses lie outside the central range described above, and the
+#' estimates are a local maximum. Unless `start` is given, two more runs from
+#' the fit without random effects, with standard deviations \eqn{e^{-3}} and
+#' \eqn{e}, are made when the first one does not converge or, with at most 1000
+#' observations, when some response lies outside that range. The converged
+#' solution with the highest log-likelihood is returned. With few quadrature
+#' points the approximate log-likelihood can rise without bound next to
+#' parameter values where a conditional mode is degenerate, so higher values
+#' reached by runs that did not converge are not used. When the model without
+#' random effects has a higher log-likelihood, the iterations are also started
+#' from it. A global maximum is not guaranteed.
+#'
+#' The per-cluster inner mode-finding, quadrature and gradient are
 #' implemented in C++ (`RcppArmadillo`, `BLAS`) and parallelized over clusters
 #' with OpenMP, so the fit scales to large nested data sets. The random-effect
 #' covariance \eqn{\Sigma = D D^\top} is estimated on an unconstrained
@@ -217,24 +698,52 @@
 #' \eqn{\hat\beta(\psi)} maximizes \eqn{\ell_m(\beta, \psi)} over
 #' \eqn{\beta}, and \eqn{H_{\beta\beta} = -\partial^2 \ell_m / \partial\beta
 #' \partial\beta^\top} is the observed fixed-effect information, obtained by
-#' central differences of the analytic score. \eqn{\ell_R} is the Laplace
-#' approximation, under a flat prior on \eqn{\beta}, of
-#' \eqn{\log \int L_m(\beta, \psi)\, d\beta}: the Cox and Reid (1987)
-#' adjusted profile likelihood, which reduces to the REML criterion of Patterson
-#' and Thompson (1971) in the linear mixed model. The constant
+#' central differences of the exact gradient of \eqn{\ell_m}. \eqn{\ell_R} is the
+#' restricted likelihood obtained by integrating the mean coefficients out of
+#' the AGHQ marginal likelihood with the Laplace approximation under a flat
+#' prior on \eqn{\beta}, i.e. the Laplace approximation of
+#' \eqn{\log \int L_m(\beta, \psi)\, d\beta}; in the linear mixed model
+#' this integral gives the REML criterion of Patterson and Thompson (1971).
+#' The constant
 #' \eqn{(p/2) \log(2\pi)} is omitted, as in [fastsimplexreg()]. The random
 #' effects remain integrated by AGHQ; only \eqn{\beta} is integrated by the
-#' Laplace approximation. \eqn{\ell_R} is maximized by BFGS over \eqn{\psi},
-#' solving for \eqn{\hat\beta(\psi)} by Newton iterations at each step. Its
-#' gradient is the total derivative of \eqn{\ell_R} along
-#' \eqn{\hat\beta(\psi)}, combining the analytic marginal score with central
-#' differences. The reported \eqn{\hat\beta} is \eqn{\hat\beta(\hat\psi)}.
+#' Laplace approximation. \eqn{\ell_R} is defined at \eqn{\psi} when
+#' \eqn{\hat\beta(\psi)} solves the score equation and
+#' \eqn{H_{\beta\beta}} is positive definite; the line search rejects other
+#' points. The estimates are a local maximum of \eqn{\ell_R}, which is
+#' unbounded above where \eqn{H_{\beta\beta}} approaches singularity. With few
+#' quadrature points and clusters with several modes, \eqn{\ell_R} can be too
+#' irregular to have a local maximum near the ML estimates; the search then stops
+#' after 12 consecutive, or 40 in total, trial points without progress, with code 2, and a
+#' larger `nAGQ` is needed. The accuracy of the Laplace
+#' approximation over \eqn{\beta} is measured at the estimates: along each
+#' eigenvector \eqn{v} of \eqn{H_{\beta\beta}} with eigenvalue
+#' \eqn{\lambda}, with the columns of the mean design scaled to unit root mean
+#' square, `reml_laplace_rise` is the mean increase of
+#' \eqn{-\ell_m} at \eqn{\hat\beta \pm v / \sqrt{\lambda}}, which is 0.5
+#' when \eqn{\ell_m} is quadratic in \eqn{\beta}. Values outside 0.25 to 0.75
+#' give a warning. Unless `start` is given, the iterations start from each
+#' converged ML solution, with a singular \eqn{\Sigma} moved to the interior, and,
+#' when none of these runs converges, from the ML estimates obtained with more
+#' quadrature points and then from the default starting values (also used when
+#' ML needed the additional starts). The converged run with the largest
+#' \eqn{\ell_R} is returned, after the same check at the boundary as for ML.
+#' Multiplying a mean covariate by \eqn{c > 0} lowers \eqn{\ell_R} by the constant
+#' \eqn{\log c}, so values of \eqn{\ell_R} are comparable only between fits with
+#' the same mean design. \eqn{\ell_R} is maximized by BFGS over \eqn{\psi},
+#' followed by Newton refinement, solving for \eqn{\hat\beta(\psi)} by Newton
+#' iterations at each step. Its gradient is the total derivative of
+#' \eqn{\ell_R} along \eqn{\hat\beta(\psi)}: the exact gradient of
+#' \eqn{\ell_m}, with \eqn{\partial\hat\beta / \partial\psi^\top} from
+#' the implicit function theorem, plus central differences of
+#' \eqn{\log \det H_{\beta\beta}} along the tangent of the profile path.
+#' The reported \eqn{\hat\beta} is \eqn{\hat\beta(\hat\psi)}.
 #' The covariance of \eqn{\hat\psi}, \eqn{V_\psi}, is the inverse of a
 #' finite-difference Hessian of \eqn{-\ell_R}. With
 #' \eqn{J = \partial\hat\beta / \partial\psi^\top =
 #' -H_{\beta\beta}^{-1} H_{\beta\psi}} at \eqn{\hat\psi}, where
 #' \eqn{H_{\beta\psi} = -\partial^2 \ell_m / \partial\beta \partial\psi^\top}
-#' is obtained by central differences of the analytic score, the delta method gives
+#' is obtained by central differences of the exact gradient, the delta method gives
 #' \eqn{\mathrm{Var}(\hat\beta) = H_{\beta\beta}^{-1} + J V_\psi J^\top} and
 #' \eqn{\mathrm{Cov}(\hat\beta, \hat\psi) = J V_\psi}, which account for
 #' the estimation of \eqn{\psi}. ML estimates of the variance components can
@@ -265,23 +774,27 @@
 #' @param random A one-sided formula giving the random-effects design and the
 #'   grouping factor, `~ z1 + z2 | group` (lme4-style bar). `~ 1 | group` is a
 #'   random intercept; `~ 1 + x1 | group` a random intercept and slope. Offset
-#'   terms are not permitted in `random`.
+#'   terms are not permitted in `random`. The call stops when a column of the
+#'   random-effects design is a linear combination of the others, because
+#'   \eqn{\Sigma} is then not identified.
 #' @param link Mean link: one of `"logit"`, `"probit"`, `"cloglog"`, `"neglog"`,
 #'   `"loglog"` (alias for `"neglog"`) or `"cauchit"`. The dispersion uses a log
 #'   link.
 #' @param nAGQ Number of adaptive Gauss-Hermite quadrature points per random-
-#'   effect dimension. Values below 5 are accepted with a warning (`nAGQ = 1` is
-#'   the Laplace approximation). The default is `11L`; the tensor grid has
-#'   `nAGQ^q` nodes per cluster, and the call stops when that exceeds `1e5`.
+#'   effect dimension; `nAGQ = 1` is the Laplace approximation. The default is
+#'   `11L` and the maximum `200L`; the tensor grid has `nAGQ^q` nodes per cluster,
+#'   and the call stops when that exceeds `1e5`.
 #' @param start Optional starting vector `c(beta, gamma, omega)`. When `NULL`,
-#'   offset-aware link-specific starting values are used. `beta` and `gamma`
+#'   offset-aware link-specific starting values are used, and further ones when
+#'   needed (see Details). `beta` and `gamma`
 #'   correspond to the non-aliased columns of `X` and `W`, so the length is
 #'   `ncol(X) + ncol(W) + q * (q + 1) / 2` of the reduced designs.
 #' @param maxit Maximum number of BFGS iterations.
 #' @param rel_tol Tolerance on the relative change of the objective between two
 #'   BFGS iterations, \eqn{|f_{k-1} - f_k| / (1 + |f_{k-1}|)}.
-#' @param grad_tol Absolute tolerance on the infinity norm of the gradient of
-#'   the negative marginal log-likelihood.
+#' @param grad_tol Tolerance on the Newton decrement \eqn{g^\top H^{-1} g} when
+#'   the Hessian \eqn{H} is positive definite, and on \eqn{\max_j |g_j|}
+#'   otherwise (see Details).
 #' @param n_threads Number of OpenMP threads; the loop over clusters is
 #'   parallelized. Use `0L` to request all threads available to the backend.
 #'   Defaults to `1L`. For higher-dimensional random effects (`q > 3`) with
@@ -289,12 +802,13 @@
 #'   to one thread during optimization to prevent oversubscription.
 #' @param inference Logical; compute the Hessian, covariance matrix and standard
 #'   errors.
-#' @param hessian_rel_step Relative step for the finite-difference Hessian of
-#'   the marginal score (for `type = "REML"`, of its \eqn{\beta} block
-#'   \eqn{H_{\beta\beta}}).
+#' @param hessian_rel_step Relative step for the central-difference Hessian
+#'   computed from the exact gradient of the marginal log-likelihood (for
+#'   `type = "REML"`, of its \eqn{\beta} block \eqn{H_{\beta\beta}}).
 #' @param inner_maxit Maximum iterations of the per-cluster inner solver.
 #'   Must be at least `10L` so the inner solver reaches the posterior mode.
-#' @param inner_tol Convergence tolerance of the inner solver.
+#' @param inner_tol Convergence tolerance of the inner Fisher-scoring solver;
+#'   the mode is then refined by Newton steps on the observed curvature.
 #' @param trace Logical; print optimizer progress.
 #' @param subset Optional expression selecting a subset of observations,
 #'   evaluated inside `data` as in [stats::lm()] -- for example
@@ -312,7 +826,9 @@
 #' @param weights Optional non-negative finite prior observation weights with
 #'   strictly positive sum, evaluated inside `data` first and then in the
 #'   calling frame (matching [stats::lm()] and [stats::glm()]) and aligned with
-#'   `subset` and `na.action`.
+#'   `subset` and `na.action`. Rows with zero weight are left out of the
+#'   estimation, of the detection of aliased columns, and of `nobs`, `ngrps`,
+#'   `df.residual` and `BIC`, but they have fitted values.
 #' @param type Character string selecting the estimation criterion: `"ML"`
 #'   (default, maximum marginal likelihood) or `"REML"` (restricted maximum
 #'   likelihood; see Details).
@@ -324,7 +840,7 @@
 #'   fixed-effect parameters, `TRUE` where aliased), `omega` (the packed
 #'   log-Cholesky parameters), `D` (the Cholesky factor) and `Sigma` (the
 #'   estimated random-effect covariance), `ranef` (the empirical-Bayes modes, a
-#'   groups-by-`q` matrix) with `ranef.postvar`, `standard_errors` (full length,
+#'   groups-by-`q` matrix) with `ranef.postvar`, both evaluated at `par`, `standard_errors` (full length,
 #'   `NA` for aliased coefficients), `vcov` and `hessian` (over the estimable
 #'   parameters only), `inference`, `fitted.values` (means conditional on the
 #'   random-effect modes), `dispersion.values`, `linear.predictors`,
@@ -333,8 +849,13 @@
 #'   \eqn{\hat\eta_\mu}, following Ferrari and Cribari-Neto, 2004; `0` when
 #'   \eqn{\hat\eta_\mu} is constant), `logLik` (the marginal log-likelihood),
 #'   `estimation_type` (`"ML"` or `"REML"`), `reml_logLik` (the maximized
-#'   \eqn{\ell_R} for REML fits, `NULL` otherwise), `AIC`, `BIC`, `nobs`,
-#'   `ngrps`, `groups`, `nAGQ`, `q`, `df` (the number of estimable parameters),
+#'   \eqn{\ell_R} for REML fits, `NULL` otherwise), `reml_laplace_rise` (the
+#'   diagnostic of the Laplace approximation over \eqn{\beta} described in
+#'   Details, `NULL` for ML fits), `AIC`, `BIC`, `nobs` and `ngrps` (the numbers
+#'   of observations with positive weight and of clusters that have any),
+#'   `groups`, `nAGQ`, `q`, `n_multimodal` (the number of clusters
+#'   whose conditional log-density has more than one local maximum at the
+#'   estimates), `df` (the number of estimable parameters),
 #'   `df.residual`, `convergence`, `message`, `iterations`, `gradient` (of the
 #'   negative marginal log-likelihood; for REML fits, its \eqn{\beta} block
 #'   followed by the gradient of \eqn{-\ell_R} in \eqn{\psi}), the `offset`
@@ -352,12 +873,6 @@
 #' Likelihood analysis for a class of simplex mixed models.
 #' *Chilean Journal of Statistics*, **9**(2), 3--17.
 #'
-#' Cox, D. R. and Reid, N. (1987).
-#' Parameter orthogonality and approximate conditional inference.
-#' *Journal of the Royal Statistical Society: Series B (Methodological)*,
-#' **49**(1), 1--39.
-#' \doi{10.1111/j.2517-6161.1987.tb01422.x}
-#'
 #' Ferrari, S. L. P. and Cribari-Neto, F. (2004).
 #' Beta regression for modelling rates and proportions.
 #' *Journal of Applied Statistics*, **31**(7), 799--815.
@@ -371,6 +886,10 @@
 #' function in the nonlinear mixed-effects model. *Journal of Computational and
 #' Graphical Statistics*, **4**(1), 12--35.
 #' \doi{10.1080/10618600.1995.10474663}
+#'
+#' Stringer, A. (2023). Exact gradient evaluation for adaptive quadrature
+#' approximate marginal likelihood in mixed models for grouped data.
+#' *arXiv preprint* arXiv:2310.01589.
 #'
 #' @seealso [fastsimplexreg()], [fastsimplexreg.control()], [fixef()],
 #'   [ranef()], [VarCorr()]
@@ -462,17 +981,12 @@ fastsimplexregmixed <- function(
   if (length(nAGQ) != 1L || is.na(nAGQ) || nAGQ < 1L) {
     stop("'nAGQ' must be a single positive integer.", call. = FALSE)
   }
+  if (nAGQ > 200L) {
+    stop("'nAGQ' must be at most 200.", call. = FALSE)
+  }
   if (length(nAGQ_in) == 1L && is.numeric(nAGQ_in) && !is.na(nAGQ_in) &&
       nAGQ_in != nAGQ) {
     warning("'nAGQ' was truncated from ", format(nAGQ_in), " to ", nAGQ, ".",
-            call. = FALSE)
-  }
-  if (nAGQ < 5L) {
-    warning("nAGQ = ", nAGQ, " is below the supported minimum of 5. The ",
-            "analytic gradient approximates the score of the exact marginal ",
-            "likelihood rather than the ", nAGQ, "-point quadrature, so the ",
-            "optimizer may stop early and standard errors may be unreliable. ",
-            "Use nAGQ >= 5, and nAGQ >= 11 for inference.",
             call. = FALSE)
   }
 
@@ -504,7 +1018,21 @@ fastsimplexregmixed <- function(
   Z <- design$Z
   group <- design$group
 
-  alias <- .simplex_check_alias(X, W)
+  # Rows with zero weight are left out of the estimation and only predicted.
+  used <- if (is.null(design$weights)) rep(TRUE, length(response)) else design$weights > 0
+
+  alias <- .simplex_check_alias(X, W, design$weights)
+  # Aliased random-effect columns leave Sigma unidentified, so they are an error.
+  alias_re <- .simplex_aliased_weighted(Z, design$weights)
+  if (any(alias_re)) {
+    stop("The random-effects design is rank deficient: ",
+         paste(colnames(Z)[alias_re], collapse = ", "), " ",
+         if (sum(alias_re) == 1L) "is" else "are",
+         " a linear combination of the other columns of 'random', so the ",
+         "random-effect covariance is not identified. Remove ",
+         if (sum(alias_re) == 1L) "it" else "them", " from 'random'.",
+         call. = FALSE)
+  }
   alias_x <- alias$x
   alias_w <- alias$z
   X_full <- X
@@ -514,9 +1042,15 @@ fastsimplexregmixed <- function(
   p <- ncol(X)
   r <- ncol(W)
   q <- ncol(Z)
-  J <- nlevels(group)
+  J_all <- nlevels(group)
   m <- q * (q + 1L) / 2L
-  n <- length(response)
+  n_all <- length(response)
+  n <- sum(used)
+  # Clusters and cluster sizes over the rows with positive weight.
+  gi <- as.integer(group)
+  sizes_used <- tabulate(gi[used], nbins = J_all)
+  has_data <- sizes_used > 0L
+  J <- sum(has_data)
 
   n_nodes <- nAGQ^q
   if (n_nodes > 1e5) {
@@ -535,8 +1069,7 @@ fastsimplexregmixed <- function(
          " level(s). A random effect needs at least 2 sampled levels.",
          call. = FALSE)
   }
-  gi <- as.integer(group)
-  grp_sizes <- tabulate(gi, nbins = J)
+  grp_sizes <- sizes_used[has_data]
   if (all(grp_sizes <= 1L)) {
     warning("Every cluster of '", design$group_name, "' contains a single ",
             "observation, so the random effect is not separable from the ",
@@ -550,49 +1083,60 @@ fastsimplexregmixed <- function(
             call. = FALSE)
   }
 
-  # Group-contiguous ordering and CSR offsets in O(N). Skip copying when
-  # observations are already grouped in factor-level order.
-  starts <- as.integer(c(0L, cumsum(grp_sizes)))
+  # Group-contiguous ordering and CSR offsets in O(N) over all rows.
+  starts <- as.integer(c(0L, cumsum(tabulate(gi, nbins = J_all))))
   already_sorted <- !is.unsorted(gi)
   if (already_sorted) {
-    ord <- seq_len(n)
+    ord <- seq_len(n_all)
     inv_ord <- ord
-    y_ord <- response
-    off_mu_ord <- design$offset_mu
-    off_phi_ord <- design$offset_phi
-    w_ord <- design$weights
-    X_ord <- X
-    W_ord <- W
-    Z_ord <- Z
   } else {
     ord <- order(gi, method = "radix")
-    inv_ord <- integer(n)
-    inv_ord[ord] <- seq_len(n)
-    y_ord <- response[ord]
-    off_mu_ord <- if (is.null(design$offset_mu)) NULL else design$offset_mu[ord]
-    off_phi_ord <- if (is.null(design$offset_phi)) NULL else design$offset_phi[ord]
-    w_ord <- if (is.null(design$weights)) NULL else design$weights[ord]
-    X_ord <- X[ord, , drop = FALSE]
-    W_ord <- W[ord, , drop = FALSE]
-    Z_ord <- Z[ord, , drop = FALSE]
-    storage.mode(X_ord) <- storage.mode(W_ord) <- storage.mode(Z_ord) <- "double"
+    inv_ord <- integer(n_all)
+    inv_ord[ord] <- seq_len(n_all)
   }
 
-  if (is.null(start)) {
-    start <- .simplex_mixed_start(
-      response, X, W, Z,
-      link = link_spec$name,
-      offset_mu = design$offset_mu,
-      offset_phi = design$offset_phi,
-      n_threads = n_threads,
-      weights = design$weights
-    )
-  } else {
-    start <- as.numeric(start)
+  # Each covariate is divided by its root mean square, so that the optimizer and
+  # the difference steps do not depend on the units of the data.
+  sc <- .mixed_scaling(.column_rms(X, design$weights),
+                       .column_rms(W, design$weights),
+                       .column_rms(Z, design$weights))
+  scaled_rows <- function(M, s, rows) {
+    out <- M[rows, , drop = FALSE]
+    for (j in seq_along(s)) out[, j] <- out[, j] / s[j]
+    storage.mode(out) <- "double"
+    dimnames(out) <- NULL
+    out
   }
-  if (length(start) != p + r + m || any(!is.finite(start))) {
-    stop("'start' must be a finite numeric vector of length ncol(X) + ncol(W) + q(q+1)/2, ",
-         "counting only the non-aliased columns of X and W.", call. = FALSE)
+  take <- function(v, rows) if (is.null(v)) NULL else .as_double_fast(v[rows])
+
+  # Ordered data of the rows used in the estimation.
+  fit_rows <- if (n == n_all) ord else ord[used[ord]]
+  fit_starts <- as.integer(c(0L, cumsum(grp_sizes)))
+  y_fit <- .as_double_fast(response[fit_rows])
+  X_fit <- scaled_rows(X, sc$x, fit_rows)
+  W_fit <- scaled_rows(W, sc$w, fit_rows)
+  Z_fit <- scaled_rows(Z, sc$z, fit_rows)
+  off_mu_fit <- take(design$offset_mu, fit_rows)
+  off_phi_fit <- take(design$offset_phi, fit_rows)
+  w_fit <- take(design$weights, fit_rows)
+
+  user_start <- !is.null(start)
+  if (user_start) {
+    start <- as.numeric(start)
+    if (length(start) != p + r + m || any(!is.finite(start))) {
+      stop("'start' must be a finite numeric vector of length ncol(X) + ncol(W) + q(q+1)/2, ",
+           "counting only the non-aliased columns of X and W.", call. = FALSE)
+    }
+    start <- sc$shift + sc$mult * start
+  } else {
+    start <- .simplex_mixed_start(
+      y_fit, X_fit, W_fit, Z_fit,
+      link = link_spec$name,
+      offset_mu = off_mu_fit,
+      offset_phi = off_phi_fit,
+      n_threads = n_threads,
+      weights = w_fit
+    )
   }
 
   # Pin BLAS threads only when q > 3 (where Armadillo delegates per-cluster
@@ -607,33 +1151,104 @@ fastsimplexregmixed <- function(
     }
   }
 
-  if (type == "REML") {
-    # REML: BFGS over (gamma, omega) on l_R, with beta profiled out at each step.
-    opt <- simplex_mixed_reml_cpp(
-      start = start, y = y_ord, X = X_ord, Z = Z_ord, W = W_ord,
-      starts = starts, q = as.integer(q), mean_link = link_spec$id,
-      nAGQ = nAGQ, maxit = ctrl$maxit, rel_tol = ctrl$rel_tol,
-      grad_tol = ctrl$grad_tol, n_threads = n_threads,
-      inner_maxit = inner_maxit, inner_tol = ctrl$inner_tol,
-      trace = isTRUE(trace), off_mu_ = off_mu_ord, off_phi_ = off_phi_ord,
-      weights_ = w_ord, rel_step = ctrl$hessian_rel_step,
-      hessian = isTRUE(inference)
+  # Optimizers and objectives on the scaled problem.
+  run_ml <- function(s0, points = nAGQ) {
+    tryCatch(
+      simplex_mixed_bfgs_cpp(
+        start = s0, y = y_fit, X = X_fit, Z = Z_fit, W = W_fit,
+        starts = fit_starts, q = as.integer(q), mean_link = link_spec$id,
+        nAGQ = points, maxit = ctrl$maxit, rel_tol = ctrl$rel_tol,
+        grad_tol = ctrl$grad_tol, n_threads = n_threads,
+        inner_maxit = inner_maxit, inner_tol = ctrl$inner_tol,
+        trace = isTRUE(trace) && type == "ML", off_mu_ = off_mu_fit,
+        off_phi_ = off_phi_fit, weights_ = w_fit
+      ),
+      error = identity
     )
-    reml_logLik <- -as.numeric(opt$reml_value)
-  } else {
-    opt <- simplex_mixed_bfgs_cpp(
-      start = start, y = y_ord, X = X_ord, Z = Z_ord, W = W_ord,
-      starts = starts, q = as.integer(q), mean_link = link_spec$id,
-      nAGQ = nAGQ, maxit = ctrl$maxit, rel_tol = ctrl$rel_tol,
-      grad_tol = ctrl$grad_tol, n_threads = n_threads,
-      inner_maxit = inner_maxit, inner_tol = ctrl$inner_tol,
-      trace = isTRUE(trace), off_mu_ = off_mu_ord, off_phi_ = off_phi_ord,
-      weights_ = w_ord
+  }
+  crit_ml <- function(th, grad) {
+    ev <- simplex_mixed_eval_cpp(
+      theta = th, y = y_fit, X = X_fit, Z = Z_fit, W = W_fit,
+      starts = fit_starts, q = as.integer(q), mean_link = link_spec$id,
+      nAGQ = nAGQ, n_threads = n_threads, inner_maxit = inner_maxit,
+      inner_tol = ctrl$inner_tol, off_mu_ = off_mu_fit, off_phi_ = off_phi_fit,
+      weights_ = w_fit
     )
-    reml_logLik <- NULL
+    list(value = if (isTRUE(ev$valid)) ev$value else Inf, gradient = ev$gradient)
+  }
+  run_reml <- function(s0) {
+    tryCatch(
+      simplex_mixed_reml_cpp(
+        start = s0, y = y_fit, X = X_fit, Z = Z_fit, W = W_fit,
+        starts = fit_starts, q = as.integer(q), mean_link = link_spec$id,
+        nAGQ = nAGQ, maxit = ctrl$maxit, rel_tol = ctrl$rel_tol,
+        grad_tol = ctrl$grad_tol, n_threads = n_threads,
+        inner_maxit = inner_maxit, inner_tol = ctrl$inner_tol,
+        trace = isTRUE(trace), off_mu_ = off_mu_fit, off_phi_ = off_phi_fit,
+        weights_ = w_fit, rel_step = ctrl$hessian_rel_step,
+        hessian = isTRUE(inference)
+      ),
+      error = identity
+    )
+  }
+  crit_reml <- function(th, grad) {
+    ev <- simplex_mixed_reml_eval_cpp(
+      theta = th, y = y_fit, X = X_fit, Z = Z_fit, W = W_fit,
+      starts = fit_starts, q = as.integer(q), mean_link = link_spec$id,
+      nAGQ = nAGQ, n_threads = n_threads, inner_maxit = inner_maxit,
+      inner_tol = ctrl$inner_tol, off_mu_ = off_mu_fit, off_phi_ = off_phi_fit,
+      weights_ = w_fit, rel_step = ctrl$hessian_rel_step, need_grad = grad
+    )
+    list(value = if (isTRUE(ev$valid)) ev$value else Inf,
+         gradient = if (is.null(ev$gradient)) NA_real_ else ev$gradient)
+  }
+  converged_fit <- function(f) {
+    !is.null(f) && !inherits(f, "error") &&
+      identical(as.integer(f$convergence), 0L) && all(is.finite(f$par))
   }
 
-  theta <- as.numeric(opt$par)
+  ml <- .simplex_mixed_ml(
+    start = start, user_start = user_start, n_fixed = p + r, q = q, n = n,
+    run = run_ml, crit = crit_ml, is_ok = converged_fit,
+    fixed_start = function() {
+      fx <- simplex_bfgs_cpp(
+        start = start[seq_len(p + r)], y = y_fit, X = X_fit, Z = W_fit,
+        mean_link = link_spec$id, maxit = ctrl$maxit, rel_tol = ctrl$rel_tol,
+        grad_tol = ctrl$grad_tol, n_threads = n_threads, trace = FALSE,
+        off_mu_ = off_mu_fit, off_phi_ = off_phi_fit, weights_ = w_fit
+      )
+      as.numeric(fx$par)
+    },
+    skip = type == "REML" && user_start
+  )
+
+  if (type == "REML") {
+    opt <- .simplex_mixed_reml(
+      ml = ml, start = start, user_start = user_start, q = q, n = n,
+      run = run_reml, crit = crit_reml, is_ok = converged_fit,
+      fine = function() {
+        points <- max(nAGQ, if (q == 1L) 25L else if (q == 2L) 11L else 5L)
+        if (points > nAGQ) run_ml(start, points) else NULL
+      }
+    )
+  } else {
+    opt <- ml$best
+  }
+  if (inherits(opt, "error")) stop(conditionMessage(opt), call. = FALSE)
+
+  # Back to the units of the data: theta_s = shift + mult * theta.
+  theta_s <- as.numeric(opt$par)
+  grad_fit <- as.numeric(opt$gradient) * sc$mult
+  opt_message <- .mixed_message(as.character(opt$message), grad_fit)
+  reml_logLik <- NULL
+  laplace_rise <- NULL
+  if (type == "REML") {
+    # log det H_bb changes by 2 sum(log(sx)) with the units of X.
+    reml_logLik <- -as.numeric(opt$reml_value) - sum(log(sc$x))
+    laplace_rise <- as.numeric(opt$laplace_rise)
+  }
+
+  theta <- (theta_s - sc$shift) / sc$mult
   omega <- theta[p + r + seq_len(m)]
 
   re_names <- colnames(Z)
@@ -641,43 +1256,25 @@ fastsimplexregmixed <- function(
   Sigma <- D %*% t(D)
   dimnames(Sigma) <- list(re_names, re_names)
 
-  # Reuse modes and posterior covariances computed at the optimum when available.
-  if (!is.null(opt$b) && !is.null(opt$postvar) &&
-      is.matrix(opt$b) && nrow(opt$b) == J && ncol(opt$b) == q) {
-    re <- list(b = opt$b, postvar = opt$postvar)
-  } else {
-    re <- simplex_mixed_ranef_cpp(
-      theta, y_ord, X_ord, Z_ord, W_ord, starts,
-      as.integer(q), link_spec$id, n_threads,
-      inner_maxit, ctrl$inner_tol,
-      off_mu_ = off_mu_ord, off_phi_ = off_phi_ord,
-      weights_ = w_ord
-    )
-  }
-  ranef_mat <- re$b
-  dimnames(ranef_mat) <- list(levels(group), re_names)
+  # Modes and posterior covariances at `theta`. A cluster whose rows all have
+  # zero weight keeps the prior: mode zero and covariance Sigma.
+  .warn_mode_failed(opt$b)
+  ranef_mat <- matrix(0, J_all, q, dimnames = list(levels(group), re_names))
+  ranef_mat[has_data, ] <- opt$b / rep(sc$z, each = J)
+  postvar <- array(Sigma, c(q, q, J_all))
+  postvar[, , has_data] <- as.numeric(opt$postvar) / as.numeric(outer(sc$z, sc$z))
 
   pred <- simplex_mixed_predict_cpp(
-    theta, X_ord, Z_ord, W_ord, starts,
-    as.integer(q), re$b, link_spec$id, TRUE,
-    off_mu_ = off_mu_ord, off_phi_ = off_phi_ord,
+    theta_s, scaled_rows(X, sc$x, ord), scaled_rows(Z, sc$z, ord),
+    scaled_rows(W, sc$w, ord), starts,
+    as.integer(q), ranef_mat * rep(sc$z, each = J_all), link_spec$id, TRUE,
+    off_mu_ = take(design$offset_mu, ord), off_phi_ = take(design$offset_phi, ord),
     n_threads = n_threads
   )
-  mu_ord <- as.numeric(pred$mu)
-  phi_ord <- as.numeric(pred$phi)
-  eta_mu_ord <- as.numeric(pred$eta_mu)
-  eta_phi_ord <- as.numeric(pred$eta_phi)
-  if (already_sorted) {
-    mu <- mu_ord
-    phi <- phi_ord
-    eta_mu <- eta_mu_ord
-    eta_phi <- eta_phi_ord
-  } else {
-    mu <- mu_ord[inv_ord]
-    phi <- phi_ord[inv_ord]
-    eta_mu <- eta_mu_ord[inv_ord]
-    eta_phi <- eta_phi_ord[inv_ord]
-  }
+  mu <- as.numeric(pred$mu)[inv_ord]
+  phi <- as.numeric(pred$phi)[inv_ord]
+  eta_mu <- as.numeric(pred$eta_mu)[inv_ord]
+  eta_phi <- as.numeric(pred$eta_phi)[inv_ord]
 
   logLik_value <- -as.numeric(opt$value)
   k <- length(theta)
@@ -695,8 +1292,31 @@ fastsimplexregmixed <- function(
   converged <- as.integer(opt$convergence) == 0L
   if (!converged) {
     warning("fastsimplexregmixed() did not converge (code ", opt$convergence, ": ",
-            opt$message, "). Estimates and standard errors are unreliable; try a ",
+            sub("\\.$", "", opt_message), "). Estimates and standard errors are unreliable; try a ",
             "larger 'nAGQ' or different starting values.", call. = FALSE)
+  }
+  # Clusters whose conditional log-density has several local maxima at the
+  # estimates; the quadrature is centered at the highest one.
+  n_multimodal <- if (is.null(opt$n_multimodal)) 0L else as.integer(opt$n_multimodal)
+  if (n_multimodal > 0L) {
+    warning("The conditional density of the random effects has more than one ",
+            "local maximum in ", n_multimodal, " cluster(s) at the estimates. ",
+            "The quadrature is centered at the highest one, so with few points ",
+            "the approximate log-likelihood jumps where the highest maximum ",
+            "changes. Refit with nAGQ >= 25, e.g. update(fit, nAGQ = 25), and ",
+            "compare the estimates.", call. = FALSE)
+  }
+  # Diagnostic of the Laplace step over beta in REML: the mean rise of -l_m at
+  # one standard error from beta_hat is 1/2 when -l_m is quadratic in beta.
+  if (length(laplace_rise) &&
+      any(!is.finite(laplace_rise) | abs(laplace_rise - 0.5) > 0.25)) {
+    warning("At the REML estimates -l_m is far from quadratic in beta within ",
+            "one standard error of beta_hat (mean rise ",
+            paste(format(laplace_rise, digits = 3), collapse = ", "),
+            "; 0.5 for a quadratic), so the Laplace integration over beta that ",
+            "defines l_R is inaccurate. Refit with a larger 'nAGQ' (e.g. 25), ",
+            "in particular when clusters have several modes, and compare with ",
+            "type = \"ML\".", call. = FALSE)
   }
 
   vc <- NULL
@@ -725,29 +1345,28 @@ fastsimplexregmixed <- function(
       hessian[ip, ib] <- -t(HJ)
       hessian[ip, ip] <- hessian[ip, ip] + t(Jb) %*% HJ
     }
-    dimnames(hessian) <- list(par_names, par_names)
-
-    inf <- .simplex_vcov(hessian, par_names, what = "fastsimplexregmixed()")
-    vc <- inf$vcov
-    se <- inf$se
-    vcov_rank <- inf$rank
-    vcov_pseudo <- inf$pseudo
-    vcov_eigenvalues <- inf$eigenvalues
-    vcov_condition <- inf$condition
+  } else if (isTRUE(inference) && converged && ctrl$hessian_rel_step == 1e-5 &&
+             !is.null(opt$hessian)) {
+    # The optimizer returns the Hessian with this default step, except next to
+    # a singular Sigma.
+    hessian <- opt$hessian
   } else if (isTRUE(inference) && converged) {
     hessian <- simplex_mixed_hessian_fd_cpp(
-      theta = theta, y = y_ord, X = X_ord, Z = Z_ord, W = W_ord,
-      starts = starts, q = as.integer(q), mean_link = link_spec$id, nAGQ = nAGQ,
+      theta = theta_s, y = y_fit, X = X_fit, Z = Z_fit, W = W_fit,
+      starts = fit_starts, q = as.integer(q), mean_link = link_spec$id, nAGQ = nAGQ,
       rel_step = ctrl$hessian_rel_step, n_threads = n_threads,
       inner_maxit = inner_maxit, inner_tol = ctrl$inner_tol,
-      off_mu_ = off_mu_ord, off_phi_ = off_phi_ord,
-      b_init_ = re$b, weights_ = w_ord
+      off_mu_ = off_mu_fit, off_phi_ = off_phi_fit,
+      b_init_ = opt$b, weights_ = w_fit
     )
+  }
+  if (!is.null(hessian)) {
+    inf <- .mixed_vcov(hessian, par_names, theta_s, q, reml = type == "REML")
+    units <- outer(sc$mult, sc$mult)
+    hessian <- hessian * units
     dimnames(hessian) <- list(par_names, par_names)
-
-    inf <- .simplex_vcov(hessian, par_names, what = "fastsimplexregmixed()")
-    vc <- inf$vcov
-    se <- inf$se
+    vc <- inf$vcov / units
+    se <- inf$se / sc$mult
     vcov_rank <- inf$rank
     vcov_pseudo <- inf$pseudo
     vcov_eigenvalues <- inf$eigenvalues
@@ -783,6 +1402,7 @@ fastsimplexregmixed <- function(
     link = list(mean = link_spec$name, dispersion = "log"),
     estimation_type = type,
     reml_logLik = reml_logLik,
+    reml_laplace_rise = laplace_rise,
     prior.weights = prior_weights,
     coefficients = list(
       mean = stats::setNames(theta_full[seq_len(p_full)], colnames(X_full)),
@@ -795,7 +1415,7 @@ fastsimplexregmixed <- function(
     D = D,
     Sigma = Sigma,
     ranef = ranef_mat,
-    ranef.postvar = re$postvar,
+    ranef.postvar = postvar,
     standard_errors = se_full,
     vcov = vc,
     vcov_rank = vcov_rank,
@@ -825,12 +1445,13 @@ fastsimplexregmixed <- function(
     df.residual = n - k,
     nAGQ = nAGQ,
     q = q,
+    n_multimodal = n_multimodal,
     convergence = as.integer(opt$convergence),
-    message = as.character(opt$message),
+    message = opt_message,
     iterations = as.integer(opt$iterations),
     function_evaluations = as.integer(opt$function_evaluations),
     gradient_evaluations = as.integer(opt$gradient_evaluations),
-    gradient = stats::setNames(as.numeric(opt$gradient), par_names),
+    gradient = stats::setNames(grad_fit, par_names),
     offset = list(mean = design$offset_mu, dispersion = design$offset_phi),
     terms = list(
       mean = design$terms_mean,

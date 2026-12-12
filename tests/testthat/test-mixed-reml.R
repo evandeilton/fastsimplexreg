@@ -31,7 +31,7 @@ reml_inputs <- function(fit, data) {
        theta = unname(fit$par[!is.na(fit$par)]))
 }
 
-# Marginal negative log-likelihood -l_m(theta) and its analytic score.
+# Marginal negative log-likelihood -l_m(theta) and its exact gradient.
 lm_eval <- function(inp, theta, nAGQ) {
   fastsimplexreg:::simplex_mixed_eval_cpp(
     theta, inp$y, inp$X, inp$Z, inp$W, inp$starts, inp$q,
@@ -40,7 +40,7 @@ lm_eval <- function(inp, theta, nAGQ) {
 }
 
 # -l_R(psi) computed independently in R: beta_hat by optim() on -l_m and
-# H_bb by numDeriv::jacobian() of the analytic beta-score.
+# H_bb by numDeriv::jacobian() of the exact beta-gradient.
 reml_nll_r <- function(inp, psi, beta0, nAGQ) {
   p <- ncol(inp$X)
   f <- function(b) lm_eval(inp, c(b, psi), nAGQ)$value
@@ -228,10 +228,11 @@ test_that("aliased columns are dropped under REML", {
   expect_equal(fa$reml_logLik, f0$reml_logLik, tolerance = 1e-8)
 })
 
-test_that("REML estimates stabilize as nAGQ grows and low nAGQ still warns", {
+test_that("REML estimates stabilize as nAGQ grows", {
   f11 <- fit_reml(y ~ x1 | z1, dat_r, nAGQ = 11L)
   expect_equal(f11$par, fr$par, tolerance = 1e-3)
-  expect_warning(fit_reml(y ~ x1 | z1, dat_r, nAGQ = 3L), "below the supported")
+  f3 <- expect_no_warning(fit_reml(y ~ x1 | z1, dat_r, nAGQ = 3L))
+  expect_identical(f3$convergence, 0L)
 })
 
 test_that("REML handles a random intercept and slope (q = 2)", {
@@ -256,14 +257,18 @@ test_that("REML method contracts: print, summary, anova, confint, extractors", {
 
   ll <- logLik(fr)
   expect_identical(attr(ll, "df"), 5L)
-  expect_equal(AIC(fr), -2 * as.numeric(ll) + 2 * 5)
-  expect_equal(fr$AIC, AIC(fr))
+  expect_warning(aic <- AIC(fr), "REML")
+  expect_equal(aic, -2 * as.numeric(ll) + 2 * 5)
+  expect_equal(fr$AIC, aic)
+  expect_warning(AIC(fm, fr), "REML")
+  expect_warning(BIC(fm, fr), "REML")
+  expect_no_warning(AIC(fm))
 
   # REML vs ML, or REML fits with different mean designs: refused.
   expect_error(anova(fm, fr), "type = \"ML\"")
   fr_x0 <- fit_reml(y ~ 1 | z1, dat_r, nAGQ = 7L)
   fr_7 <- fit_reml(y ~ x1 | z1, dat_r, nAGQ = 7L)
-  expect_error(anova(fr_x0, fr_7), "same fixed-effect mean design")
+  expect_error(anova(fr_x0, fr_7), "same mean design")
   # REML fits with a different mean link or nAGQ: refused.
   fr_pr <- fit_reml(y ~ x1 | 1, dat_r, nAGQ = 7L, link = "probit")
   expect_error(anova(fr_pr, fr_7), "mean link and nAGQ")
@@ -298,7 +303,7 @@ test_that("REML method contracts: print, summary, anova, confint, extractors", {
   expect_identical(dim(simulate(fr_7, nsim = 2L, seed = 1L)), c(nrow(dat_r), 2L))
 })
 
-test_that("fixed-model REML maximizes the exact Cox-Reid profile likelihood", {
+test_that("fixed-model REML maximizes the Cox-Reid profile likelihood with observed information", {
   skip_if_not_installed("numDeriv")
   set.seed(3)
   n <- 60L
@@ -323,13 +328,11 @@ test_that("fixed-model REML maximizes the exact Cox-Reid profile likelihood", {
     b
   }
   b0 <- unname(fit$par[1:p])
-  # Cox-Reid profile with the expected information I_bb.
+  # Cox-Reid profile with the observed information J_bb at beta_hat(gamma).
   prof <- function(g) {
     b <- beta_hat(g, b0)
-    pr <- fastsimplexreg:::simplex_predict_cpp(c(b, g), X, Z)
-    I <- fastsimplexreg:::simplex_expected_info_cpp(
-      as.numeric(pr$eta_mu), as.numeric(pr$eta_phi), X, Z)[1:p, 1:p]
-    -nll(b, g)$value - 0.5 * as.numeric(determinant(I)$modulus)
+    J <- fastsimplexreg:::simplex_hessian_cpp(c(b, g), d$y, X, Z)[1:p, 1:p]
+    -nll(b, g)$value - 0.5 * as.numeric(determinant(J)$modulus)
   }
   o <- optim(unname(fit$par[-(1:p)]), function(g) -prof(g),
              gr = function(g) -numDeriv::grad(prof, g), method = "BFGS",

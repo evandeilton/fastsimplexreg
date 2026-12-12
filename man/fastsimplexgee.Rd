@@ -38,9 +38,11 @@ Must contain at least 2 clusters.}
 
 \item{time}{Optional observation time variable, evaluated inside \code{data}
 first and then in the calling environment. Required (numeric and finite)
-when \code{corr = "CAR1"}. When \code{NULL} for \code{"Ind"}, \code{"Exc"}, or \code{"AR1"},
-observations within each cluster are assigned sequential indices
-\verb{1, 2, ..., n_i}.}
+when \code{corr = "CAR1"}. With \code{corr = "AR1"} it must be integer-valued (such
+as visit numbers) and defines the lags, so rows dropped by \code{subset},
+\code{na.action}, or missing visits keep their gaps. With \code{"Ind"} and \code{"Exc"}
+it only orders the observations. When \code{NULL}, observations within each
+cluster are assigned sequential indices \verb{1, 2, ..., n_i}.}
 
 \item{data}{A \code{data.frame} (or object coercible to one) containing the
 response, covariates, and cluster identifier.}
@@ -56,7 +58,8 @@ response, covariates, and cluster identifier.}
 \code{"log"} (default), \code{"sqrt"}, or \code{"identity"}.}
 
 \item{weights}{Optional non-negative prior observation weights, evaluated
-inside \code{data} first and then in the calling environment.}
+inside \code{data} first and then in the calling environment. See the section
+\emph{Prior weights}.}
 
 \item{start}{Optional finite numeric starting vector \code{c(beta, gamma)} over
 the non-aliased columns of \code{X} and \code{Z}. When \code{NULL}, link- and
@@ -66,7 +69,7 @@ offset-aware starting values are computed in C++.}
 \code{100L}).}
 
 \item{tol}{Numeric; positive convergence tolerance on relative parameter
-changes and the correlation parameter update (default \code{1e-7}).}
+changes and on changes of the fitted working correlations (default \code{1e-7}).}
 
 \item{n_threads}{Integer number of OpenMP threads (\code{0L} requests all
 available threads; default \code{1L}).}
@@ -93,8 +96,13 @@ An object of S3 class \code{"simplex_gee"}: a list containing
 \code{vcov} (robust Liang--Zeger sandwich covariance matrix), \code{vcov_naive}
 (model-based covariance matrix), \code{bread}, \code{meat}, \code{standard_errors}
 (robust SEs, \code{NA} for aliased columns), \code{standard_errors_naive}, \code{alpha}
-(estimated working correlation), \code{corr}, \code{QIC}, \code{QICu}, \code{logLik_ind},
-\code{acf} (empirical standardized-score lag autocorrelations), \code{fitted.values},
+(estimated working correlation parameter), \code{log_alpha} (its logarithm for
+\code{"CAR1"}, otherwise \code{NA}), \code{alpha_boundary} (\code{TRUE} when \code{alpha} is on the
+boundary of its range), \code{corr}, \code{QIC}, \code{QICu}, \code{logLik_ind},
+\code{acf} (weighted mean products of the standardized score residuals by lag,
+with attributes \code{"lag"}, \code{"n_pairs"} and \code{"n_eff"}, the effective number of
+pairs given the weights), \code{vcov_pseudo} (\code{TRUE} when
+the covariance matrices use a pseudo-inverse), \code{fitted.values},
 \code{dispersion.values}, \code{linear.predictors}, \code{residuals}, \code{pseudo.r.squared},
 \code{ngrps}, \code{groups}, \code{nobs}, \code{df}, \code{df.residual}, \code{convergence}, \code{message},
 \code{iterations}, \code{n_saturated}, \code{prior.weights}, \code{offset}, \code{terms}, \code{design},
@@ -113,32 +121,146 @@ are specified using the multi-part \pkg{Formula} interface
 constant dispersion (\verb{| 1}) is fitted.
 }
 \details{
-Within each cluster \eqn{i = 1, \dots, M}, observations are ordered by
-\verb{(id, time)} and correlated through the working correlation matrix
-\eqn{R_i(\alpha)} acting on the marginal standardized score vector of the
-simplex distribution. Four working correlation structures are supported:
-\describe{
-\item{\code{"Ind"}}{Independence (\eqn{R_i = I_{n_i}}, \eqn{\alpha = 0}).}
-\item{\code{"Exc"}}{Exchangeable / equicorrelated
-(\eqn{R_{i,jk} = \alpha} for \eqn{j \ne k}).}
-\item{\code{"AR1"}}{First-order autoregressive
-(\eqn{R_{i,jk} = \alpha^{|j - k|}}).}
-\item{\code{"CAR1"}}{Continuous-time first-order autoregressive
-(\eqn{R_{i,jk} = \alpha^{|t_{ij} - t_{ik}|}}), which accommodates
-irregularly spaced observation times.}
-}
-
 Estimation alternates damped Fisher-scoring updates for the mean and
-dispersion parameters with method-of-moments (or golden-section least
-squares for \code{"CAR1"}) updates for the working correlation parameter
-\eqn{\alpha}, executed entirely in C++ with optional OpenMP parallelism over
-clusters. Both the robust Liang--Zeger sandwich covariance matrix (\code{vcov})
-and the model-based covariance matrix (\code{vcov_naive}) are computed.
+dispersion parameters with updates of \eqn{\alpha}, executed entirely in C++
+with optional OpenMP parallelism over clusters.
+When a scoring step for the mean needs strong damping, a Newton step with the
+observed Jacobian replaces it. \code{convergence = 0} requires that the undamped
+scoring step at the returned estimates is at most \code{10 * tol} in relative
+size, so that the estimating equations are solved.
+
+Numerical fallbacks are reported by warnings: a ridge added to a
+near-singular sensitivity matrix, and a pseudo-inverse covariance when the
+final sensitivity matrix is singular.
 
 Aliased columns of the mean or dispersion design are detected via pivoted QR
 prior to fitting, omitted from the estimating equations, and reported as
 \code{NA} in the returned coefficient and standard error vectors.
 }
+\section{Estimating equations}{
+
+With \eqn{\phi_{ij}} the dispersion (\eqn{\sigma^2_{ij}} in the references),
+let \eqn{s_{ij}} be the marginal simplex score in \eqn{\mu_{ij}} and
+\eqn{I_{ij} = \mathrm{Var}(s_{ij}) =
+1/\{\phi_{ij}\mu_{ij}^3(1-\mu_{ij})^3\} + 3/\{\mu_{ij}(1-\mu_{ij})\}}{I = Var(s) =
+1/(phi mu^3 (1-mu)^3) + 3/(mu (1-mu))} its variance, so that
+\eqn{r_{ij} = s_{ij}/\sqrt{I_{ij}}}{r = s/sqrt(I)} has mean 0 and variance 1.
+The mean parameters solve
+\deqn{\sum_{i=1}^{M} \tilde{D}_i^\top R_i(\alpha)^{-1} r_i = 0, \qquad
+  \tilde{D}_i = A_i^{1/2} D_i,}{sum_i Dt_i' R_i(alpha)^{-1} r_i = 0,
+  Dt_i = A_i^{1/2} D_i,}
+with \eqn{A_i = \mathrm{diag}(I_{ij})}{A_i = diag(I_ij)} and
+\eqn{D_i = \partial\mu_i/\partial\beta^\top}{D_i = d mu_i / d beta'}; this
+is equation (4) of Song, Qiu and Tan (2004). Constant dispersion is estimated
+by \eqn{\hat\phi = \sum_{ij} d(y_{ij};\hat\mu_{ij})/(N - p)}{phi = sum d / (N - p)}
+(the bias-corrected moment estimator, equation 10 of Zhang, Qiu and Shi, 2016),
+where \eqn{d} is the unit deviance, \eqn{N} the number of observations, and
+\eqn{p} the number of mean parameters (with weights, the weighted mean of
+\eqn{d} times \eqn{N/(N - p)}). A dispersion submodel (more than one
+dispersion column, or a varying dispersion offset) solves equation (6) of
+Song, Qiu and Tan (2004) with variance function
+\eqn{2\phi^2}{2 phi^2}, that is,
+\eqn{\sum_{ij} (\partial\phi_{ij}/\partial\gamma)
+\{d(y_{ij};\mu_{ij}) - \phi_{ij}\}/(2\phi_{ij}^2) = 0}{sum (dphi/dgamma)
+(d - phi)/(2 phi^2) = 0}, without a degrees-of-freedom correction.
+}
+
+\section{Working correlation}{
+
+Within each cluster \eqn{i = 1, \dots, M}, observations are ordered by
+\verb{(id, time)}. Four working correlation structures are supported:
+\describe{
+\item{\code{"Ind"}}{Independence (\eqn{R_i = I_{n_i}}, \eqn{\alpha = 0}).}
+\item{\code{"Exc"}}{Exchangeable / equicorrelated
+(\eqn{R_{i,jk} = \alpha} for \eqn{j \ne k}).}
+\item{\code{"AR1"}}{First-order autoregressive
+(\eqn{R_{i,jk} = \alpha^{|t_{ij} - t_{ik}|}}) with integer times
+\eqn{t_{ij}}, so a missing visit leaves a lag greater than 1. Without
+\code{time}, the times are the positions \eqn{1, \dots, n_i}.}
+\item{\code{"CAR1"}}{Continuous-time first-order autoregressive
+(\eqn{R_{i,jk} = \alpha^{|t_{ij} - t_{ik}|}},
+\eqn{0 \le \alpha < 1}{0 <= alpha < 1}), which accommodates irregularly spaced
+observation times.}
+}
+
+For \code{"Exc"}, \code{"AR1"} and \code{"CAR1"}, \eqn{\alpha} solves equation (5) of Song,
+Qiu and Tan (2004), which is equation (17) of Zhang, Qiu and Shi (2016), with
+an identity working covariance \eqn{H_i}. It is the least-squares fit of the
+correlation function to the products of the standardized residuals,
+\deqn{\hat\alpha = \arg\min_\alpha \sum_{i=1}^{M} \sum_{j<k} w_{i,jk}
+  \{r_{ij} r_{ik} - R_{i,jk}(\alpha)\}^2, \qquad
+  w_{i,jk} = \sqrt{w_{ij} w_{ik}},}{alpha = argmin sum_i sum_{j<k} w_ijk
+  (r_ij r_ik - R_ijk(alpha))^2, w_ijk = sqrt(w_ij w_ik),}
+over all within-cluster pairs. Because \eqn{r_{ij}} has variance 1, the
+products need no residual scale, and the equation has no correction for
+\eqn{p}. For \code{"Exc"} the solution is the mean product,
+\eqn{\hat\alpha = \sum w_{i,jk} r_{ij} r_{ik} / \sum w_{i,jk}}{alpha = sum w_ijk
+r_ij r_ik / sum w_ijk}. The pair weights extend the equation, which is
+unweighted in the references; all are 1 without \code{weights}.
+
+For \code{"AR1"} and \code{"CAR1"} the criterion can have several minima, and the global
+one is returned. On integer times with \eqn{\hat\alpha > 0}{alpha > 0} both
+structures give the same fit. \eqn{\alpha} is the correlation at a lag of one
+unit of \code{time}, so changing the unit from 1 to \eqn{c} changes it to
+\eqn{\alpha^c}{alpha^c} and leaves the estimates, standard errors and fitted
+correlations unchanged. In the notation of the references, the decay
+parameter is \eqn{\log\alpha}{log(alpha)}, returned as \code{log_alpha} for
+\code{"CAR1"}. \code{"AR1"} and \code{"CAR1"} stop with an error when a cluster has tied or
+numerically coincident times.
+
+All pairs have the same weight whatever their lag. When the correlation does
+not decay with the lag (as under a subject-specific level) and the clusters
+are long, \eqn{\hat\alpha}{alpha} of \code{"AR1"} and \code{"CAR1"} is close to 1 and
+\eqn{\hat\beta}{beta} can be much less efficient than under \code{"Exc"}; panel 5 of
+\code{\link[=plot.simplex_gee]{plot.simplex_gee()}} shows this lack of fit. The iterations may then stop
+with \code{convergence = 1}, because the equations for \eqn{\beta}{beta} and
+\eqn{\alpha} may have no joint solution inside the range of \eqn{\alpha};
+raising \code{maxit} does not help. Use \code{corr = "Exc"} for such data.
+
+The range of \eqn{\alpha} is \eqn{(-1/(\max n_i - 1), 1)}{(-1/(max n_i - 1), 1)} for \code{"Exc"}, which
+keeps \eqn{R_i} positive definite, \eqn{(-1, 1)} for \code{"AR1"}, and
+\eqn{[0, 1)} for \code{"CAR1"}. When all \code{"AR1"} lags are even, the sign of
+\eqn{\alpha} is not identified and \eqn{[0, 1)} is used. Open limits are
+approached up to a correlation of \eqn{1 - 10^{-4}}{1 - 1e-4} (at the longest
+lag for \code{"AR1"} and \code{"CAR1"}) and up to \eqn{1 - 10^{-4}}{1 - 1e-4} times the
+lower limit of \code{"Exc"}. An estimate on the boundary gives a warning and sets
+\code{alpha_boundary}.
+}
+
+\section{Covariance and assumptions}{
+
+The fit returns the model-based covariance \eqn{B^{-1}} (\code{vcov_naive}), with
+\eqn{B} the expected sensitivity matrix, and the Liang--Zeger sandwich
+\eqn{B^{-1} M B^{-1}} (\code{vcov}), with \eqn{M} the sum over clusters of outer
+products of the estimating functions. Because \eqn{s_{ij}} is nonlinear in
+\eqn{y_{ij}}, \eqn{E(s_{ij}) = 0} requires \eqn{Y_{ij}} to have a marginal
+simplex distribution with mean \eqn{\mu_{ij}}; a correctly specified mean
+alone is not enough. Under that marginal law, \eqn{\hat\beta}{beta} is consistent
+for any working correlation and any dispersion submodel. The sandwich
+covariance is consistent for any working correlation; because \eqn{B} is
+evaluated at the fitted dispersion, it also requires a correct dispersion
+submodel. The sandwich uses no small-sample correction and is biased
+downward when the number of clusters is small (Mancl and DeRouen, 2001).
+
+\code{QIC} and \code{QICu} extend Pan (2001) to the pair of submodels: the
+quasi-likelihood is the full simplex log-likelihood under working
+independence, and the penalties \eqn{2\,\mathrm{tr}(B_{\mathrm{ind}}
+\hat{V}_{\mathrm{robust}})}{2 tr(B_ind V_robust)} and \eqn{2k} count the mean
+and dispersion parameters jointly.
+}
+
+\section{Prior weights}{
+
+Weights multiply the contributions of the observations: both
+\eqn{\tilde{D}_i}{Dt_i} and \eqn{r_i} are scaled by
+\eqn{\sqrt{w_{ij}}}{sqrt(w_ij)} and the
+dispersion equation by \eqn{w_{ij}}. Multiplying all weights by a constant
+leaves the estimates, \eqn{\alpha}, and the sandwich covariance unchanged and
+divides the model-based covariance by that constant. Observations with zero
+weight are excluded from the fit and from \code{nobs}, \code{df.residual}, and \code{ngrps},
+but still receive fitted values.
+}
+
 \examples{
 set.seed(1)
 M <- 40; ni <- 5; N <- M * ni
@@ -158,6 +280,14 @@ coef(fit)
 
 }
 \references{
+Liang, K.-Y. and Zeger, S. L. (1986). Longitudinal data analysis using
+generalized linear models. \emph{Biometrika}, \strong{73}(1), 13--22.
+\doi{10.1093/biomet/73.1.13}
+
+Mancl, L. A. and DeRouen, T. A. (2001). A covariance estimator for GEE with
+improved small-sample properties. \emph{Biometrics}, \strong{57}(1), 126--134.
+\doi{10.1111/j.0006-341X.2001.00126.x}
+
 Pan, W. (2001). Akaike's information criterion in generalized estimating
 equations. \emph{Biometrics}, \strong{57}(1), 120--125.
 \doi{10.1111/j.0006-341X.2001.00120.x}

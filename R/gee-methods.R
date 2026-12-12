@@ -22,12 +22,15 @@
 #'     dispersions (`model = "dispersion"`), respecting `na.exclude()`.}
 #'   \item{`residuals`}{Returns marginal residuals: `"quantile"` (default),
 #'     `"response"`, `"pearson"`, `"deviance"`, `"stdPerr"`, `"stdscor"`, or
-#'     `"adjvar"`.}
+#'     `"adjvar"`. With prior weights \eqn{w_{ij}}{w_ij}, `"pearson"`,
+#'     `"deviance"`, `"stdPerr"` and `"stdscor"` include the factor
+#'     \eqn{\sqrt{w_{ij}}}{sqrt(w_ij)}, as in [stats::residuals.glm()];
+#'     `"quantile"`, `"response"` and `"adjvar"` are unweighted.}
 #'   \item{`deviance`}{Returns the marginal unscaled deviance
 #'     \eqn{\sum_i d(y_i;\hat\mu_i)} (default) or `type = "scaled"`
 #'     (\eqn{\sum_i d(y_i;\hat\mu_i)/\hat\phi_i}).}
 #'   \item{`nobs`, `ngrps`}{Return the number of observations and the number of
-#'     clusters.}
+#'     clusters with positive weight.}
 #'   \item{`formula`, `terms`, `model.frame`, `model.matrix`}{Return the model
 #'     formula, submodel terms, stored model frame, and design matrices.}
 #'   \item{`weights`}{Returns the prior observation weights (or `NULL` when
@@ -241,7 +244,7 @@ model.matrix.simplex_gee <- function(object, model = c("mean", "dispersion"), ..
   } else {
     matrix(
       1.0,
-      nrow = object$nobs,
+      nrow = nrow(object$model),
       ncol = 1L,
       dimnames = list(rownames(object$model), "(Intercept)")
     )
@@ -624,12 +627,38 @@ print.summary.simplex_gee <- function(
 }
 
 
+# Internal: lag data for Panel 5: empirical and working correlation at each lag
+# (time gap for CAR1) with the 95% white-noise band 1.96 / sqrt(n_eff).
+.simplex_gee_corr_data <- function(x) {
+  acf_vals <- as.numeric(x$acf)
+  k <- length(acf_vals)
+  lags <- attr(x$acf, "lag")
+  if (length(lags) != k) lags <- seq_len(k)
+  n_eff <- attr(x$acf, "n_eff")
+  if (length(n_eff) != k) n_eff <- rep(x$nobs, k)
+  alpha <- as.numeric(x$alpha)
+  working <- switch(
+    x$corr,
+    Exc = rep(alpha, k),
+    AR1 = alpha^lags,
+    CAR1 = exp(x$log_alpha * lags),
+    rep(0, k)
+  )
+  data.frame(
+    lag = as.numeric(lags),
+    empirical = acf_vals,
+    working = working,
+    band = stats::qnorm(0.975) / sqrt(as.numeric(n_eff))
+  )
+}
+
+
 # Internal: construct Panel 5 (GEE empirical vs working autocorrelation plot).
 .simplex_gee_corr_panel <- function(x) {
   base_theme <- ggplot2::theme_bw(base_size = 11)
   .data <- ggplot2::.data
-  acf_vals <- as.numeric(x$acf)
-  k_lags <- length(acf_vals)
+  df_acf <- .simplex_gee_corr_data(x)
+  k_lags <- nrow(df_acf)
 
   if (k_lags == 0L) {
     return(
@@ -646,28 +675,30 @@ print.summary.simplex_gee <- function(
     )
   }
 
-  lags <- seq_len(k_lags)
   alpha <- as.numeric(x$alpha)
-  working <- switch(
-    x$corr,
-    Ind = rep(0, k_lags),
-    Exc = rep(alpha, k_lags),
-    AR1 = alpha^lags,
-    CAR1 = alpha^lags,
-    rep(0, k_lags)
-  )
-  ci_band <- stats::qnorm(0.975) / sqrt(x$nobs)
+  car1 <- identical(x$corr, "CAR1")
+  # Half-width of the band marks drawn around each lag.
+  hw <- if (k_lags > 1L) 0.4 * min(diff(df_acf$lag)) else 0.4
+  df_acf$lo <- df_acf$lag - hw
+  df_acf$hi <- df_acf$lag + hw
+  # Working correlation curve; a fine grid of gaps for CAR1.
+  curve <- if (car1 && k_lags > 1L) {
+    gap <- seq(min(df_acf$lag), max(df_acf$lag), length.out = 100L)
+    data.frame(lag = gap, working = exp(x$log_alpha * gap))
+  } else {
+    df_acf[c("lag", "working")]
+  }
 
-  df_acf <- data.frame(
-    lag = lags,
-    empirical = acf_vals,
-    working = working
-  )
-
-  ggplot2::ggplot(df_acf, ggplot2::aes(x = .data$lag)) +
+  p <- ggplot2::ggplot(df_acf, ggplot2::aes(x = .data$lag)) +
     ggplot2::geom_hline(yintercept = 0, colour = "grey30", linewidth = 0.4) +
-    ggplot2::geom_hline(
-      yintercept = c(-ci_band, ci_band),
+    ggplot2::geom_segment(
+      ggplot2::aes(x = .data$lo, xend = .data$hi, y = .data$band,
+                   yend = .data$band),
+      linetype = 2, colour = "grey50"
+    ) +
+    ggplot2::geom_segment(
+      ggplot2::aes(x = .data$lo, xend = .data$hi, y = -.data$band,
+                   yend = -.data$band),
       linetype = 2, colour = "grey50"
     ) +
     ggplot2::geom_segment(
@@ -678,17 +709,23 @@ print.summary.simplex_gee <- function(
       ggplot2::aes(y = .data$empirical),
       size = 2, alpha = 0.85
     ) +
-    ggplot2::geom_line(
-      ggplot2::aes(y = .data$working),
-      colour = "#2c7fb8", linewidth = 0.8
-    ) +
     ggplot2::geom_point(
       ggplot2::aes(y = .data$working),
       colour = "#2c7fb8", shape = 17, size = 2.2
-    ) +
-    ggplot2::scale_x_continuous(breaks = lags) +
+    )
+  if (nrow(curve) > 1L) {
+    p <- p + ggplot2::geom_line(
+      data = curve, ggplot2::aes(y = .data$working),
+      colour = "#2c7fb8", linewidth = 0.8
+    )
+  }
+  if (!car1) {
+    p <- p + ggplot2::scale_x_continuous(breaks = df_acf$lag)
+  }
+  p +
     ggplot2::labs(
-      x = "Lag",
+      x = switch(x$corr, CAR1 = "Time gap", AR1 = "Lag (time units)",
+                 "Lag (visits)"),
       y = "Autocorrelation",
       title = paste0(
         "Working correlation (", x$corr, ", alpha = ",
@@ -704,9 +741,14 @@ print.summary.simplex_gee <- function(
 #' @description
 #' Produces diagnostic plots for a fitted `"simplex_gee"` object using
 #' \pkg{ggplot2}. Panels 1--4 match [plot.simplex_fast()] using marginal
-#' residuals; Panel 5 displays the empirical lag autocorrelation of
-#' standardized score residuals (`x$acf`) with \eqn{\pm 1.96/\sqrt{N}}
-#' reference bands and the fitted working correlation curve overlaid.
+#' residuals; Panel 5 displays the mean product of the standardized score
+#' residuals (`x$acf`, with the pair weights of [fastsimplexgee()]) by lag with
+#' the fitted working correlation overlaid. Lags are visit positions for `"Ind"` and `"Exc"`, time
+#' units for `"AR1"`, and bins of time gaps for `"CAR1"`, whose working curve is
+#' \eqn{\alpha^{\mathrm{gap}}}{alpha^gap}. The dashed marks are
+#' \eqn{\pm 1.96/\sqrt{n_k}}, with \eqn{n_k} the number of pairs at lag
+#' \eqn{k} (the effective number \eqn{(\sum w_{jk})^2/\sum w_{jk}^2}{(sum
+#' w_jk)^2 / sum w_jk^2} under prior weights); they ignore the dependence among pairs of the same cluster.
 #'
 #' @param x A fitted `"simplex_gee"` object.
 #' @param which Non-empty integer vector selecting panels, a subset of `1:5`.
@@ -755,10 +797,6 @@ plot.simplex_gee <- function(
     stop("'which' must be a non-empty subset of 1:5.", call. = FALSE)
   }
   which <- sort(unique(which))
-
-  if (all(which %in% 1:4)) {
-    return(.simplex_diag_plot(x, which = which, type = type, smooth = smooth))
-  }
 
   mu <- as.numeric(x$fitted.values)
   res <- as.numeric(.simplex_resid_raw(x, type))

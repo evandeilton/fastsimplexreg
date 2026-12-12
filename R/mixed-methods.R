@@ -21,7 +21,8 @@ nlme::VarCorr
 #' Number of Groups in a Mixed-Model Fit
 #'
 #' Generic and methods returning the number of groups (clusters) of the single
-#' grouping factor in a fitted `"simplex_fast_mixed"` model.
+#' grouping factor in a fitted `"simplex_fast_mixed"` model. Groups whose
+#' observations all have zero prior weight are not counted.
 #'
 #' @param object A fitted model object.
 #' @param ... Additional arguments passed to methods.
@@ -76,17 +77,23 @@ ngrps.simplex_fast_mixed <- function(object, ...) object$ngrps
 #'     `type = "ML"`; evaluated at the REML estimates for `type = "REML"`),
 #'     with `df` the number of estimable parameters (aliased coefficients
 #'     excluded, variance components included) and `nobs`.}
-#'   \item{`nobs`}{Number of observations.}
-#'   \item{`ngrps`}{Number of groups.}
+#'   \item{`nobs`}{Number of observations with positive prior weight; it is the
+#'     sample size of `BIC` and of the residual degrees of freedom.}
+#'   \item{`ngrps`}{Number of groups with at least one such observation.}
 #'   \item{`fitted`}{Fitted means (conditional on the empirical-Bayes random
 #'     effects) or fitted dispersions.}
 #'   \item{`residuals`}{Conditional residuals: `"quantile"` (default; Dunn and
 #'     Smyth, 1996), `"response"`, `"pearson"`, `"deviance"`, `"stdPerr"`,
-#'     `"stdscor"` or `"adjvar"`.}
+#'     `"stdscor"` or `"adjvar"`. With prior weights \eqn{w_i}, the `"pearson"`,
+#'     `"deviance"`, `"stdPerr"` and `"stdscor"` residuals include the factor
+#'     \eqn{\sqrt{w_i}}, as in `glm` and \pkg{lme4} fits; the `"response"`,
+#'     `"quantile"` and `"adjvar"` residuals are unweighted.}
 #'   \item{`ranef`}{Empirical-Bayes random-effect modes (`method = "mode"`,
 #'     default) or adaptive Gauss-Hermite posterior means (`method = "mean"`),
 #'     returned as a groups-by-`q` matrix; with `postVar = TRUE`, posterior
-#'     covariances are attached as the `"postVar"` attribute.}
+#'     covariances are attached as the `"postVar"` attribute. A group whose
+#'     observations all have zero weight has random effect zero and covariance
+#'     \eqn{\hat\Sigma}.}
 #'   \item{`VarCorr`}{The estimated random-effect covariance matrix
 #'     \eqn{\Sigma}, with standard deviations and correlations.}
 #'   \item{`confint`}{Wald (`method = "wald"`, default) or profile-likelihood
@@ -110,7 +117,8 @@ ngrps.simplex_fast_mixed <- function(object, ...) object$ngrps
 #'     (including its offset); the
 #'     REML log-likelihoods are then used. Any other comparison involving a
 #'     REML mixed fit stops with a request to refit with `type = "ML"`.}
-#'   \item{`extractAIC`}{Returns `c(edf, AIC)` with penalty `k` (default `2`).}
+#'   \item{`extractAIC`}{Returns `c(edf, AIC)` with penalty `k` (default `2`), with
+#'     the same warning as `AIC` and `BIC` for `type = "REML"` fits.}
 #'   \item{`model.matrix`}{The mean (`model = "mean"`), dispersion
 #'     (`"dispersion"`) or random-effects (`"random"`) design matrix. Requires
 #'     `x = TRUE` or `model = TRUE` at fitting time.}
@@ -124,7 +132,9 @@ ngrps.simplex_fast_mixed <- function(object, ...) object$ngrps
 #'   \item{`simulate`}{Draws `nsim` response vectors with [rsimplex()], either
 #'     conditional on the estimated random effects (`re.form = NULL`, default)
 #'     or unconditionally by simulating fresh cluster random effects from
-#'     \eqn{N_q(0, \hat\Sigma)} (`re.form = NA`, `~0` or `~-1`).}
+#'     \eqn{N_q(0, \hat\Sigma)} (`re.form = NA`, `~0` or `~-1`). For fits with
+#'     `na.action = na.exclude` the omitted observations are rows of `NA`, as
+#'     in [fitted()] and [residuals()].}
 #' }
 #'
 #' @param object,x,formula,fit A fitted `"simplex_fast_mixed"` object (the
@@ -141,7 +151,9 @@ ngrps.simplex_fast_mixed <- function(object, ...) object$ngrps
 #' @param type For `residuals`, one of `"quantile"`, `"response"`, `"pearson"`,
 #'   `"deviance"`, `"stdPerr"`, `"stdscor"` or `"adjvar"`. For `deviance`,
 #'   `"unscaled"` (default) or `"scaled"`.
-#' @param postVar For `ranef`, logical; attach posterior covariances.
+#' @param postVar For `ranef`, logical; attach posterior covariances. Modes and
+#'   covariances are evaluated at the estimates stored in the fit. A cluster
+#'   whose conditional mode is not found has `NA` in both, with a warning.
 #' @param method For `ranef`, `"mode"` (default, empirical-Bayes posterior
 #'   modes) or `"mean"` (adaptive Gauss-Hermite posterior means). For
 #'   `confint`, `"wald"` (default) or `"profile"`.
@@ -152,7 +164,7 @@ ngrps.simplex_fast_mixed <- function(object, ...) object$ngrps
 #' @param test For `anova`, character string specifying the test statistic:
 #'   `"Chisq"` (default) or `"none"`.
 #' @param boundary For `anova`, logical; when `TRUE` (default), applies the
-#'   exact 50:50 chi-bar-squared mixture p-value (\eqn{\frac{1}{2}\chi^2_0 +
+#'   asymptotic 50:50 chi-bar-squared mixture p-value (\eqn{\frac{1}{2}\chi^2_0 +
 #'   \frac{1}{2}\chi^2_1} when comparing fixed vs. one random effect, or
 #'   \eqn{\frac{1}{2}\chi^2_{q_0} + \frac{1}{2}\chi^2_{q_0+1}} when comparing
 #'   \eqn{q_0} vs. \eqn{q_0 + 1} random effects with identical fixed-effect
@@ -364,6 +376,7 @@ anova.simplex_fast_mixed <- function(object, ..., test = c("Chisq", "none"),
 #' @rdname simplex_fast_mixed-methods
 #' @export
 extractAIC.simplex_fast_mixed <- function(fit, scale = 0, k = 2, ...) {
+  .simplex_reml_ic_warning(fit, "extractAIC()")
   edf <- .simplex_n_est(fit)
   c(edf, -2 * fit$logLik + k * edf)
 }
@@ -448,7 +461,7 @@ simulate.simplex_fast_mixed <- function(object, nsim = 1, seed = NULL,
                                         re.form = NULL, ...) {
   population <- .simplex_is_population_re_form(re.form)
   if (!population) {
-    return(.simplex_simulate(object, nsim, seed))
+    return(.simplex_pad_sim(object, .simplex_simulate(object, nsim, seed)))
   }
 
   nsim <- as.integer(nsim)
@@ -466,8 +479,9 @@ simulate.simplex_fast_mixed <- function(object, nsim = 1, seed = NULL,
     eta_fix <- eta_fix + as.numeric(object$offset$mean)
   }
 
-  n <- object$nobs
-  J <- as.integer(object$ngrps)
+  # All rows and clusters of the fit, including those with zero weight.
+  n <- length(object$groups)
+  J <- nlevels(object$groups)
   q <- as.integer(object$q)
   grp_idx <- as.integer(object$groups)
   Dt <- t(object$D)
@@ -504,7 +518,7 @@ simulate.simplex_fast_mixed <- function(object, nsim = 1, seed = NULL,
   }
   val <- structure(cols, class = "data.frame", row.names = rnames)
   attr(val, "seed") <- RNGstate
-  val
+  .simplex_pad_sim(object, val)
 }
 
 
@@ -531,44 +545,54 @@ ranef.simplex_fast_mixed <- function(object, postVar = FALSE,
   X_est <- X[, keep$x, drop = FALSE]
   W_est <- W[, keep$w, drop = FALSE]
 
+  # Scaled columns of the rows with positive weight, as in the fit.
+  w <- object$prior.weights
+  sc <- .mixed_scaling(.column_rms(X_est, w), .column_rms(W_est, w),
+                       .column_rms(Z, w))
   ord <- object$order$ord
-  starts <- as.integer(object$order$starts)
-  y_ord <- .as_double_fast(y[ord])
-  X_ord <- X_est[ord, , drop = FALSE]
-  W_ord <- W_est[ord, , drop = FALSE]
-  Z_ord <- Z[ord, , drop = FALSE]
-  storage.mode(X_ord) <- storage.mode(W_ord) <- storage.mode(Z_ord) <- "double"
-
-  off_mu_ord <- if (is.null(object$offset$mean)) NULL else .as_double_fast(object$offset$mean[ord])
-  off_phi_ord <- if (is.null(object$offset$dispersion)) NULL else .as_double_fast(object$offset$dispersion[ord])
-  w_ord <- if (is.null(object$prior.weights)) NULL else .as_double_fast(object$prior.weights[ord])
+  if (!is.null(w)) ord <- ord[w[ord] > 0]
+  J_all <- nlevels(object$groups)
+  q <- as.integer(object$q)
+  sizes <- tabulate(as.integer(object$groups)[ord], nbins = J_all)
+  has_data <- sizes > 0L
+  rows <- function(M, s) {
+    M <- unname(M[ord, , drop = FALSE]) / rep(s, each = length(ord))
+    storage.mode(M) <- "double"
+    M
+  }
+  take <- function(v) if (is.null(v)) NULL else .as_double_fast(v[ord])
 
   m <- length(object$omega)
   est_mask <- c(keep$x, keep$w, rep(TRUE, m))
-  theta_est <- as.numeric(object$par[est_mask])
+  theta_est <- sc$shift + sc$mult * as.numeric(object$par[est_mask])
 
   res <- simplex_mixed_ranef_aghq_cpp(
     theta = .as_double_fast(theta_est),
-    y = y_ord,
-    X = X_ord,
-    Z = Z_ord,
-    W = W_ord,
-    starts = starts,
-    q = as.integer(object$q),
+    y = .as_double_fast(y[ord]),
+    X = rows(X_est, sc$x),
+    Z = rows(Z, sc$z),
+    W = rows(W_est, sc$w),
+    starts = as.integer(c(0L, cumsum(sizes[has_data]))),
+    q = q,
     mean_link = unname(.simplex_links[[object$link$mean]]),
     nAGQ = as.integer(object$nAGQ),
     n_threads = if (is.null(object$n_threads)) 1L else as.integer(object$n_threads),
     inner_maxit = if (is.null(object$inner_maxit)) 50L else as.integer(object$inner_maxit),
     inner_tol = if (is.null(object$inner_tol)) 1e-8 else as.numeric(object$inner_tol),
-    off_mu_ = off_mu_ord,
-    off_phi_ = off_phi_ord,
-    weights_ = w_ord
+    off_mu_ = take(object$offset$mean),
+    off_phi_ = take(object$offset$dispersion),
+    weights_ = take(w)
   )
 
-  out <- res$b
-  dimnames(out) <- list(levels(object$groups), colnames(object$ranef))
+  .warn_mode_failed(res$mode)
+  # A cluster without positive weights keeps the prior: mean zero, covariance Sigma.
+  out <- matrix(0, J_all, q,
+                dimnames = list(levels(object$groups), colnames(object$ranef)))
+  out[has_data, ] <- res$b / rep(sc$z, each = sum(has_data))
   if (isTRUE(postVar)) {
-    attr(out, "postVar") <- res$postvar
+    pv <- array(object$Sigma, c(q, q, J_all))
+    pv[, , has_data] <- as.numeric(res$postvar) / as.numeric(outer(sc$z, sc$z))
+    attr(out, "postVar") <- pv
   }
   out
 }
@@ -677,7 +701,7 @@ print.VarCorr.simplex_fast_mixed <- function(x, digits = max(3L, getOption("digi
 #'   gives population-level predictions (random effects set to zero). Any other
 #'   value raises an error. Ignored when `type = "marginal"`.
 #' @param nGH Integer number of Gauss-Hermite quadrature nodes used when
-#'   `type = "marginal"` (default `21L`).
+#'   `type = "marginal"` (default `21L`, at most `200L`).
 #' @param ... Additional arguments, currently ignored.
 #'
 #' @return A numeric vector, list or `data.frame`, depending on `type`.
@@ -714,8 +738,8 @@ predict.simplex_fast_mixed <- function(
 
   if (type == "marginal") {
     nGH <- as.integer(nGH)
-    if (length(nGH) != 1L || is.na(nGH) || nGH < 1L) {
-      stop("'nGH' must be a single positive integer.", call. = FALSE)
+    if (length(nGH) != 1L || is.na(nGH) || nGH < 1L || nGH > 200L) {
+      stop("'nGH' must be a single positive integer, at most 200.", call. = FALSE)
     }
     if (is.null(newdata)) {
       if (!is.null(object$x)) {

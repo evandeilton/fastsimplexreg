@@ -44,10 +44,13 @@ the interior simplex component: \code{"log"} (default), \code{"sqrt"}, or
 \code{"identity"}.}
 
 \item{weights}{Optional non-negative prior observation weights, evaluated
-inside \code{data} first and then in the calling environment.}
+inside \code{data} first and then in the calling environment. A coefficient that
+cannot be estimated from the observations with positive weight is \code{NA}.}
 
 \item{type}{Character string selecting \code{"ML"} (default) or \code{"REML"} for the
-interior simplex submodel.}
+interior simplex submodel (Cox--Reid REML as in \code{\link[=fastsimplexreg]{fastsimplexreg()}}). With
+\code{"REML"}, \code{logLik}, \code{AIC} and \code{BIC} are evaluated at the REML estimates,
+and \code{AIC()}, \code{BIC()} and \code{glance()} warn.}
 
 \item{maxit}{Integer; maximum optimizer iterations for the interior and
 boundary submodels (default \code{300L}).}
@@ -55,7 +58,8 @@ boundary submodels (default \code{300L}).}
 \item{rel_tol}{Numeric; relative objective tolerance for the interior
 optimizer.}
 
-\item{grad_tol}{Numeric; gradient infinity-norm tolerance.}
+\item{grad_tol}{Numeric; convergence tolerance on the Newton decrement or the
+gradient (see the Details of \code{\link[=fastsimplexreg]{fastsimplexreg()}}).}
 
 \item{n_threads}{Integer number of OpenMP threads (\code{0L} requests all
 available threads; default \code{1L}).}
@@ -89,7 +93,9 @@ expected value \eqn{\hat\pi_1 + (1 - \hat\pi_0 - \hat\pi_1)\hat\mu}),
 \code{mu} (conditional interior mean), \code{dispersion.values} (conditional
 interior dispersion), \code{pi0}, \code{pi1}, \code{linear.predictors}, \code{residuals}
 (\eqn{y - \hat E[Y]}), \code{logLik}, \code{logLik_components}, \code{AIC}, \code{BIC},
-\code{nobs}, \code{df}, \code{df.residual}, \code{n_boundary}, \code{has_zero}, \code{has_one}, \code{type},
+\code{nobs} (observations with positive weight), \code{df}, \code{df.residual},
+\code{n_boundary} (positive-weight counts of zeros, interior values and ones),
+\code{n_separated}, \code{has_zero}, \code{has_one}, \code{type},
 \code{convergence}, \code{message}, \code{iterations}, \code{n_saturated}, \code{prior.weights},
 \code{offset}, \code{terms}, \code{design}, \code{n_threads}, \code{na.action}, and optionally
 \code{model}, \code{x}, and \code{y}.
@@ -97,8 +103,10 @@ interior dispersion), \code{pi0}, \code{pi1}, \code{linear.predictors}, \code{re
 \description{
 Fits a zero-inflated, one-inflated, or zero-one-inflated simplex (ZOIS)
 regression model for continuous proportions taking values in the closed
-interval \eqn{[0, 1]} (Barndorff-Nielsen and Jorgensen, 1991; Ospina and
-Ferrari, 2012). The distribution is a three-component mixture placing point
+interval \eqn{[0, 1]} (Barndorff-Nielsen and Jorgensen, 1991). The inflated
+structure follows the inflated beta regressions of Ospina and Ferrari (2010)
+for both boundaries and Ospina and Ferrari (2012) for one boundary. The
+distribution is a three-component mixture placing point
 masses \eqn{\pi_0 = P(Y = 0)} at zero and \eqn{\pi_1 = P(Y = 1)} at one, and
 a continuous \eqn{\mathrm{Simplex}(\mu, \phi)} density on the interior
 \eqn{(0, 1)} with weight \eqn{1 - \pi_0 - \pi_1}:
@@ -124,9 +132,12 @@ observations, maximized by damped Newton--Raphson in C++:
 a binary logistic regression models \eqn{\mathrm{logit}(\pi_0)}.
 \item When only exact ones occur (\verb{has_zero = FALSE, has_one = TRUE}),
 a binary logistic regression models \eqn{\mathrm{logit}(\pi_1)}.
-\item When both exact zeros and ones occur (\verb{has_zero = TRUE, has_one = TRUE}), a three-category multinomial logistic regression
-with the interior \eqn{(0, 1)} as reference category guarantees
-\eqn{\pi_0 + \pi_1 < 1} identically:
+\item When both occur, a three-category multinomial logistic
+regression with the interior \eqn{(0, 1)} as reference category
+(baseline-category logits) guarantees \eqn{\pi_0 + \pi_1 < 1}:
+\deqn{\eta_{0,i} = \log\frac{\pi_{0,i}}{\pi_{int,i}}, \quad
+              \eta_{1,i} = \log\frac{\pi_{1,i}}{\pi_{int,i}}, \quad
+              \pi_{int,i} = 1 - \pi_{0,i} - \pi_{1,i},}
 \deqn{\pi_{0,i} = \frac{e^{\eta_{0,i}}}{1 + e^{\eta_{0,i}} + e^{\eta_{1,i}}}, \quad
               \pi_{1,i} = \frac{e^{\eta_{1,i}}}{1 + e^{\eta_{0,i}} + e^{\eta_{1,i}}}.}
 \item When neither zeros nor ones occur in the response, a warning is
@@ -134,18 +145,46 @@ issued and the interior simplex model is fitted alone.
 }
 }
 
+In every case the boundary coefficients are on the scale
+\eqn{\log(\pi_0/\pi_{int})} or \eqn{\log(\pi_1/\pi_{int})}, so
+\eqn{e^{\alpha}} is the ratio of the probability of that boundary value to
+the probability of an interior value; it is an odds ratio of \eqn{\pi_0}
+or \eqn{\pi_1} itself only with one boundary class. This is the
+parameterization of the \code{BEINF} family of \pkg{gamlss} (log links for its
+\eqn{\nu} and \eqn{\tau}). It differs from that of Ospina and Ferrari
+(2010), who model \eqn{P(Y \in \{0, 1\})} and \eqn{P(Y = 1 \mid Y \in
+\{0, 1\})}, so boundary coefficients of the two are not comparable.
+
 Because the interior parameters \eqn{(\beta, \gamma)} and the boundary
 parameters \eqn{(\alpha_0, \alpha_1)} are variation-independent, the joint
-MLE equals the exact combination of the two submodel fits, the joint
-log-likelihood is their exact sum, and the joint variance-covariance matrix
-is block diagonal.
+log-likelihood is the sum of the two submodel log-likelihoods and the joint
+information matrix is block diagonal. With \code{type = "ML"} the two submodel
+fits together are the joint maximum likelihood estimator. With
+\code{type = "REML"} the interior submodel is fitted by REML and the boundary
+submodel by maximum likelihood, so the combined estimate is not a joint
+maximum likelihood estimate.
 
-In a three-part formula \code{y ~ mu_terms | phi_terms | boundary_terms}, part 3
-models the zero-inflation component when zeros are present; if the response
-contains exact ones and no exact zeros, part 3 is automatically used for the
-one-inflation component. Any omitted boundary part defaults to an
-intercept-only logit submodel (\code{~ 1}) whenever that boundary class is
-observed.
+The right-hand-side parts have fixed meanings: part 1 is the mean, part 2 the
+dispersion, part 3 \eqn{P(Y = 0)} and part 4 \eqn{P(Y = 1)}. An omitted
+boundary part is an intercept-only submodel (\code{~ 1}) when that class occurs.
+For a class that does not occur, only the placeholder \code{1} is accepted, and
+any other part is an error; write \code{y ~ x | z | 1 | w} for one-inflated data.
+A class occurs when some observation in it has positive prior weight.
+
+A boundary submodel is (quasi-)separated when its covariates predict a class
+perfectly for some observations; its estimates then do not exist. A warning
+is issued when a fitted \eqn{\pi_0} or \eqn{\pi_1} is within
+\eqn{10^{-8}} of 0 or 1 while the standard error of its linear predictor
+exceeds the absolute value of that predictor; the number of such
+observations is stored in \code{n_separated}. The check is numerical: an extreme
+but finite estimate with a large standard error can also trigger it.
+
+The interior submodel follows the convergence rule of \code{\link[=fastsimplexreg]{fastsimplexreg()}}. The
+boundary submodel follows the same rule with a tolerance of at most
+\eqn{10^{-10}} and its positive weights scaled to mean one, so its
+convergence does not depend on the scale of the weights. Both submodels are
+fitted with covariates scaled to unit root mean square and reported in the
+original units.
 }
 \examples{
 set.seed(42)
@@ -171,6 +210,11 @@ Barndorff-Nielsen, O. E. and Jorgensen, B. (1991).
 Some parametric models on the simplex.
 \emph{Journal of Multivariate Analysis}, \strong{39}(1), 106--116.
 \doi{10.1016/0047-259X(91)90008-P}
+
+Ospina, R. and Ferrari, S. L. P. (2010).
+Inflated beta distributions.
+\emph{Statistical Papers}, \strong{51}(1), 111--126.
+\doi{10.1007/s00362-008-0125-4}
 
 Ospina, R. and Ferrari, S. L. P. (2012).
 A general class of zero-or-one inflated beta regression models.

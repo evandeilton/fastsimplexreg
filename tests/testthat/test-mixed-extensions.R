@@ -93,7 +93,7 @@ test_that("predict(..., type = 'marginal') matches Monte Carlo across links for 
 # ---------------------------------------------------------------------------
 
 test_that("ranef(..., method = 'mean', postVar = TRUE) matches stats::integrate for q = 1 and works for q = 2 and weighted fits", {
-  set.seed(503)
+  set.seed(504)
   J <- 16; nj <- 5; n <- J * nj
   dat <- data.frame(
     g = factor(rep(paste0("G", seq_len(J)), each = nj)),
@@ -105,9 +105,10 @@ test_that("ranef(..., method = 'mean', postVar = TRUE) matches stats::integrate 
 
   m1 <- fastsimplexregmixed(
     y ~ x1, random = ~ 1 | g, data = dat,
-    nAGQ = 15L, n_threads = 1L
+    nAGQ = 61L, n_threads = 1L
   )
   expect_equal(m1$convergence, 0L)
+  expect_gt(m1$Sigma[1L, 1L], 0.1)
 
   re_mean <- ranef(m1, method = "mean", postVar = TRUE)
   pv_mean <- attr(re_mean, "postVar")
@@ -135,16 +136,15 @@ test_that("ranef(..., method = 'mean', postVar = TRUE) matches stats::integrate 
     }
     b_mode <- m1$ranef[j, 1L]
     c_shift <- log_joint(b_mode)
-    w_fn <- function(b_vec) exp(log_joint(b_vec) - c_shift)
-
-    lo_int <- b_mode - 12 * sd_b
-    hi_int <- b_mode + 12 * sd_b
-    Z_int <- stats::integrate(w_fn, lo_int, hi_int,
-                              rel.tol = 1e-12, abs.tol = 1e-13)$value
-    E_b <- stats::integrate(function(v) v * w_fn(v), lo_int, hi_int,
-                            rel.tol = 1e-12, abs.tol = 1e-13)$value / Z_int
-    E_b2 <- stats::integrate(function(v) (v - E_b)^2 * w_fn(v), lo_int, hi_int,
-                             rel.tol = 1e-12, abs.tol = 1e-13)$value / Z_int
+    # Integration in u = (b - b_mode) / sd_b, so that the absolute tolerance
+    # holds for any size of the variance.
+    w_fn <- function(u) exp(log_joint(b_mode + sd_b * u) - c_shift)
+    int <- function(f) stats::integrate(f, -12, 12, rel.tol = 1e-12,
+                                        abs.tol = 1e-13)$value
+    Z_int <- int(w_fn)
+    E_u <- int(function(u) u * w_fn(u)) / Z_int
+    E_b <- b_mode + sd_b * E_u
+    E_b2 <- sd_b^2 * int(function(u) (u - E_u)^2 * w_fn(u)) / Z_int
 
     expect_equal(unname(re_mean[j, 1L]), E_b, tolerance = 1e-10)
     expect_equal(pv_mean[1L, 1L, j], E_b2, tolerance = 1e-9)

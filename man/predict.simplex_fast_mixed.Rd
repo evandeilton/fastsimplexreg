@@ -29,7 +29,7 @@ gives population-level predictions (random effects set to zero). Any other
 value raises an error. Ignored when \code{type = "marginal"}.}
 
 \item{nGH}{Integer number of Gauss-Hermite quadrature nodes used when
-\code{type = "marginal"} (default \code{21L}).}
+\code{type = "marginal"} (default \code{21L}, at most \code{200L}).}
 
 \item{...}{Additional arguments, currently ignored.}
 }

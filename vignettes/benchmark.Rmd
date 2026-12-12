@@ -25,8 +25,7 @@ if (has_viz) {
   source(system.file("benchmark", "viz_figures.R", package = "fastsimplexreg"))
   results <- readRDS(file.path(results_path, "benchmark_results.rds"))
   coefs <- readRDS(file.path(results_path, "benchmark_coefs.rds"))
-  # Read explicitly: `meta` used to arrive only as a side effect of source()ing
-  # viz_figures.R, so any refactor there broke this vignette silently.
+  # Versions, hardware and seed quoted in the text.
   meta <- readRDS(file.path(results_path, "benchmark_meta.rds"))
 }
 ```
@@ -46,8 +45,8 @@ explicit about what each comparison does and does not prove:
   distribution, a different model. This is a fair **speed / capability** comparator
   (both fit mean-and-dispersion regressions for $(0,1)$ data) but **not** an
   accuracy comparator, because the likelihoods differ.
-* **Mixed models** — there is *no* CRAN package that fits a simplex mixed model, so
-  `fastsimplexregmixed()` is benchmarked on its own scaling.
+* **Mixed models** — `fastsimplexregmixed()` is benchmarked on its own scaling;
+  other fitters were not timed (Section 5).
 
 A deliberate omission: we **never** compare log-likelihoods across packages. On the
 very same fit where the coefficients agree to seven digits, the reported `logLik`
@@ -65,7 +64,7 @@ if (has_viz) {
   cat(sprintf(
     paste0("*All results are precomputed with `fastsimplexreg` %s, `simplexreg` %s ",
            "and `betareg` %s (%s, %s; %d cores; seed %s; run on %s). ",
-           "They have not been re-run for later versions of `fastsimplexreg`. ",
+           "The timings refer to these versions only. ",
            "Each package receives the identical data per cell; ",
            "`fastsimplexreg` is timed single-core and at 4 threads, and the ",
            "single-core number is always shown.*\n"),
@@ -147,9 +146,9 @@ Two points to note. First, **multithreading is a scale-up story, not a free
 win**: at $n = 5000$, $20000$ and $10^5$ four threads are *slower* than one
 (0.52 s against 0.04 s, 0.60 s against 0.15 s, and 1.45 s against 0.84 s), and
 the payoff appears at large scale (at $n = 5\times10^5$ the
-4-thread run, 3.25 s, is the fastest of all four). Version 0.2.1 computed the
-linear predictors through BLAS and the current version does not (see
-`NEWS.md`), so the threaded timings here may not carry over to it.
+4-thread run, 3.25 s, is the fastest of all four). The timed
+version, 0.2.1, computes the linear predictors through BLAS, whose own threading
+affects these numbers.
 Second, the **single-thread $n = 5\times10^5$ cell** took 17.3 s against 0.84 s
 at $n = 10^5$ (21 times longer for 5 times the data, two repetitions), and we
 draw no advantage from it — only the 4-thread result there supports a claim.
@@ -198,12 +197,12 @@ if (has_viz) {
 ```
 
 The dispersion intercepts are on the log scale. The gap equals
-$\log\{n/(n-p)\}$, with $p$ the number of mean coefficients, so `simplexreg`
-appears to rescale the maximum-likelihood dispersion by $n/(n-p)$ (deviance over
-residual degrees of freedom). `fastsimplexreg()` now also provides exact
-Cox-Reid REML via `type = "REML"` for bias-adjusted dispersion estimation in
-small samples. `simplexreg` is archived on CRAN and is not
-installed here, so its code was not read and it was not re-run for this article.
+$\log\{n/(n-p)\}$, with $p$ the number of mean coefficients, which
+corresponds to dividing the deviance by the residual degrees of freedom, the
+bias-corrected estimator of Zhang, Qiu and Shi (2016, eq. 10). In `fastsimplexreg()`, Cox-Reid REML
+(`type = "REML"`) with constant dispersion gives $\hat\phi = D(\hat\mu)/(n-p)$,
+which is this rescaled estimate. `simplexreg` is archived on CRAN and is not
+a dependency of this package.
 Identical estimates are therefore shown only on the simulated data of Section 1,
 where the dispersion depends on a covariate and the estimates agree.
 
@@ -214,24 +213,42 @@ fig_realdata()
 These datasets are tiny ($n \le 44$) with millisecond fit times, so the real-data
 speed-ups are directionally consistent rather than precise multipliers.
 
-## 5. The mixed model — where nothing else exists
+## 5. Scaling of the mixed model
 
-No CRAN package fits a simplex mixed model, so this shows `fastsimplexregmixed()`
-scaling on its own: a random-intercept model with 8 observations per cluster,
-across $J \in \{50, 200, 1000\}$ clusters and $\texttt{nAGQ} \in \{1, 7, 15\}$.
+Simplex mixed models can also be fitted with other CRAN packages: `gamlss` with
+the `SIMPLEX()` family and `re()` or `random()` random effects (by penalized
+quasi-likelihood), and `GLMMadaptive::mixed_model()` with a user-written simplex
+family (by adaptive Gauss-Hermite quadrature). Beta mixed models are available in
+`glmmTMB` and `GLMMadaptive`. These were not included in the timings, so this
+section shows `fastsimplexregmixed()` scaling on its own: a random-intercept
+model with 8 observations per cluster, across $J \in \{50, 200, 1000\}$ clusters
+and $\texttt{nAGQ} \in \{1, 7, 15\}$.
 
 ```{r fig-mixed, echo = FALSE, eval = has_viz, fig.width = 8.5, fig.height = 4.6}
 fig_mixed()
 ```
 
-The cost is **linear in the number of clusters** (going from 50 to 1000 clusters —
-8000 observations — costs about 4 s single-threaded), **higher-order quadrature is
-nearly free** (raising `nAGQ` from 7 to 15 adds only a few percent), and four
-threads give a steady **~2&times;** speed-up. The one non-converged cell
-($J = 1000$, `nAGQ = 1`) is the expected limitation of the crude Laplace
-approximation at a large cluster count; `nAGQ >= 7` converges cleanly and is only
-marginally more expensive — the practical recommendation is to use `nAGQ >= 7` for
-large $J$.
+```{r mixed-note, echo = FALSE, results = "asis"}
+if (has_viz) {
+  mx <- results[results$scenario == "mixed", ]
+  cell_ok <- aggregate(converged ~ J + nAGQ, data = mx, FUN = all)
+  bad <- cell_ok[!cell_ok$converged, , drop = FALSE]
+  cat(sprintf(
+    paste0("The timings refer to `fastsimplexreg` %s only. %s\n"),
+    meta$versions$fastsimplexreg,
+    if (nrow(bad) > 0L) {
+      paste0("Cells that did not converge are excluded from the figure: ",
+              paste0("$J = ", bad$J, "$, `nAGQ = ", bad$nAGQ, "`",
+                                collapse = "; "), ".")
+    } else {
+      ""
+    }))
+}
+```
+
+The cost grows **linearly in the number of clusters**,
+**higher-order quadrature is nearly free** (raising `nAGQ` from 7 to 15 adds
+only a few percent), and four threads give a steady **~2&times;** speed-up.
 
 ## Bottom line
 
@@ -244,8 +261,9 @@ large $J$.
 * **vs `betareg`** (a different, beta model; speed only): **2.3–4.4&times;
   faster** single-thread for $n$ up to $10^5$ (logit link); at
   $n = 5\times10^5$ `fastsimplexreg` took about twice as long.
-* **Mixed model:** the only tractable simplex GLMM available, linear in clusters,
-  with nearly-free higher-order quadrature.
+* **Mixed model:** marginal maximum likelihood by adaptive Gauss-Hermite
+  quadrature; cost linear in the number of clusters and nearly-free
+  higher-order quadrature (`fastsimplexreg` 0.2.1).
 
 ## Reproducing the benchmark
 

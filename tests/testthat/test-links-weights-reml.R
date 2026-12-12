@@ -353,31 +353,42 @@ test_that("weighted fastsimplexregmixed() matches integer-replicated rows and ex
 # ---------------------------------------------------------------------------
 
 # Negative Cox-Reid adjusted profile log-likelihood in gamma: beta is re-solved
-# by Newton at each gamma, and I_bb is the expected information.
-cox_reid_profile <- function(y, X, Z, beta0, disp_id, w = NULL) {
+# by Newton at each gamma, and J_bb is the observed information of beta, from
+# numDeriv (jac = "numderiv") or from the analytic observed Hessian.
+cox_reid_profile <- function(y, X, Z, beta0, disp_id, w = NULL, link_id = 1L,
+                             jac = c("analytic", "numderiv")) {
+  jac <- match.arg(jac)
   p <- ncol(X)
+  nll <- function(b, gam) {
+    as.numeric(fastsimplexreg:::simplex_eval_cpp(
+      c(b, gam), y, X, Z, mean_link = link_id, disp_link = disp_id,
+      weights_ = w)$value)
+  }
+  hess_b <- function(b, gam) {
+    fastsimplexreg:::simplex_hessian_cpp(
+      c(b, gam), y, X, Z, mean_link = link_id, disp_link = disp_id,
+      weights_ = w)[1:p, 1:p, drop = FALSE]
+  }
   function(gam) {
     b <- beta0
     for (it in 1:100) {
-      H <- fastsimplexreg:::simplex_hessian_cpp(
-        c(b, gam), y, X, Z, disp_link = disp_id, weights_ = w)[1:p, 1:p]
       g <- fastsimplexreg:::simplex_eval_cpp(
-        c(b, gam), y, X, Z, disp_link = disp_id, weights_ = w)$gradient[1:p]
-      st <- solve(H, g)
+        c(b, gam), y, X, Z, mean_link = link_id, disp_link = disp_id,
+        weights_ = w)$gradient[1:p]
+      st <- solve(hess_b(b, gam), g)
       b <- b - st
       if (max(abs(st)) < 1e-13) break
     }
-    ev <- fastsimplexreg:::simplex_eval_cpp(
-      c(b, gam), y, X, Z, disp_link = disp_id, weights_ = w)
-    info <- fastsimplexreg:::simplex_expected_info_cpp(
-      as.numeric(X %*% b), as.numeric(Z %*% gam), X, Z,
-      disp_link = disp_id, weights_ = w)
-    Ibb <- info[seq_len(p), seq_len(p), drop = FALSE]
-    as.numeric(ev$value) + 0.5 * as.numeric(determinant(Ibb, logarithm = TRUE)$modulus)
+    Jbb <- if (jac == "numderiv") {
+      numDeriv::hessian(function(bb) nll(bb, gam), b)
+    } else {
+      hess_b(b, gam)
+    }
+    nll(b, gam) + 0.5 * as.numeric(determinant(Jbb, logarithm = TRUE)$modulus)
   }
 }
 
-test_that("Cox-Reid REML matches D/(n-p) under small constant dispersion and exact REML gradient", {
+test_that("Cox-Reid REML equals D/(n-p) under constant dispersion and has a zero profile gradient", {
   skip_if_not_installed("numDeriv")
   set.seed(406)
 
@@ -397,18 +408,18 @@ test_that("Cox-Reid REML matches D/(n-p) under small constant dispersion and exa
   expect_equal(fit_reml$estimation_type, "REML")
   expect_equal(unname(fit_reml_mat$par), unname(coef(fit_reml)), tolerance = 1e-10)
 
-  # Under small dispersion, REML inflates phi by approximately n / (n - p)
+  # With constant dispersion, REML gives D(mu_hat) / (n - p) and the ML means.
   phi_ml <- unname(fitted(fit_ml, model = "dispersion")[1L])
   phi_reml <- unname(fitted(fit_reml, model = "dispersion")[1L])
-  dev_reml <- deviance(fit_reml)
   expect_gt(phi_reml, phi_ml)
-  expect_equal(phi_reml, dev_reml / (n - ncol(X_c)), tolerance = 2e-2)
+  expect_equal(phi_reml, deviance(fit_ml) / (n - ncol(X_c)), tolerance = 1e-8)
+  expect_equal(coef(fit_reml, "mean"), coef(fit_ml, "mean"), tolerance = 1e-8)
 
   # Print and summary clearly indicate REML
   expect_true(any(grepl("REML", capture.output(print(fit_reml)), fixed = TRUE)))
   expect_true(any(grepl("REML", capture.output(print(summary(fit_reml))), fixed = TRUE)))
 
-  # Variable dispersion across all 3 link.phi + exact Cox-Reid REML gradient vs numDeriv
+  # Variable dispersion across all 3 link.phi: REML objective and gradient vs numDeriv
   n2 <- 90
   dat2 <- data.frame(
     x1 = rnorm(n2),
@@ -431,10 +442,12 @@ test_that("Cox-Reid REML matches D/(n-p) under small constant dispersion and exa
     beta_hat <- unname(coef(fr, model = "mean"))
     gamma_hat <- unname(coef(fr, model = "dispersion"))
     reml_nll_gamma <- cox_reid_profile(dat2$y, X2, Z2, beta_hat, dlk_id)
+    reml_nll_nd <- cox_reid_profile(dat2$y, X2, Z2, beta_hat, dlk_id,
+                                    jac = "numderiv")
 
-    expect_equal(-reml_nll_gamma(gamma_hat), fr$reml_logLik, tolerance = 1e-8)
+    expect_equal(-reml_nll_nd(gamma_hat), fr$reml_logLik, tolerance = 1e-6)
     g_num <- numDeriv::grad(reml_nll_gamma, gamma_hat)
-    expect_lt(max(abs(g_num)), 1e-4)
+    expect_lt(max(abs(g_num)), 1e-5)
   }
 
   # Weighted REML matches Cox-Reid objective with weights
@@ -444,6 +457,100 @@ test_that("Cox-Reid REML matches D/(n-p) under small constant dispersion and exa
   bw <- unname(coef(fr_w, model = "mean"))
   gw <- unname(coef(fr_w, model = "dispersion"))
   reml_nll_w <- cox_reid_profile(dat2$y, X2, Z2, bw, 1L, as.numeric(dat2$w))
-  expect_equal(-reml_nll_w(gw), fr_w$reml_logLik, tolerance = 1e-8)
-  expect_lt(max(abs(numDeriv::grad(reml_nll_w, gw))), 1e-4)
+  reml_nd_w <- cox_reid_profile(dat2$y, X2, Z2, bw, 1L, as.numeric(dat2$w),
+                                jac = "numderiv")
+  expect_equal(-reml_nd_w(gw), fr_w$reml_logLik, tolerance = 1e-6)
+  expect_lt(max(abs(numDeriv::grad(reml_nll_w, gw))), 1e-5)
+})
+
+test_that("REML closed form holds with weights and the profile gradient matches numDeriv for all links", {
+  skip_if_not_installed("numDeriv")
+  set.seed(407)
+  n <- 40
+  d <- data.frame(x1 = runif(n, -1, 1), x2 = rnorm(n), z1 = runif(n, -1, 1),
+                  w = sample(1:3, n, replace = TRUE))
+  X <- model.matrix(~ x1 + x2, data = d)
+  Z <- model.matrix(~ z1, data = d)
+
+  # Weighted constant dispersion: phi = sum(w d) / (sum(w) - p) for every link.
+  d$y <- rsimplex(n, simplex_linkinv(0.2 + 0.8 * d$x1 - 0.4 * d$x2, "logit"), 5)
+  for (lk in c("logit", "probit", "cloglog", "cauchit")) {
+    fm <- fastsimplexreg(y ~ x1 + x2, data = d, link = lk, weights = w,
+                         n_threads = 1L)
+    fr <- fastsimplexreg(y ~ x1 + x2, data = d, link = lk, weights = w,
+                         type = "REML", n_threads = 1L)
+    mu <- fitted(fm)
+    dev <- (d$y - mu)^2 / (d$y * (1 - d$y) * mu^2 * (1 - mu)^2)
+    expect_equal(unname(fitted(fr, model = "dispersion")[1L]),
+                 sum(d$w * dev) / (sum(d$w) - ncol(X)), tolerance = 1e-8)
+  }
+
+  # Varying dispersion: the analytic gradient is zero at the optimum and
+  # matches numDeriv away from it.
+  d$y <- rsimplex(n, simplex_linkinv(0.2 + 0.8 * d$x1 - 0.4 * d$x2, "logit"),
+                  exp(1 + d$z1))
+  ids <- c(logit = 1L, probit = 2L, cloglog = 3L, cauchit = 5L)
+  for (lk in names(ids)) {
+    fr <- fastsimplexreg(y ~ x1 + x2 | z1, data = d, link = lk, weights = w,
+                         type = "REML", n_threads = 1L)
+    expect_identical(fr$convergence, 0L)
+    b <- unname(coef(fr, "mean"))
+    g <- unname(coef(fr, "dispersion"))
+    prof <- cox_reid_profile(d$y, X, Z, b, 1L, d$w, link_id = ids[[lk]])
+    expect_lt(max(abs(numDeriv::grad(prof, g))), 1e-5)
+    expect_equal(-cox_reid_profile(d$y, X, Z, b, 1L, d$w, link_id = ids[[lk]],
+                                   jac = "numderiv")(g),
+                 fr$reml_logLik, tolerance = 1e-6)
+
+    g1 <- g + c(0.3, -0.4)
+    o <- fastsimplexreg:::simplex_reml_cpp(
+      start = c(b, g1), y = d$y, X = X, Z = Z, mean_link = ids[[lk]],
+      maxit = 0L, weights_ = d$w)
+    expect_equal(as.numeric(o$reml_value), prof(g1), tolerance = 1e-8)
+    expect_equal(as.numeric(o$gradient[-(1:3)]), numDeriv::grad(prof, g1),
+                 tolerance = 1e-6)
+  }
+})
+
+test_that("anova() compares fixed REML fits only through reml_logLik", {
+  set.seed(408)
+  n <- 60
+  d <- data.frame(x1 = rnorm(n), x2 = rnorm(n), z1 = runif(n, -1, 1))
+  d$y <- rsimplex(n, simplex_linkinv(0.2 + 0.6 * d$x1, "logit"), exp(1 + d$z1))
+
+  r0 <- fastsimplexreg(y ~ x1, data = d, type = "REML", n_threads = 1L)
+  r1 <- fastsimplexreg(y ~ x1 | z1, data = d, type = "REML", n_threads = 1L)
+  a <- anova(r0, r1)
+  expect_equal(unname(a$LogLik), c(r0$reml_logLik, r1$reml_logLik))
+  expect_equal(a$Deviance[2L], 2 * (r1$reml_logLik - r0$reml_logLik))
+  expect_true(any(grepl("REML", attr(a, "heading"), fixed = TRUE)))
+
+  # logLik() of a REML fit is the log-likelihood at the REML estimates.
+  mu <- fitted(r1)
+  phi <- fitted(r1, model = "dispersion")
+  expect_equal(as.numeric(logLik(r1)), sum(dsimplex(d$y, mu, phi, log = TRUE)),
+               tolerance = 1e-10)
+
+  m1 <- fastsimplexreg(y ~ x1 | z1, data = d, n_threads = 1L)
+  expect_error(anova(r0, m1), "type = \"ML\"", fixed = TRUE)
+  r2 <- fastsimplexreg(y ~ x1 + x2 | z1, data = d, type = "REML", n_threads = 1L)
+  expect_error(anova(r1, r2), "same mean design", fixed = TRUE)
+  r3 <- fastsimplexreg(y ~ x1 | z1, data = d, link = "probit", type = "REML",
+                       n_threads = 1L)
+  expect_error(anova(r1, r3), "mean link", fixed = TRUE)
+  d$w <- rep(1:2, length.out = n)
+  r4 <- fastsimplexreg(y ~ x1, data = d, weights = w, type = "REML",
+                       n_threads = 1L)
+  expect_error(anova(r4, r1), "type = \"ML\"", fixed = TRUE)
+})
+
+test_that("anova() on ZOIS fits requires maximum likelihood fits", {
+  set.seed(409)
+  n <- 120
+  d <- data.frame(x1 = rnorm(n))
+  d$y <- rsimplex(n, simplex_linkinv(0.2 + 0.5 * d$x1, "logit"), 3)
+  d$y[1:8] <- 0
+  z0 <- fastsimplexzois(y ~ 1, data = d, type = "REML", n_threads = 1L)
+  z1 <- fastsimplexzois(y ~ x1, data = d, type = "REML", n_threads = 1L)
+  expect_error(anova(z0, z1), "type = \"ML\"", fixed = TRUE)
 })

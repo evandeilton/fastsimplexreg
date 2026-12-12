@@ -8,6 +8,7 @@
   object,
   newdata = NULL,
   type = c("response", "mean", "dispersion", "zero", "one", "all"),
+  se.fit = FALSE,
   ...
 )
 }
@@ -24,16 +25,35 @@ dispersion \eqn{\hat\phi}), \code{"zero"} (\eqn{\hat\pi_0 = P(Y = 0)}), \code{"o
 (\eqn{\hat\pi_1 = P(Y = 1)}), or \code{"all"} (a \code{data.frame} with columns
 \code{response}, \code{mu}, \code{phi}, \code{pi0}, and \code{pi1}).}
 
+\item{se.fit}{Logical; if \code{TRUE}, also returns delta-method standard errors.
+Available for every \code{type} except \code{"all"}, and needs a fit with
+\code{inference = TRUE} (and, for \code{newdata = NULL}, \code{model = TRUE} or
+\code{x = TRUE}).}
+
 \item{...}{Additional arguments, currently ignored.}
 }
 \value{
-A numeric vector or a \code{data.frame} (when \code{type = "all"}).
+With \code{se.fit = FALSE}, a numeric vector or a \code{data.frame} (when
+\code{type = "all"}). With \code{se.fit = TRUE}, a list with components \code{fit} and
+\code{se.fit}.
 }
 \description{
 Computes predictions from a fitted \code{"simplex_zois"} model on either the
 fitting data or \code{newdata}. Reuses stored \code{terms} (including \code{predvars}),
 \code{xlevels}, and \code{contrasts}, evaluating only the submodel(s) required for
 \code{type}.
+}
+\details{
+The standard errors are \eqn{\sqrt{\nabla^\top V \nabla}}, with \eqn{V}
+the block-diagonal covariance matrix of the estimates and \eqn{\nabla} the
+gradient of the prediction. For the expected value
+\eqn{E = \pi_1 + \pi_{int}\mu}, \eqn{\pi_{int} = 1 - \pi_0 - \pi_1},
+\deqn{\frac{\partial E}{\partial\beta} = \pi_{int}\,\mu'(\eta_\mu)\,x,
+  \quad \frac{\partial E}{\partial\gamma} = 0,
+  \quad \frac{\partial E}{\partial\alpha_0} = -\pi_0 E\, w_0,
+  \quad \frac{\partial E}{\partial\alpha_1} = \pi_1(1 - E)\, w_1,}
+where \eqn{x}, \eqn{w_0} and \eqn{w_1} are the covariate vectors of the mean,
+zero and one submodels.
 }
 \examples{
 set.seed(42)
@@ -44,7 +64,8 @@ u <- runif(n)
 dat$y <- ifelse(u < 0.12, 0, ifelse(u > 0.90, 1, y0))
 fit <- fastsimplexzois(y ~ x1 | 1 | 1 | 1, data = dat, n_threads = 1L)
 head(predict(fit, type = "all"))
-predict(fit, newdata = data.frame(x1 = c(-1, 0, 1)), type = "response")
+predict(fit, newdata = data.frame(x1 = c(-1, 0, 1)), type = "response",
+        se.fit = TRUE)
 
 }
 \seealso{

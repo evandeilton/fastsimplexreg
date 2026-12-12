@@ -166,7 +166,7 @@ summary(gfit)
 
 When responses include exact `0`s or `1`s, `fastsimplexzois()` jointly models
 the interior simplex distribution and the boundary probabilities (Ospina and
-Ferrari, 2012), with standard extractors, randomized quantile residuals, and
+Ferrari, 2010, 2012), with standard extractors, randomized quantile residuals, and
 `plot()` diagnostics:
 
 ```{r zois}
@@ -211,6 +211,10 @@ Cox, D. R. and Reid, N. (1987). Parameter orthogonality and approximate
 conditional inference. *Journal of the Royal Statistical Society: Series B
 (Methodological)*, **49**(1), 1--39.
 <https://doi.org/10.1111/j.2517-6161.1987.tb01422.x>
+
+Ospina, R. and Ferrari, S. L. P. (2010). Inflated beta distributions.
+*Statistical Papers*, **51**(1), 111--126.
+<https://doi.org/10.1007/s00362-008-0125-4>
 
 Ospina, R. and Ferrari, S. L. P. (2012). A general class of zero-or-one
 inflated beta regression models. *Computational Statistics & Data Analysis*,
